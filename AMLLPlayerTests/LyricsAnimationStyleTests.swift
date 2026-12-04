@@ -420,7 +420,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32, accuracy: 0.000_001)
 
         phoneConfig.selectAnimationStyle(.appleMusic164)
-        XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.7, accuracy: 0.000_001)
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false) * 0.05, 2.3, accuracy: 0.000_001)
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: true) * 0.1, 2.3, accuracy: 0.000_001)
 
@@ -428,7 +428,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         var customOptions = LyricsBlossomAnimationOptions()
         customOptions.apply(.appleMusic264)
         nonCalibrated.appleMusicAnimation = customOptions
-        XCTAssertEqual(nonCalibrated.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
+        XCTAssertEqual(nonCalibrated.resolvedWordGradientWidthInEms, 0.7, accuracy: 0.000_001)
         XCTAssertEqual(nonCalibrated.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32 * 1.15, accuracy: 0.000_001)
 
         let tabletLayout = TabletLyricsLayout(size: CGSize(width: 1194, height: 834), showsLyrics: true)
@@ -436,7 +436,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(padConfig.resolvedWordGradientWidthInEms, 0.5, accuracy: 0.000_001)
     }
 
-    func testProductionCanvasApple164LatchesLiftAndUsesPhone06EmFeather() throws {
+    func testProductionCanvasApple164LatchesLiftAndUsesPhone07EmFeather() throws {
         let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
         let window = UIWindow(frame: canvas.bounds)
         window.addSubview(canvas)
@@ -506,7 +506,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
             compatibleWith: canvas.traitCollection
         )
         let expectedFont = AMLLLyricsFont.make(pointSize: pointSize, weight: .bold)
-        let expectedFeather = Double(expectedFont.lineHeight) * 0.6
+        let expectedFeather = Double(expectedFont.lineHeight) * 0.7
 
         let row0Singing = try XCTUnwrap(findRow("l0", in: canvas))
         let singingPieces = visiblePieceLayers(in: row0Singing).sorted { $0.frame.minX < $1.frame.minX }
@@ -514,7 +514,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         // First word finished > 1s after start, so its letters are lifted past -2.0 pt toward -2.3 pt.
         XCTAssertLessThan(singingPieces[0].affineTransform().ty, -2.0)
         XCTAssertGreaterThanOrEqual(singingPieces[0].affineTransform().ty, -2.35)
-        // Last word ("two") is mid-fill at t=2.2, exposing its 0.6 em gradient feather.
+        // Last word ("two") is mid-fill at t=2.2, exposing its 0.7 em gradient feather.
         let activeMask = try XCTUnwrap(singingPieces.last?.mask as? CAGradientLayer)
         let measuredFeather = abs(activeMask.endPoint.x - activeMask.startPoint.x) * singingPieces.last!.bounds.width
         XCTAssertEqual(measuredFeather, expectedFeather, accuracy: 0.05)

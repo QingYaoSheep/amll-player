@@ -79,7 +79,7 @@ struct LyricsAnimationProfiles: Codable, Equatable, Sendable {
 }
 
 extension LyricsRenderConfiguration {
-    static let appleMusic164PhoneGradientWidthInEms = 0.6
+    static let appleMusic164PhoneGradientWidthInEms = 0.7
     static let appleMusic164CalibratedLiftPoints = 2.3
     static let appleMusic164LiftMultiplier = 1.15
 

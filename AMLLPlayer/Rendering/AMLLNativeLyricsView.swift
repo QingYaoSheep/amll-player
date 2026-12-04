@@ -2038,7 +2038,8 @@ private final class AMLLNativeRow: UIView {
             : (exit?.elapsed ?? (liveClock.enabled ? nil : liveClock.reverseElapsed))
         let elapsed = activeClock.time - wordOffset
         return model.sample(index: index, elapsed: release == nil ? elapsed : min(model.span, elapsed),
-                            releasedFor: release, modern: options.emphasis != 0, emphasis: emphasized)
+                            releasedFor: release, modern: options.emphasis != 0, emphasis: emphasized,
+                            liftElapsed: elapsed)
     }
 
     /// One geometry calculation feeds both the SDR gradient and HDR coverage.

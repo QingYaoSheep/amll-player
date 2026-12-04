@@ -133,11 +133,11 @@ struct LyricsBlossomWordEmphasis {
     }
 
     func sample(index: Int, elapsed: Double, releasedFor: Double?, modern: Bool,
-                emphasis: Bool) -> Sample {
+                emphasis: Bool, liftElapsed: Double? = nil) -> Sample {
         guard span.isFinite, span > 0, elapsed.isFinite, elapsed >= 0 else { return .init() }
         let response = min(span, 3)
         let release = releasedFor ?? max(0, elapsed - span)
-        let liftTime = elapsed + (releasedFor ?? 0)
+        let liftTime = (liftElapsed ?? elapsed) + (releasedFor ?? 0)
         let ordinaryLift = Self.ordinaryLiftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
         guard release < 3 else { return .init(lift: ordinaryLift) }
         let time = releasedFor == nil ? min(span, elapsed) : elapsed

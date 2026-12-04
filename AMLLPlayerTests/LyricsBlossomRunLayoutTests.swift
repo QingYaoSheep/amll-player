@@ -37,7 +37,8 @@ final class LyricsBlossomRunLayoutTests: XCTestCase {
                 let completedCustom = layout.withFeather(completedBase, feather: targetFeather)
                 let completedEdge = try XCTUnwrap(layout.edge(for: range, sample: completedCustom))
                 XCTAssertEqual(completedEdge, try XCTUnwrap(layout.edge(for: range, sample: completedBase)), accuracy: 0.000_1)
-                XCTAssertGreaterThan(completedEdge, 99)
+                let expectedCompletedEdge = 100 - Double(LyricsBlossomRunSweep.endOffset) / scale
+                XCTAssertEqual(completedEdge, expectedCompletedEdge, accuracy: 0.000_1)
             }
         }
     }

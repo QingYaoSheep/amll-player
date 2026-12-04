@@ -124,6 +124,25 @@ struct LyricsBlossomRunLayout {
         // Keep the bright edge and the cursor's separate 30-unit tail intact.
         .init(starts: sample.starts, feather: 40 / pixelsPerPoint)
     }
+
+    /// Applies a custom point-space gradient width (for example `0.6 em` on
+    /// iPhone) while preserving zero pre-glow before the first word and full
+    /// completion at the end of the run.
+    func withFeather(_ sample: Sample, feather targetFeather: Double) -> Sample {
+        let clamped = targetFeather.isFinite && targetFeather > 0 ? targetFeather : feather
+        let offset = Double(LyricsBlossomRunSweep.endOffset) / pixelsPerPoint
+        let starts = sample.starts.enumerated().map { index, start in
+            let recordWidth = records.indices.contains(index)
+                ? Double(records[index].last?.distance ?? 0) / pixelsPerPoint
+                : 0
+            let baseSpan = recordWidth + feather
+            let targetSpan = recordWidth + clamped
+            let progress = max(0, start + feather + offset)
+            let scaled = baseSpan > 0 ? progress * (targetSpan / baseSpan) : progress
+            return scaled - clamped - offset
+        }
+        return .init(starts: starts, feather: clamped)
+    }
     func equivalent(to other: Self) -> Bool {
         pixelsPerPoint == other.pixelsPerPoint && sourceText.utf8.elementsEqual(other.sourceText.utf8)
             && records == other.records && placements == other.placements

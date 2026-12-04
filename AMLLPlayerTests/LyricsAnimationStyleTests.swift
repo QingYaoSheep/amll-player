@@ -1,4 +1,5 @@
 @testable import AMLLPlayer
+import UIKit
 import XCTest
 
 @MainActor
@@ -278,5 +279,168 @@ final class LyricsAnimationStyleTests: XCTestCase {
         restored.configuration.restoreCurrentAnimationDefaults()
         XCTAssertEqual(restored.configuration.appleMusicAnimation, LyricsBlossomAnimationOptions())
         XCTAssertEqual(restored.configuration.appleMusicAnimation?.matchedPreset, .appleMusic164)
+    }
+
+    func testAppleMusic164WordFloatLatchesWithoutDropBackAndIncreasesLift() {
+        var clock = AMLLWordAnimationClock()
+        XCTAssertEqual(clock.latchedFloatElapsed(wordStart: 0.5, duration: 1, completed: false), 0)
+        clock.advance(5, playing: false)
+        XCTAssertEqual(clock.latchedFloatElapsed(wordStart: 0.5, duration: 1, completed: false), 0)
+
+        clock.enable(at: 0.8)
+        XCTAssertEqual(clock.latchedFloatElapsed(wordStart: 0.5, duration: 1, completed: false), 0.3, accuracy: 0.000_001)
+        clock.enable(at: 1.0)
+        clock.disable()
+        clock.advance(0.2, playing: false)
+        XCTAssertEqual(clock.latchedFloatElapsed(wordStart: 0.5, duration: 1, completed: false), 0.7, accuracy: 0.000_001)
+        clock.advance(10, playing: false)
+        XCTAssertEqual(clock.latchedFloatElapsed(wordStart: 0.5, duration: 1, completed: false), 1.0, accuracy: 0.000_001)
+
+        // Forward seek keeps completed rows lifted, backward seek resets unplayed rows.
+        let reset = AMLLWordAnimationClock()
+        XCTAssertEqual(reset.latchedFloatElapsed(wordStart: 0.5, duration: 1.4, completed: true), 1.4, accuracy: 0.000_001)
+        XCTAssertEqual(reset.latchedFloatElapsed(wordStart: 0.5, duration: 1.4, completed: false), 0, accuracy: 0.000_001)
+
+        var phoneConfig = LyricsRenderConfiguration()
+        phoneConfig.gradientWidth = 0.75
+        XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.75, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32, accuracy: 0.000_001)
+
+        phoneConfig.selectAnimationStyle(.appleMusic164)
+        XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false) * 0.05, 2.8, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: true) * 0.1, 2.8, accuracy: 0.000_001)
+
+        var nonCalibrated = phoneConfig
+        var customOptions = LyricsBlossomAnimationOptions()
+        customOptions.apply(.appleMusic264)
+        nonCalibrated.appleMusicAnimation = customOptions
+        XCTAssertEqual(nonCalibrated.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
+        XCTAssertEqual(nonCalibrated.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32 * 1.4, accuracy: 0.000_001)
+
+        let tabletLayout = TabletLyricsLayout(size: CGSize(width: 1194, height: 834), showsLyrics: true)
+        let padConfig = tabletLayout.typography.configuration(phoneConfig, in: CGSize(width: 1194, height: 834))
+        XCTAssertEqual(padConfig.resolvedWordGradientWidthInEms, 0.5, accuracy: 0.000_001)
+    }
+
+    func testProductionCanvasApple164LatchesLiftAndUsesPhone06EmFeather() throws {
+        let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        let window = UIWindow(frame: canvas.bounds)
+        window.addSubview(canvas)
+        defer { canvas.stop(); canvas.removeFromSuperview(); window.isHidden = true }
+
+        let lines = [
+            LyricLine(id: "l0", text: "One two", start: 1.0, end: 2.5,
+                      words: [.init(text: "One ", start: 1.0, end: 1.7),
+                              .init(text: "two", start: 1.7, end: 2.5)], precision: .word),
+            LyricLine(id: "l1", text: "Three four", start: 2.6, end: 4.0,
+                      words: [.init(text: "Three ", start: 2.6, end: 3.3),
+                              .init(text: "four", start: 3.3, end: 4.0)], precision: .word),
+        ]
+        let document = LyricsDocument(candidate: .init(source: .apple, sourceID: "apple164-float", title: "Float", artists: []),
+                                      lines: lines, language: "en", selectionReason: "16.4 word float & feather test")
+
+        func findRow(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == "lyricRow." + id { return view }
+            for subview in view.subviews {
+                if let match = findRow(id, in: subview) { return match }
+            }
+            return nil
+        }
+
+        func visiblePieceLayers(in rowView: UIView) -> [CALayer] {
+            var result: [CALayer] = []
+            func visit(_ layer: CALayer) {
+                if layer.mask is CAGradientLayer, !layer.isHidden, layer.opacity > 0, layer.bounds.width > 0 {
+                    result.append(layer)
+                }
+                for child in layer.sublayers ?? [] { visit(child) }
+            }
+            visit(rowView.layer)
+            return result
+        }
+
+        var configuration = LyricsRenderConfiguration()
+        configuration.selectAnimationStyle(.appleMusic164)
+        configuration.blurInactive = false
+        configuration.emphasizeWords = true
+        configuration.hdr = .init(enabled: false)
+
+        var currentTime = 0.0
+        canvas.position = { currentTime }
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: currentTime, playing: true), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+
+        let row0Initial = try XCTUnwrap(findRow("l0", in: canvas))
+        let initialPieces = visiblePieceLayers(in: row0Initial)
+        XCTAssertGreaterThanOrEqual(initialPieces.count, 6)
+        for piece in initialPieces {
+            let mask = try XCTUnwrap(piece.mask as? CAGradientLayer)
+            XCTAssertEqual(piece.affineTransform().ty, 0, accuracy: 0.001)
+            XCTAssertLessThanOrEqual(mask.endPoint.x * piece.bounds.width, 0.01)
+        }
+
+        for step in 1 ... 22 {
+            currentTime = Double(step) * 0.1
+            canvas.configure(document: document, configuration: configuration,
+                             input: .init(position: currentTime, playing: true), active: false, reduceMotion: false)
+            canvas.advanceFrame(delta: 0.1)
+        }
+
+        let pointSize = UIFontMetrics(forTextStyle: .title1).scaledValue(
+            for: configuration.resolvedFontSize(width: 402, height: 700),
+            compatibleWith: canvas.traitCollection
+        )
+        let expectedFont = AMLLLyricsFont.make(pointSize: pointSize, weight: .bold)
+        let expectedFeather = Double(expectedFont.lineHeight) * 0.6
+
+        let row0Singing = try XCTUnwrap(findRow("l0", in: canvas))
+        let singingPieces = visiblePieceLayers(in: row0Singing).sorted { $0.frame.minX < $1.frame.minX }
+        XCTAssertGreaterThanOrEqual(singingPieces.count, 6)
+        // First word finished > 1s after start, so its letters are at full -2.8 pt lift.
+        XCTAssertEqual(singingPieces[0].affineTransform().ty, -2.8, accuracy: 0.05)
+        // Last word ("two") is mid-fill at t=2.2, exposing its 0.6 em gradient feather.
+        let activeMask = try XCTUnwrap(singingPieces.last?.mask as? CAGradientLayer)
+        let measuredFeather = abs(activeMask.endPoint.x - activeMask.startPoint.x) * singingPieces.last!.bounds.width
+        XCTAssertEqual(measuredFeather, expectedFeather, accuracy: 0.05)
+
+        for step in 23 ... 38 {
+            currentTime = Double(step) * 0.1
+            canvas.configure(document: document, configuration: configuration,
+                             input: .init(position: currentTime, playing: true), active: false, reduceMotion: false)
+            canvas.advanceFrame(delta: 0.1)
+        }
+
+        let row0Passed = try XCTUnwrap(findRow("l0", in: canvas))
+        for piece in visiblePieceLayers(in: row0Passed) {
+            XCTAssertEqual(piece.affineTransform().ty, -2.8, accuracy: 0.05)
+        }
+
+        currentTime = 0.0
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: currentTime, playing: false, seekRevision: 1), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+        let row0Reset = try XCTUnwrap(findRow("l0", in: canvas))
+        for piece in visiblePieceLayers(in: row0Reset) {
+            XCTAssertEqual(piece.affineTransform().ty, 0, accuracy: 0.001)
+        }
+
+        // Switching back to AMLL preserves its drop-back reverse behavior.
+        configuration.selectAnimationStyle(.amll)
+        currentTime = 0.0
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: currentTime, playing: true, seekRevision: 2), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+        for step in 1 ... 50 {
+            currentTime = Double(step) * 0.1
+            canvas.configure(document: document, configuration: configuration,
+                             input: .init(position: currentTime, playing: true, seekRevision: 2), active: false, reduceMotion: false)
+            canvas.advanceFrame(delta: 0.1)
+        }
+        let amllPassed = try XCTUnwrap(findRow("l0", in: canvas))
+        for piece in visiblePieceLayers(in: amllPassed) {
+            XCTAssertEqual(piece.affineTransform().ty, 0, accuracy: 0.05)
+        }
     }
 }

@@ -36,4 +36,17 @@ struct AMLLWordAnimationClock: Codable, Equatable, Sendable {
         let end = wordStart + max(1, duration)
         return max(0, min(time, end) - reverseElapsed) - wordStart
     }
+
+    /// Word float elapsed time for styles that keep lifted words elevated after
+    /// singing finishes instead of reversing them back down to the baseline.
+    func latchedFloatElapsed(wordStart: Double, duration: Double, completed: Bool) -> Double {
+        let span = max(1, duration)
+        if enabled {
+            return time - wordStart
+        }
+        if time > wordStart {
+            return min(span, (time + reverseElapsed) - wordStart)
+        }
+        return completed ? span : 0
+    }
 }

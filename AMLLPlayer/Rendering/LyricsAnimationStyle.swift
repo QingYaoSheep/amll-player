@@ -79,10 +79,31 @@ struct LyricsAnimationProfiles: Codable, Equatable, Sendable {
 }
 
 extension LyricsRenderConfiguration {
+    static let appleMusic164PhoneGradientWidthInEms = 0.6
+    static let appleMusic164CalibratedLiftPoints = 2.8
+    static let appleMusic164LiftMultiplier = 1.4
+
     var animationStyle: LyricsAnimationStyle { animationProfiles?.selected ?? .amll }
 
     var usesCalibratedApple164Appearance: Bool {
         animationStyle == .appleMusic164 && (appleMusicAnimation ?? .init()).usesCalibratedAppearance
+    }
+
+    var resolvedWordGradientWidthInEms: Double {
+        guard animationStyle == .appleMusic164 else { return gradientWidth }
+        return tabletTypography == nil
+            ? Self.appleMusic164PhoneGradientWidthInEms
+            : AMLLMotionMetrics.wordFadeWidthInEms
+    }
+
+    func wordFloatLiftUnit(fontPointSize: Double, isBackground: Bool) -> Double {
+        if usesCalibratedApple164Appearance {
+            return Self.appleMusic164CalibratedLiftPoints / (isBackground ? 0.1 : 0.05)
+        }
+        if animationStyle == .appleMusic164 {
+            return fontPointSize * Self.appleMusic164LiftMultiplier
+        }
+        return fontPointSize
     }
 
     mutating func selectAnimationStyle(_ style: LyricsAnimationStyle) {

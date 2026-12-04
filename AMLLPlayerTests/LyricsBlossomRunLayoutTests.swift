@@ -14,6 +14,36 @@ final class LyricsBlossomRunLayoutTests: XCTestCase {
         XCTAssertEqual(layout.records[0].last?.distance, 90)
     }
 
+    func testCustomFeatherAvoidsPreGlowAndPreservesCompletionAcrossScales() throws {
+        let range = NSRange(location: 0, length: 4)
+        for scale in [1.0, 2.0, 3.0] {
+            let layout = LyricsBlossomRunLayout(text: "word", pieces: [
+                .init(range: range, width: 100, start: 0, end: 1)
+            ], pixelsPerPoint: scale)
+            for targetFeather in [22.9, 6.0] {
+                let beforeStart = layout.withFeather(layout.sample(time: 0), feather: targetFeather)
+                let beforeEdge = try XCTUnwrap(layout.edge(for: range, sample: beforeStart))
+                XCTAssertEqual(beforeStart.feather, targetFeather, accuracy: 0.000_1)
+                XCTAssertLessThanOrEqual(beforeEdge + beforeStart.feather, 0.000_1)
+
+                let midBase = layout.sample(time: 0.5)
+                let midCustom = layout.withFeather(midBase, feather: targetFeather)
+                let midEdge = try XCTUnwrap(layout.edge(for: range, sample: midCustom))
+                let midProgress = (midEdge + midCustom.feather + Double(LyricsBlossomRunSweep.endOffset) / scale)
+                    / (100 + targetFeather)
+                let expectedProgress = (try XCTUnwrap(layout.edge(for: range, sample: midBase)) + midBase.feather
+                    + Double(LyricsBlossomRunSweep.endOffset) / scale) / (100 + midBase.feather)
+                XCTAssertEqual(midProgress, expectedProgress, accuracy: 0.000_1)
+
+                let completedBase = layout.sample(time: 1)
+                let completedCustom = layout.withFeather(completedBase, feather: targetFeather)
+                let completedEdge = try XCTUnwrap(layout.edge(for: range, sample: completedCustom))
+                XCTAssertEqual(completedEdge, try XCTUnwrap(layout.edge(for: range, sample: completedBase)), accuracy: 0.000_1)
+                XCTAssertGreaterThan(completedEdge, 99)
+            }
+        }
+    }
+
     func testRecordKeepsTimedSyllablesAndDoesNotSplitHyphens() {
         let model = LyricsBlossomRunLayout(text: "talking L-O-V-E", pieces: [
             .init(range: NSRange(location: 0, length: 3), width: 30, start: 1, end: 2),

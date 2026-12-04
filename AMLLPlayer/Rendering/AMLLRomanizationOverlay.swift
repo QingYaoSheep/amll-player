@@ -105,7 +105,7 @@ final class AMLLRomanizationOverlay: UIView {
         let bright = active ? row.brightAlpha : row.darkAlpha
         nearBlur.opacity = weights.near * Float(row.darkAlpha)
         farBlur.opacity = weights.far * Float(row.darkAlpha)
-        let feather = max(0.0001, layout.font.lineHeight * configuration.gradientWidth * 0.5)
+        let feather = max(0.0001, layout.font.lineHeight * configuration.resolvedWordGradientWidthInEms * 0.5)
         for piece in pieces {
             piece.layer.opacity = weights.sharp
             let ordinal = piece.fragment.ttmlWordIndex ?? -1

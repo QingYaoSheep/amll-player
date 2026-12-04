@@ -1642,6 +1642,7 @@ private final class AMLLNativeRow: UIView {
     private var rubyPieces: [RubyPiece] = []
     private let maskWords: [AMLLWordMask.Word]
     private let blossomLayout: LyricsBlossomRunLayout
+    private let maxWordFloatEnd: Double
     private var blossomSample: LyricsBlossomRunLayout.Sample?
     private var runFillBases: [ObjectIdentifier: CALayer] = [:]
     private var runFillGroup: CALayer?
@@ -1720,6 +1721,25 @@ private final class AMLLNativeRow: UIView {
         sharpRubyImage = images.ruby
         sharpAuxiliaryImage = images.auxiliary
         rasterBytes = images.sharpBytes
+        var latestFloatEnd = 0.0
+        func recordFloatEnd(start: Double, end: Double) {
+            guard line.start.isFinite, start.isFinite, end.isFinite else { return }
+            let endOffset = (start - line.start) + max(1, end - start)
+            if endOffset.isFinite {
+                latestFloatEnd = max(latestFloatEnd, endOffset)
+            }
+        }
+        for fragment in layout.fragments {
+            recordFloatEnd(start: fragment.word.start, end: fragment.word.end)
+        }
+        for fragment in layout.characterFragments {
+            recordFloatEnd(start: fragment.word.start, end: fragment.word.end)
+        }
+        for fragment in layout.rubyFragments where fragment.kind == .ruby && layout.sourceAtoms.indices.contains(fragment.wordIndex) {
+            let word = layout.sourceAtoms[fragment.wordIndex].word
+            recordFloatEnd(start: fragment.motionStart ?? word.start, end: fragment.motionEnd ?? word.end)
+        }
+        maxWordFloatEnd = latestFloatEnd
         super.init(frame: CGRect(origin: .zero, size: layout.size))
         base.contents = sharpImage.cgImage; base.contentsScale = scale; base.frame = bounds; layer.addSublayer(base)
         ruby.contents = sharpRubyImage.cgImage; ruby.contentsScale = scale; ruby.frame = bounds; layer.addSublayer(ruby)
@@ -1926,7 +1946,7 @@ private final class AMLLNativeRow: UIView {
     {
         var configuration = originalConfiguration
         if configuration.animationStyle == .appleMusic164 {
-            configuration.gradientWidth = AMLLMotionMetrics.wordFadeWidthInEms
+            configuration.gradientWidth = configuration.resolvedWordGradientWidthInEms
             configuration.advance = 0
         }
         // Dragging changes the parent position, not every word's mask.
@@ -1939,13 +1959,25 @@ private final class AMLLNativeRow: UIView {
             var settled = AMLLWordAnimationClock()
             settled.enable(at: visual.wordClock.time)
             settled.disable()
-            settled.advance(min(visual.wordClock.time, visual.wordClock.reverseElapsed), playing: false)
+            let settleLimit: Double = if configuration.animationStyle == .appleMusic164, visual.wordClock.time > 0 {
+                max(visual.wordClock.time, max(0.25, maxWordFloatEnd - visual.wordClock.time))
+            } else {
+                visual.wordClock.time
+            }
+            settled.advance(min(settleLimit, visual.wordClock.reverseElapsed), playing: false)
             visual.wordClock = settled
         }
         let runSample: LyricsBlossomRunLayout.Sample? = wordHighlight && configuration.animationStyle == .appleMusic164 && line.precision == .word
             ? runStore.sample(key: runKey, row: row.lineIndex, layout: blossomLayout, role: runRole) : nil
-        let nextSample = configuration.usesCalibratedApple164Appearance
-            ? runSample.map(blossomLayout.withCalibratedFeather) : runSample
+        let nextSample: LyricsBlossomRunLayout.Sample?
+        if configuration.animationStyle == .appleMusic164, configuration.tabletTypography == nil {
+            let phoneFeather = Double(textLayout.font.lineHeight) * configuration.gradientWidth
+            nextSample = runSample.map { blossomLayout.withFeather($0, feather: phoneFeather) }
+        } else if configuration.usesCalibratedApple164Appearance {
+            nextSample = runSample.map(blossomLayout.withCalibratedFeather)
+        } else {
+            nextSample = runSample
+        }
         let flat = runStore.draftTime == nil && usesFlatDeparture(row, configuration: configuration)
         let runChanged = !flat && nextSample != blossomSample
         blossomSample = nextSample
@@ -2060,9 +2092,22 @@ private final class AMLLNativeRow: UIView {
         appliesSourceRunFill = sourceFill
         configureRunFillGroup(enabled: sourceFill, sharpWeight: sharpWeight)
         let calibrated = configuration.usesCalibratedApple164Appearance
+        let latchesWordFloat = configuration.animationStyle == .appleMusic164
         // The word-float curve returns -0.05 em (or -0.1 for background vocals).
-        // Use the same progress for a fixed 2 pt lift in the calibrated presets.
-        let liftUnit = calibrated ? 2 / (line.isBackground ? 0.1 : 0.05) : Double(textLayout.font.pointSize)
+        // Use the same progress for an increased 2.8 pt / 1.4x lift in Apple Music 16.4.
+        let liftUnit = configuration.wordFloatLiftUnit(
+            fontPointSize: Double(textLayout.font.pointSize),
+            isBackground: line.isBackground
+        )
+        func wordFloatOffset(wordStart: Double, duration: Double) -> Double {
+            let clampedDuration = max(0.001, duration)
+            let elapsed = latchesWordFloat
+                ? row.wordClock.latchedFloatElapsed(wordStart: wordStart, duration: clampedDuration, completed: row.fillComplete)
+                : effectClock.floatElapsed(wordStart: wordStart, duration: clampedDuration)
+            let weight = latchesWordFloat ? 1.0 : effectWeight
+            return AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: clampedDuration, isBackground: line.isBackground)
+                * liftUnit * weight
+        }
         // A blurred bitmap has no word mask. Preserve the same unplayed
         // brightness instead of displaying its white pixels at full alpha.
         let lineBrightness = row.retirement != nil ? bright : (row.active || row.visualFocus == .holding ? 1.0 : dark)
@@ -2088,11 +2133,9 @@ private final class AMLLNativeRow: UIView {
                 let word = textLayout.sourceAtoms[fragment.wordIndex].word
                 let start = fragment.motionStart ?? word.start
                 let end = fragment.motionEnd ?? word.end
-                let elapsed = effectClock.floatElapsed(wordStart: start - line.start, duration: end - start)
-                let offset = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: end - start,
-                                                               isBackground: line.isBackground)
+                let offset = wordFloatOffset(wordStart: start - line.start, duration: end - start)
                 entry.layer.setAffineTransform(CGAffineTransform(translationX: 0,
-                    y: motionEnabled ? offset * liftUnit * effectWeight : 0))
+                    y: motionEnabled ? offset : 0))
             }
             guard let start = fragment.start, let end = fragment.end,
                   start.isFinite, end.isFinite, end > start
@@ -2135,10 +2178,7 @@ private final class AMLLNativeRow: UIView {
             let word = entry.fragment.word
             var lift = 0.0
             if motionEnabled && !isRomanization {
-                let duration = word.end - word.start
-                let elapsed = effectClock.floatElapsed(wordStart: word.start - line.start, duration: duration)
-                lift = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
-                    * liftUnit * effectWeight
+                lift = wordFloatOffset(wordStart: word.start - line.start, duration: word.end - word.start)
             }
             entry.layer.setAffineTransform(CGAffineTransform(translationX: 0, y: lift))
             let fill = runFill(range: entry.fragment.range, row: row, configuration: configuration, cutsOverlay: flatDeparture)
@@ -2184,9 +2224,7 @@ private final class AMLLNativeRow: UIView {
                 y = (presentation?.offsetY ?? 0) * emphasisWeight * textLayout.font.pointSize
                 if motionEnabled {
                     let duration = max(0.001, entry.fragment.range.length > 0 ? word.end - word.start : 0.001)
-                    let elapsed = effectClock.floatElapsed(wordStart: word.start - line.start, duration: duration)
-                    y += AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
-                        * liftUnit * effectWeight
+                    y += wordFloatOffset(wordStart: word.start - line.start, duration: duration)
                 }
             }
             entry.layer.setAffineTransform(CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale))

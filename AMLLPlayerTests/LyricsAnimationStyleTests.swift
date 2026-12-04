@@ -175,7 +175,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         // Latched word float keeps elevated words lifted without dropping back after 3s.
         let ordinary = LyricsBlossomWordEmphasis(text: "hi", span: 0.6, glyphCount: 2)
         for releaseDelay in [0.25, 1.0, 5.0] {
-            XCTAssertGreaterThan(ordinary.sample(index: 0, elapsed: 0.6, releasedFor: releaseDelay, modern: true, emphasis: true).lift, 3.0)
+            XCTAssertGreaterThan(ordinary.sample(index: 0, elapsed: 0.6, releasedFor: releaseDelay, modern: true, emphasis: true).lift, 2.5)
         }
         XCTAssertEqual(ordinary.sample(index: 0, elapsed: 0.6, releasedFor: 5.0, modern: true, emphasis: true).lift,
                        LyricsBlossomWordEmphasis.ordinaryLiftAmplitude, accuracy: 0.01)
@@ -421,15 +421,15 @@ final class LyricsAnimationStyleTests: XCTestCase {
 
         phoneConfig.selectAnimationStyle(.appleMusic164)
         XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
-        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false) * 0.05, 2.8, accuracy: 0.000_001)
-        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: true) * 0.1, 2.8, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false) * 0.05, 2.3, accuracy: 0.000_001)
+        XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: true) * 0.1, 2.3, accuracy: 0.000_001)
 
         var nonCalibrated = phoneConfig
         var customOptions = LyricsBlossomAnimationOptions()
         customOptions.apply(.appleMusic264)
         nonCalibrated.appleMusicAnimation = customOptions
         XCTAssertEqual(nonCalibrated.resolvedWordGradientWidthInEms, 0.6, accuracy: 0.000_001)
-        XCTAssertEqual(nonCalibrated.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32 * 1.4, accuracy: 0.000_001)
+        XCTAssertEqual(nonCalibrated.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32 * 1.15, accuracy: 0.000_001)
 
         let tabletLayout = TabletLyricsLayout(size: CGSize(width: 1194, height: 834), showsLyrics: true)
         let padConfig = tabletLayout.typography.configuration(phoneConfig, in: CGSize(width: 1194, height: 834))
@@ -511,9 +511,9 @@ final class LyricsAnimationStyleTests: XCTestCase {
         let row0Singing = try XCTUnwrap(findRow("l0", in: canvas))
         let singingPieces = visiblePieceLayers(in: row0Singing).sorted { $0.frame.minX < $1.frame.minX }
         XCTAssertGreaterThanOrEqual(singingPieces.count, 6)
-        // First word finished > 1s after start, so its letters are lifted past -2.4 pt toward -2.8 pt.
-        XCTAssertLessThan(singingPieces[0].affineTransform().ty, -2.4)
-        XCTAssertGreaterThanOrEqual(singingPieces[0].affineTransform().ty, -2.85)
+        // First word finished > 1s after start, so its letters are lifted past -2.0 pt toward -2.3 pt.
+        XCTAssertLessThan(singingPieces[0].affineTransform().ty, -2.0)
+        XCTAssertGreaterThanOrEqual(singingPieces[0].affineTransform().ty, -2.35)
         // Last word ("two") is mid-fill at t=2.2, exposing its 0.6 em gradient feather.
         let activeMask = try XCTUnwrap(singingPieces.last?.mask as? CAGradientLayer)
         let measuredFeather = abs(activeMask.endPoint.x - activeMask.startPoint.x) * singingPieces.last!.bounds.width
@@ -528,7 +528,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
 
         let row0Passed = try XCTUnwrap(findRow("l0", in: canvas))
         for piece in visiblePieceLayers(in: row0Passed) {
-            XCTAssertEqual(piece.affineTransform().ty, -2.8, accuracy: 0.05)
+            XCTAssertEqual(piece.affineTransform().ty, -2.3, accuracy: 0.05)
         }
 
         currentTime = 0.0

@@ -116,7 +116,7 @@ struct LyricsBlossomWordEmphasis {
     let cjk: Bool
     let eligible: Bool
     let byteCount: Int
-    static let ordinaryLiftAmplitude = 4.2
+    static let ordinaryLiftAmplitude = 3.45
     private static let ordinaryLift = AMLLSpringParameters(mass: 1, damping: 7, stiffness: 14)
 
     init(text: String, span: Double, glyphCount: Int) {

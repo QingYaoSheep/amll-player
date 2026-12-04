@@ -127,6 +127,28 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(drag.value, 100)
     }
 
+    func testAllBlossomSelectorsReadSongTimingForTheAdaptiveLead() {
+        for preset in [LyricsBlossomAnimationOptions.Preset.appleMusic164, .advance, .appleMusic264, .appleMusic27] {
+            for timed in [false, true] {
+                let lines = (0..<3).map { index -> LyricLine in
+                    let start = Double(index) * 2
+                    return LyricLine(id: String(index), text: "Line", start: start, end: start + 1.5,
+                        words: [.init(text: "Line", start: start, end: start + 1.5)], precision: timed ? .word : .line)
+                }
+                var options = LyricsBlossomAnimationOptions()
+                options.apply(preset)
+                var environment = AMLLRenderEnvironment(width: 400, height: 700, screenWidth: 400, fontSize: 32)
+                environment.animationStyle = .appleMusic164
+                environment.appleMusicAnimation = options
+                var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,
+                                             heights: Array(repeating: 60, count: lines.count))
+                _ = engine.render(.init(position: 0.1, playing: true), delta: 0)
+                _ = engine.render(.init(position: 0.15, playing: true), delta: 0.05)
+                XCTAssertTrue(engine.blossomSchedule?.diagnostic.contains("family=\(options.selectionFamily) adaptive=\(timed)") == true)
+            }
+        }
+    }
+
     func testBlossomEmphasisUsesGlyphTimingAndDifferentReleasePaths() {
         let model = LyricsBlossomWordEmphasis(text: "Stay", span: 2, glyphCount: 4)
         let first = model.sample(index: 0, elapsed: 0.3, releasedFor: nil, modern: false, emphasis: true)

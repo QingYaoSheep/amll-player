@@ -279,6 +279,7 @@ struct AMLLFrameEngine {
     private let blossomRecords: [LyricsBlossomSelectionSchedule.Record]
     private let blossomOrdinaryRecords: [LyricsBlossomSelectionSchedule.Record]
     private let blossomTimedRows: Set<Int>
+    private let blossomHasTimedLyrics: Bool
     private var blossomSelector = LyricsBlossomSelectionSchedule()
     private var blossomNeedsRebase = true
     private(set) var blossomSchedule: LyricsBlossomSelectionSchedule.Output?
@@ -482,6 +483,14 @@ struct AMLLFrameEngine {
             guard line.precision == .word, let first = line.words.first else { return false }
             return !first.text.isEmpty && first.start.isFinite && first.end.isFinite
         })
+        // Source renderer +0x474 is song-wide. The selector pre-roll and
+        // selection spring both read it, including in the older families.
+        blossomHasTimedLyrics = document.groups.contains { group in
+            let line = document.lines[group.main]
+            return line.precision == .word && line.words.contains {
+                !$0.text.isEmpty && $0.start.isFinite && $0.end.isFinite && $0.end > $0.start
+            }
+        }
         self.environment = environment
         self.heights = heights
         motions = document.groups.map { group in
@@ -780,7 +789,7 @@ struct AMLLFrameEngine {
             let pendingTickets = pendingBlossomTickets()
             let schedule = blossomSelector.update(family: family, now: lyricTime, wall: animationTime,
                 records: records, capacity: capacity, running: running,
-                rebased: rebased, browsing: browsing, adaptive: family == 2, isPending: pendingTickets.contains)
+                rebased: rebased, browsing: browsing, adaptive: blossomHasTimedLyrics, isPending: pendingTickets.contains)
             if schedule.takeover != blossomSchedule?.takeover || schedule.kind != .none
                 || !schedule.left.isEmpty || !schedule.entered.isEmpty { dirty = true }
             blossomSchedule = schedule
@@ -946,8 +955,7 @@ struct AMLLFrameEngine {
                         let key = schedule.enterIndex ?? visualFocus ?? timeline.focus
                         let inViewAppend = schedule.kind == .append && motions.indices.contains(key)
                             && (0...environment.height).contains(motions[key].y.position)
-                        let timed = document.groups.indices.contains(key) && blossomTimedRows.contains(document.groups[key].main)
-                        p = LyricsAnimationMotion.selectionSpring(gap: timed ? sourceGap(at: key) : nil, kind: schedule.kind,
+                        p = LyricsAnimationMotion.selectionSpring(gap: blossomHasTimedLyrics ? sourceGap(at: key) : nil, kind: schedule.kind,
                             inViewAppend: inViewAppend, exitOnly: schedule.removed != nil && schedule.enterIndex == nil)
                     } else {
                         p = LyricsAnimationMotion(style: environment.animationStyle ?? .amll)

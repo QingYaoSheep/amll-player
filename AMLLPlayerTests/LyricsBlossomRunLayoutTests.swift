@@ -2,15 +2,13 @@
 import XCTest
 
 final class LyricsBlossomRunLayoutTests: XCTestCase {
-    func testCalibratedFeatherOnlyExtendsTheUnlitSide() {
+    func testSourceFeatherUsesRasterUnitsIndependentlyOfTheCompletedCursor() {
         let layout = LyricsBlossomRunLayout(text: "word", pieces: [
             .init(range: NSRange(location: 0, length: 4), width: 30, start: 0, end: 1)
         ], pixelsPerPoint: 3)
         let completed = layout.sample(time: 1)
-        let widened = layout.withCalibratedFeather(completed)
-        XCTAssertEqual(widened.starts, completed.starts)
+        XCTAssertEqual(layout.sample(time: 0.5).feather, completed.feather)
         XCTAssertEqual(completed.feather, 10)
-        XCTAssertEqual(widened.feather, 40.0 / 3)
         XCTAssertEqual(layout.records[0].last?.distance, 90)
     }
 

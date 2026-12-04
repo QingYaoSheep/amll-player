@@ -120,11 +120,6 @@ struct LyricsBlossomRunLayout {
         .init(starts: records.map { Double(Self.cursor(at: time, segments: $0) - 2) / pixelsPerPoint - feather }, feather: feather)
     }
 
-    func withCalibratedFeather(_ sample: Sample) -> Sample {
-        // Keep the bright edge and the cursor's separate 30-unit tail intact.
-        .init(starts: sample.starts, feather: 40 / pixelsPerPoint)
-    }
-
     /// Applies a custom point-space gradient width (for example `0.6 em` on
     /// iPhone) while preserving zero pre-glow before the first word and full
     /// completion at the end of the run.

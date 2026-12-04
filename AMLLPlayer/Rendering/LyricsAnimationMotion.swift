@@ -40,8 +40,144 @@ struct LyricsAnimationMotion: Sendable {
         return .init(mass: 1, damping: 2 * dampingRatio * omega, stiffness: omega * omega)
     }
 
+    static func selectionSpring(gap: Double?, kind: LyricsBlossomSelectionSchedule.Kind,
+                                inViewAppend: Bool, exitOnly: Bool) -> AMLLSpringParameters {
+        if inViewAppend || exitOnly { return blossomLine }
+        if kind == .initial || kind == .append {
+            return .init(mass: 2, damping: 50, stiffness: 260)
+        }
+        return gap.flatMap { $0.isFinite ? adaptiveSpring(duration: $0) : nil } ?? blossomLine
+    }
+
     var initialVertical: AMLLSpringParameters {
         style == .appleMusic164 ? Self.blossomLine : .verticalDefault
+    }
+}
+
+enum LyricsBlossomRowAppearance {
+    static let backgroundVisibilityThreshold = 2.0 / 255
+
+    static func scale(special: Bool, selected: Bool, wordVersion: Int) -> Double {
+        if special { return selected ? 0.70 : 0.63 }
+        return selected || wordVersion == 2 ? 1 : 0.98
+    }
+
+    static func backgroundOffset(version: Int, selected: Bool, beforeParent: Bool,
+                                 parentAdvance: Double, parentScale: Double,
+                                 childAdvance: Double, childScale: Double) -> Double {
+        let dormant = version == 1 ? 0.50 : 0.85
+        return beforeParent
+            ? -childAdvance * (selected ? 0.70 : childScale * dormant)
+            : parentAdvance * parentScale * (selected ? 1 : dormant)
+    }
+
+    static func anchorsHiddenBackground(version: Int, selected: Bool, snap: Bool,
+                                        dragging: Bool, target: Double, alpha: Double) -> Bool {
+        version == 1 && selected && !snap && !dragging && target <= 0.0002 && alpha < backgroundVisibilityThreshold
+    }
+
+    static func criticalSpring(response: Double) -> AMLLSpringParameters {
+        let omega = 2 * Double.pi / max(0.001, response)
+        return .init(mass: 1, damping: 2 * omega, stiffness: omega * omega)
+    }
+}
+
+struct LyricsBlossomBackgroundAlpha: Sendable {
+    private var spring = LyricsBlossomSpring()
+    var target: Double { spring.target }
+    var value: Double { min(1, max(0, spring.position)) }
+    var arrived: Bool { spring.arrived }
+
+    mutating func update(visible: Bool, delta: Double, immediately: Bool) {
+        let target = visible ? 0.30 : 0
+        if immediately {
+            spring.resume(position: target, velocity: 0, target: target)
+        } else if abs(spring.target - target) > 0.0002 {
+            spring.parameters = visible ? .init(mass: 1, damping: 9, stiffness: 30)
+                : LyricsBlossomRowAppearance.criticalSpring(response: 0.20)
+            spring.resume(position: spring.position, velocity: 0, target: target)
+        }
+        spring.update(delta)
+    }
+}
+
+/// The native layout supplies shaped character ranges. The spring clocks use
+/// the original timed word, even for a character shaped onto a continuation.
+struct LyricsBlossomWordEmphasis {
+    struct Sample {
+        var scale = 1.0
+        var fanOffset = 0.0
+        var lift = 0.0
+        var glow = 0.0
+    }
+
+    let span: Double
+    let glyphCount: Int
+    let cjk: Bool
+    let eligible: Bool
+    let byteCount: Int
+    static let ordinaryLiftAmplitude = 4.2
+    private static let ordinaryLift = AMLLSpringParameters(mass: 1, damping: 7, stiffness: 14)
+
+    init(text: String, span: Double, glyphCount: Int) {
+        self.span = span
+        self.glyphCount = max(1, glyphCount)
+        let scalars = text.unicodeScalars
+        cjk = scalars.contains { scalar in
+            let value = scalar.value
+            return (0x4e00..<0xa000).contains(value) || (0x3400..<0x4dc0).contains(value)
+                || (0x3040..<0x3100).contains(value)
+        }
+        eligible = cjk ? scalars.count > 1 : span >= 1 && (1...7).contains(scalars.count)
+        byteCount = text.utf8.count
+    }
+
+    func sample(index: Int, elapsed: Double, releasedFor: Double?, modern: Bool,
+                emphasis: Bool) -> Sample {
+        guard span.isFinite, span > 0, elapsed.isFinite, elapsed >= 0 else { return .init() }
+        let response = min(span, 3)
+        let release = releasedFor ?? max(0, elapsed - span)
+        let liftTime = elapsed + (releasedFor ?? 0)
+        let ordinaryLift = Self.ordinaryLiftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
+        guard release < 3 else { return .init(lift: ordinaryLift) }
+        let time = releasedFor == nil ? min(span, elapsed) : elapsed
+        let spring = LyricsBlossomRowAppearance.criticalSpring(response: response)
+        guard eligible, emphasis else {
+            return .init(lift: ordinaryLift)
+        }
+        let spacingLimit = cjk ? 0.8 : 0.4
+        let step = min(spacingLimit * span / Double(glyphCount), spacingLimit)
+        let start = Double(index + 1) * step
+        let hold = 2 * span / Double(glyphCount)
+        let liftSpring = cjk ? Self.ordinaryLift : spring
+        let exit = modern ? 0 : release
+        let weight = modern ? max(0, 1 - release / 0.25) : 1
+        let s0 = Self.channel(spring, elapsed: time - start, release: exit)
+        let s1 = Self.channel(liftSpring, elapsed: (modern ? time : liftTime) - start, release: 0)
+        let s2 = Self.channel(spring, elapsed: time - start - hold, release: exit)
+        let envelope = (1 - s2) * s0
+        let intensity = min(1, max(0, span - 1))
+        let scaleDelta = cjk ? 0 : 0.14 * intensity * envelope * weight
+        let wholeEnd = Double(byteCount) * step + hold
+        let whole = Self.channel(spring, elapsed: min(time, wholeEnd), release: exit + max(0, time - wholeEnd))
+        let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
+        let extra = modern && !cjk ? 4.5 * intensity * envelope : 0
+        let glyphLift = Self.ordinaryLiftAmplitude * s1 + extra
+        let baseAtRelease = Self.ordinaryLiftAmplitude * Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
+        let lift = modern && release > 0
+            ? (glyphLift - baseAtRelease) * weight + ordinaryLift
+            : glyphLift
+        return .init(scale: 1 + scaleDelta,
+                     fanOffset: (Double(index) - Double(glyphCount - 1) * 0.5) * 0.5 * scaleDelta,
+                     lift: lift, glow: glow * weight)
+    }
+
+    private static func channel(_ spring: AMLLSpringParameters, elapsed: Double, release: Double) -> Double {
+        guard elapsed > 0 else { return 0 }
+        let value = LyricsBlossomSpring.sample(from: 0, to: 1, velocity: 0, time: elapsed, parameters: spring)
+        guard release > 0 else { return value.position }
+        return LyricsBlossomSpring.sample(from: value.position, to: 0, velocity: value.velocity,
+                                         time: release, parameters: spring).position
     }
 }
 
@@ -73,21 +209,25 @@ struct LyricsBlossomFocusAlpha: Sendable {
         self.dark.resume(position: dark, velocity: 0, target: dark)
     }
 
-    mutating func setFocused(_ focused: Bool, immediately: Bool) {
-        // Source white stops are 0.85/0.30. The native parent already applies
-        // 0.85 once, so keep the bright mask at 1 and normalize only the dark
-        // stop. HDR receives these same coverage values, never a third draw.
-        let brightTarget = focused ? 1.0 : 0.2, darkTarget = focused ? 0.3 / 0.85 : 0.2
+    mutating func setFocused(_ focused: Bool, immediately: Bool, variant: Int = 1, timed: Bool = true) {
+        // The selected parent already applies 0.85. Timed, fallback, and
+        // dormant text have different source paint targets.
+        let brightTarget = focused ? (timed ? 1 : 0.50 / 0.85) : 0.175
+        let darkTarget = focused ? (timed ? 0.30 / 0.85 : brightTarget) : 0.175
         if immediately {
             resume(bright: brightTarget, dark: darkTarget)
-        } else if bright.target != brightTarget {
+        } else if abs(bright.target - brightTarget) > 0.0002 || abs(dark.target - darkTarget) > 0.0002 {
             bright.resume(position: bright.position, velocity: bright.velocity, target: brightTarget)
-            dark.resume(position: dark.position, velocity: dark.velocity, target: darkTarget)
+            if !focused && variant == 1 {
+                dark.resume(position: dark.position, velocity: dark.velocity, target: darkTarget)
+            } else {
+                dark.resume(position: darkTarget, velocity: 0, target: darkTarget)
+            }
         }
     }
 
-    mutating func update(focused: Bool, delta: Double, force: Bool) {
-        setFocused(focused, immediately: force)
+    mutating func update(focused: Bool, delta: Double, force: Bool, variant: Int = 1, timed: Bool = true) {
+        setFocused(focused, immediately: force, variant: variant, timed: timed)
         if !force { bright.update(delta); dark.update(delta) }
     }
 }

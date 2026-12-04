@@ -116,6 +116,7 @@ struct LyricsBlossomWordEmphasis {
     let cjk: Bool
     let eligible: Bool
     let byteCount: Int
+    private static let ordinaryLift = AMLLSpringParameters(mass: 1, damping: 7, stiffness: 14)
 
     init(text: String, span: Double, glyphCount: Int) {
         self.span = span
@@ -135,34 +136,37 @@ struct LyricsBlossomWordEmphasis {
         guard span.isFinite, span > 0, elapsed.isFinite, elapsed >= 0 else { return .init() }
         let response = min(span, 3)
         let release = releasedFor ?? max(0, elapsed - span)
+        guard release < 3 else { return .init() }
         let time = releasedFor == nil ? min(span, elapsed) : elapsed
         let spring = LyricsBlossomRowAppearance.criticalSpring(response: response)
+        let ordinaryLift = 3 * Self.channel(Self.ordinaryLift, elapsed: time, release: release)
         guard eligible, emphasis else {
-            return .init(lift: 3 * Self.channel(spring, elapsed: time, release: release))
+            return .init(lift: ordinaryLift)
         }
         let spacingLimit = cjk ? 0.8 : 0.4
         let step = min(spacingLimit * span / Double(glyphCount), spacingLimit)
         let start = Double(index + 1) * step
         let hold = 2 * span / Double(glyphCount)
-        let liftSpring = cjk ? AMLLSpringParameters(mass: 1, damping: 7, stiffness: 14) : spring
-        let follow = LyricsBlossomRowAppearance.criticalSpring(response: response * 1.25)
+        let liftSpring = cjk ? Self.ordinaryLift : spring
         let exit = modern ? 0 : release
         let weight = modern ? max(0, 1 - release / 0.25) : 1
         let s0 = Self.channel(spring, elapsed: time - start, release: exit)
         let s1 = Self.channel(liftSpring, elapsed: time - start, release: exit)
-        let s2 = Self.channel(spring, elapsed: time - start - hold, release: 0)
+        let s2 = Self.channel(spring, elapsed: time - start - hold, release: exit)
         let envelope = (1 - s2) * s0
         let intensity = min(1, max(0, span - 1))
         let scaleDelta = cjk ? 0 : 0.14 * intensity * envelope * weight
-        let wholeStart = Double(byteCount + 1) * step * 1.5
         let wholeEnd = Double(byteCount) * step + hold
-        let whole = Self.channel(follow, elapsed: time - wholeStart, release: exit)
-        let wholeDecay = Self.channel(follow, elapsed: time - wholeEnd, release: 0)
-        let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole * (1 - wholeDecay)
+        let whole = Self.channel(spring, elapsed: min(time, wholeEnd), release: exit + max(0, time - wholeEnd))
+        let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
         let extra = modern && !cjk ? 4.5 * intensity * envelope : 0
+        let glyphLift = 3 * s1 + extra
+        let lift = modern && release > 0
+            ? (glyphLift - 3 * Self.channel(Self.ordinaryLift, elapsed: time, release: 0)) * weight + ordinaryLift
+            : glyphLift
         return .init(scale: 1 + scaleDelta,
                      fanOffset: (Double(index) - Double(glyphCount - 1) * 0.5) * 0.5 * scaleDelta,
-                     lift: (3 * s1 + extra) * weight, glow: glow * weight)
+                     lift: lift, glow: glow * weight)
     }
 
     private static func channel(_ spring: AMLLSpringParameters, elapsed: Double, release: Double) -> Double {

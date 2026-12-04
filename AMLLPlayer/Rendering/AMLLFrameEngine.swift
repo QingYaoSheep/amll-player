@@ -289,7 +289,7 @@ struct AMLLFrameEngine {
             let clock: AMLLWordAnimationClock
 
             func presentation(at time: Double, easesOut: Bool) -> AMLLFrameState.Row.WordExit {
-                let elapsed = min(easesOut ? 0.25 : 3, max(0, time - start))
+                let elapsed = min(3, max(0, time - start))
                 return .init(clock: clock, weight: easesOut ? max(0, 1 - elapsed / 0.25) : 0, elapsed: elapsed)
             }
         }
@@ -359,6 +359,9 @@ struct AMLLFrameEngine {
             } else {
                 y.resume(position: yTransition.value, velocity: yTransition.velocity, at: time)
                 slide.resume(position: slideTransition.value, velocity: slideTransition.velocity, at: time)
+                mainScale.resume(position: mainScaleTransition.value, velocity: mainScaleTransition.velocity, target: mainScale.target)
+                backgroundScale.resume(position: backgroundScaleTransition.value, velocity: backgroundScaleTransition.velocity,
+                                       target: backgroundScale.target)
             }
         }
 
@@ -1082,7 +1085,7 @@ struct AMLLFrameEngine {
             }
             if usesBlossomSelector, !environment.reduceMotion,
                let release = motion.mainWordRelease ?? motion.backgroundWordRelease,
-               animationTime - release.start < (options.emphasis != 0 ? 0.25 : 3) {
+               animationTime - release.start < 3 {
                 allSettled = false
             }
             allSettled = allSettled && (motion.mainRetirement?.arrived ?? true) && (motion.backgroundRetirement?.arrived ?? true)
@@ -1411,7 +1414,7 @@ struct AMLLFrameEngine {
             } else {
                 !bgFocused && playing && environment.enableScale ? 75.0 : 100
             }
-            let slide = if let blossom, let background = group.background {
+            let slide: Double = if let blossom, let background = group.background {
                 LyricsBlossomRowAppearance.backgroundOffset(version: blossom.background, selected: bgFocused,
                     beforeParent: group.backgroundFirst && !environment.alwaysPostpositionBackground,
                     parentAdvance: height(group.main) + spacing, parentScale: mainScale / 100,

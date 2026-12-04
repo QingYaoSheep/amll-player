@@ -139,8 +139,12 @@ final class LyricsAnimationStyleTests: XCTestCase {
         let half = model.sample(index: 0, elapsed: 1, releasedFor: 0.125, modern: true, emphasis: true)
         XCTAssertGreaterThan(modern.lift, legacy.lift)
         XCTAssertEqual(half.scale, 1 + (modern.scale - 1) / 2, accuracy: 0.000_001)
-        XCTAssertEqual(half.lift, modern.lift / 2, accuracy: 0.000_001)
-        XCTAssertEqual(model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: true, emphasis: true).lift, 0)
+        let halfBase = model.sample(index: 0, elapsed: 1, releasedFor: 0.125, modern: true, emphasis: false).lift
+        let exitBase = model.sample(index: 0, elapsed: 1, releasedFor: 0, modern: true, emphasis: false).lift
+        XCTAssertEqual(half.lift - halfBase, (modern.lift - exitBase) / 2, accuracy: 0.000_001)
+        let released = model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: true, emphasis: true)
+        XCTAssertEqual(released.scale, 1)
+        XCTAssertEqual(released.lift, model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: true, emphasis: false).lift)
         XCTAssertGreaterThan(model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: false, emphasis: true).lift, 0)
         let cjk = LyricsBlossomWordEmphasis(text: "歌词", span: 1.2, glyphCount: 2)
         XCTAssertTrue(cjk.eligible)

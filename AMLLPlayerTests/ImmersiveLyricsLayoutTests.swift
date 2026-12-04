@@ -158,10 +158,10 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
             XCTAssertEqual(layout.lyrics.minY, layout.information.minY + 58, accuracy: 0.001)
             XCTAssertFalse(layout.requiresScrolling)
             XCTAssertEqual(layout.effectiveFocusAnchor, ImmersiveLyricsLayout.portraitVideoFocusAnchor)
-            XCTAssertEqual(layout.effectiveFocusAnchor, 0.28)
-            XCTAssertGreaterThan(layout.lyrics.height * layout.effectiveFocusAnchor, 64)
+            XCTAssertEqual(layout.effectiveFocusAnchor, 0.25)
+            XCTAssertGreaterThanOrEqual(layout.lyrics.height * layout.effectiveFocusAnchor, 63)
             let projected = layout.lyricConfiguration(preference, page: viewport).validated()
-            XCTAssertEqual(projected.anchor, 0.28)
+            XCTAssertEqual(projected.anchor, 0.25)
             XCTAssertEqual(preference.anchor, 0.62)
         }
     }

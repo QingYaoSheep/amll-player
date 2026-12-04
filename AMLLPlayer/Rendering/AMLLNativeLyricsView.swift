@@ -2084,7 +2084,8 @@ private final class AMLLNativeRow: UIView {
         let effectClock = row.blossomWordExit?.clock ?? row.wordClock
         let effectWeight = row.blossomWordExit?.weight ?? 1
         for base in runFillBases.values { base.opacity = 0 }
-        let weights = LyricsAnimationBlur.weights(radius: row.blur, maximum: blurMaximum)
+        let blurRadius = LyricsAnimationBlur.displayRadius(row.blur, style: configuration.animationStyle)
+        let weights = LyricsAnimationBlur.weights(radius: blurRadius, maximum: blurMaximum)
         let sharpWeight = weights.sharp
         base.isHidden = wordHighlight && !words.isEmpty && !characters.isEmpty
         let sourceFill = wordHighlight && sourceRunFillEnabled(configuration)
@@ -2279,7 +2280,8 @@ private final class AMLLNativeRow: UIView {
             hdrRow?.layer.removeFromSuperlayer(); hdrRow = nil
             return true
         }
-        let sharpWeight = LyricsAnimationBlur.weights(radius: row.blur, maximum: blurMaximum).sharp
+        let blurRadius = LyricsAnimationBlur.displayRadius(row.blur, style: configuration.animationStyle)
+        let sharpWeight = LyricsAnimationBlur.weights(radius: blurRadius, maximum: blurMaximum).sharp
         guard sharpWeight > 0 else { hdrRow?.layer.isHidden = true; return true }
         if hdrRow == nil, let image = sharpImage.cgImage {
             hdrRow = LyricsHDRRow(renderer: renderer, image: image, size: textLayout.size,

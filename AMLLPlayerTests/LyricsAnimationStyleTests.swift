@@ -45,6 +45,9 @@ final class LyricsAnimationStyleTests: XCTestCase {
     }
 
     func testBlossomBlurUsesEligibleDistancesAndPreservesFocusedRow() {
+        XCTAssertEqual(LyricsAnimationBlur.displayRadius(0.1, style: .appleMusic164), 0)
+        XCTAssertEqual(LyricsAnimationBlur.displayRadius(0.101, style: .appleMusic164), 0.101)
+        XCTAssertEqual(LyricsAnimationBlur.displayRadius(0.1, style: .amll), 0.1)
         let lines = (0 ..< 9).map { i in
             let start = Double(i) * 4
             return LyricLine(id: String(i), text: "Line", start: start, end: start + 3,

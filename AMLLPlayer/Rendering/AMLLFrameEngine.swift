@@ -718,10 +718,12 @@ struct AMLLFrameEngine {
             blossomProgressDragging = progressDragging
             dirty = true
         }
+        let blurBypassTarget = blossomProgressDragging ? 1.0 : 0.0
         if appleStyle {
-            let target = blossomProgressDragging ? 1.0 : 0.0
-            blossomBlurBypass += (target - blossomBlurBypass) * min(1, 14 * elapsed)
-            if abs(target - blossomBlurBypass) < 0.002 { blossomBlurBypass = target }
+            blossomBlurBypass += (blurBypassTarget - blossomBlurBypass) * min(1, 14 * elapsed)
+            if abs(blurBypassTarget - blossomBlurBypass) < 0.002 { blossomBlurBypass = blurBypassTarget }
+        } else {
+            blossomBlurBypass = 0
         }
         var layout = timeline.update(time: time + (appleStyle ? 0 : environment.advance * 1000),
                                      groups: appleStyle ? document.singingTimings : document.timings,
@@ -1004,7 +1006,7 @@ struct AMLLFrameEngine {
         }
         var rows: [AMLLFrameState.Row] = []
         rows.reserveCapacity(document.groups.count * 2)
-        var allSettled = true
+        var allSettled = !appleStyle || blossomBlurBypass == blurBypassTarget
         for index in motions.indices {
             let yPosition = usesSpringGeometry
                 ? motions[index].y.position : motions[index].yTransition.value
@@ -1043,8 +1045,7 @@ struct AMLLFrameEngine {
             let backgroundVisible = motion.active || !input.playing || !(motion.backgroundRetirement?.arrived ?? true)
             let bgAdvance = bgFirst && !appleStyle ? bgHeight * progress : 0
             let rawBlur = mainExit?.blur ?? min(blurMaximum, motion.blurTransition.value)
-            let renderedBlur = appleStyle ? rawBlur * (1 - blossomBlurBypass) : rawBlur
-            let blur = appleStyle && renderedBlur <= 0.1 ? 0 : renderedBlur
+            let blur = appleStyle ? rawBlur * (1 - blossomBlurBypass) : rawBlur
             let y = (yPosition * 10).rounded() / 10
             rows.append(.init(lineIndex: group.main, groupIndex: index, y: y + padding + bgAdvance,
                               scale: mainScalePosition / 100, brightAlpha: mainExit?.bright ?? mainAlpha.0,
@@ -1078,7 +1079,7 @@ struct AMLLFrameEngine {
                                   darkAlpha: appleStyle ? backgroundAlpha.1 : backgroundExit?.dark ?? backgroundAlpha.1,
                                   wordClock: motion.backgroundWords,
                                   opacity: appleStyle ? bgAlpha : motion.opacityTransition.value * (backgroundVisible ? 1 : 0),
-                                  blur: appleStyle ? (bgBlur > 0.1 ? bgBlur : 0) : backgroundExit?.blur ?? blur,
+                                  blur: appleStyle ? bgBlur : backgroundExit?.blur ?? blur,
                                   active: motion.backgroundSinging, hidden: bgHidden,
                                   visualFocus: backgroundState, fillComplete: motion.backgroundCompleted,
                                   hdrHold: backgroundState == .holding && !songEnded && interlude == nil,

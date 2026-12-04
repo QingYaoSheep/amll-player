@@ -27,6 +27,10 @@ enum LyricsAnimationBlur {
         return source * maximum / 6
     }
 
+    static func displayRadius(_ radius: Double, style: LyricsAnimationStyle) -> Double {
+        style == .appleMusic164 && radius <= 0.1 ? 0 : radius
+    }
+
     static func radius(distance: Int, compact: Bool, calibrated: Bool, maximum: Double) -> Double {
         guard distance != 0 else { return 0 }
         if calibrated {

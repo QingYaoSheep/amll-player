@@ -44,33 +44,110 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(LyricsAnimationBlur.radius(distance: 20, compact: true, calibrated: true, maximum: 12), 12)
     }
 
-    func testCalibratedBlurReachesNewMaximumWithoutBlurringFocusedRow() {
+    func testBlossomBlurUsesEligibleDistancesAndPreservesFocusedRow() {
         let lines = (0 ..< 9).map { i in
             let start = Double(i) * 4
             return LyricLine(id: String(i), text: "Line", start: start, end: start + 3,
                 words: [.init(text: "Line", start: start, end: start + 3)], precision: .word)
         }
-        for preset in [LyricsBlossomAnimationOptions.Preset.appleMusic164, .advance] {
+        for preset in [LyricsBlossomAnimationOptions.Preset.appleMusic164, .advance, .appleMusic264, .appleMusic27] {
             var environment = AMLLRenderEnvironment(width: 400, height: 700, screenWidth: 400, fontSize: 32)
             environment.animationStyle = .appleMusic164
             var options = LyricsBlossomAnimationOptions()
             options.apply(preset)
             environment.appleMusicAnimation = options
-            environment.lyricBlurMaximum = 8
+            environment.lyricBlurMaximum = 6
             var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,
                                          heights: Array(repeating: 60, count: lines.count))
             let input = AMLLPlayerInput(position: 5, playing: true)
             let frame = engine.render(input, delta: 0)
-            XCTAssertEqual(frame.rows[0].blur, 3, accuracy: 0.001)
+            XCTAssertEqual(frame.rows[0].blur, 3.4375, accuracy: 0.001)
             XCTAssertEqual(frame.rows[1].blur, 0)
-            XCTAssertEqual(frame.rows[2].blur, 1.8, accuracy: 0.001)
-            XCTAssertEqual(frame.rows[3].blur, 2.7, accuracy: 0.001)
-            XCTAssertEqual(frame.rows[4].blur, 4.5, accuracy: 0.001)
-            XCTAssertEqual(frame.rows[7].blur, 8, accuracy: 0.001)
+            XCTAssertEqual(frame.rows[2].blur, 2.1875, accuracy: 0.001)
+            XCTAssertEqual(frame.rows[3].blur, 3.4375, accuracy: 0.001)
+            XCTAssertEqual(frame.rows[4].blur, 4.6875, accuracy: 0.001)
+            XCTAssertEqual(frame.rows[7].blur, 6, accuracy: 0.001)
             engine.handle(.beginBrowsing)
             let browsed = engine.render(input, delta: 0)
             XCTAssertTrue(browsed.rows.allSatisfy { $0.blur == 0 })
         }
+    }
+
+    func testBlossomBackgroundSourcePositionsAndAlphaDoNotShareForegroundScale() {
+        for (mode, expectedBefore, expectedAfter) in [(0, -26.775, 83.3), (1, -15.75, 49.0)] {
+            XCTAssertEqual(LyricsBlossomRowAppearance.backgroundOffset(version: mode, selected: false, beforeParent: true,
+                parentAdvance: 100, parentScale: 0.98, childAdvance: 50, childScale: 0.63), expectedBefore, accuracy: 0.000_001)
+            XCTAssertEqual(LyricsBlossomRowAppearance.backgroundOffset(version: mode, selected: false, beforeParent: false,
+                parentAdvance: 100, parentScale: 0.98, childAdvance: 50, childScale: 0.63), expectedAfter, accuracy: 0.000_001)
+        }
+        XCTAssertEqual(LyricsBlossomRowAppearance.backgroundOffset(version: 0, selected: true, beforeParent: true,
+            parentAdvance: 100, parentScale: 1, childAdvance: 50, childScale: 0.70), -35)
+        XCTAssertTrue(LyricsBlossomRowAppearance.anchorsHiddenBackground(version: 1, selected: true, snap: false,
+            dragging: false, target: 0.0002, alpha: 0))
+        XCTAssertFalse(LyricsBlossomRowAppearance.anchorsHiddenBackground(version: 0, selected: true, snap: false,
+            dragging: false, target: 0, alpha: 0))
+        XCTAssertFalse(LyricsBlossomRowAppearance.anchorsHiddenBackground(version: 1, selected: true, snap: false,
+            dragging: false, target: 0, alpha: 2 / 255))
+        var alpha = LyricsBlossomBackgroundAlpha()
+        alpha.update(visible: true, delta: 0.1, immediately: false)
+        XCTAssertGreaterThan(alpha.value, 2 / 255)
+        XCTAssertLessThan(alpha.value, 0.30)
+        alpha.update(visible: true, delta: 10, immediately: false)
+        XCTAssertEqual(alpha.value, 0.30)
+        alpha.update(visible: false, delta: 0.1, immediately: false)
+        XCTAssertEqual(alpha.value, 0.30 * (1 + Double.pi) * exp(-Double.pi), accuracy: 0.000_001)
+        alpha.update(visible: false, delta: 1, immediately: false)
+        XCTAssertEqual(alpha.value, 0)
+    }
+
+    func testBlossomSelectionSpringAndSecondaryOpacityAreIndependent() {
+        let normal = LyricsAnimationMotion.selectionSpring(gap: nil, kind: .replace, inViewAppend: false, exitOnly: false)
+        XCTAssertEqual(normal, AMLLSpringParameters(mass: 1, damping: 18, stiffness: 100))
+        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.9, kind: .append, inViewAppend: true, exitOnly: false), normal)
+        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.9, kind: .replace, inViewAppend: false, exitOnly: true), normal)
+        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.2, kind: .initial, inViewAppend: false, exitOnly: false),
+                       AMLLSpringParameters(mass: 2, damping: 50, stiffness: 260))
+        let adaptive = LyricsAnimationMotion.selectionSpring(gap: 0.475, kind: .replace, inViewAppend: false, exitOnly: false)
+        XCTAssertEqual(adaptive.stiffness, 104.37812837426777, accuracy: 0.000_001)
+        for variant in [1, 2] {
+            var alpha = LyricsBlossomFocusAlpha()
+            alpha.update(focused: true, delta: 0, force: true, variant: variant)
+            alpha.update(focused: false, delta: 0.03, force: false, variant: variant)
+            XCTAssertGreaterThan(alpha.value.bright, 0.175)
+            if variant == 1 { XCTAssertGreaterThan(alpha.value.dark, 0.175) }
+            else { XCTAssertEqual(alpha.value.dark, 0.175) }
+        }
+        var drag = AMLLSourceTransition()
+        drag.setTarget(100, duration: 0.25, linear: true)
+        drag.update(0.0625)
+        XCTAssertEqual(drag.value, 25)
+        drag.update(0.125)
+        XCTAssertEqual(drag.value, 75)
+        drag.update(0.0625)
+        XCTAssertEqual(drag.value, 100)
+    }
+
+    func testBlossomEmphasisUsesGlyphTimingAndDifferentReleasePaths() {
+        let model = LyricsBlossomWordEmphasis(text: "Stay", span: 2, glyphCount: 4)
+        let first = model.sample(index: 0, elapsed: 0.3, releasedFor: nil, modern: false, emphasis: true)
+        let second = model.sample(index: 1, elapsed: 0.3, releasedFor: nil, modern: false, emphasis: true)
+        XCTAssertGreaterThan(first.scale, 1)
+        XCTAssertLessThan(first.fanOffset, 0)
+        XCTAssertEqual(second.scale, 1)
+        let legacy = model.sample(index: 0, elapsed: 1, releasedFor: nil, modern: false, emphasis: true)
+        let modern = model.sample(index: 0, elapsed: 1, releasedFor: 0, modern: true, emphasis: true)
+        let half = model.sample(index: 0, elapsed: 1, releasedFor: 0.125, modern: true, emphasis: true)
+        XCTAssertGreaterThan(modern.lift, legacy.lift)
+        XCTAssertEqual(half.scale, 1 + (modern.scale - 1) / 2, accuracy: 0.000_001)
+        XCTAssertEqual(half.lift, modern.lift / 2, accuracy: 0.000_001)
+        XCTAssertEqual(model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: true, emphasis: true).lift, 0)
+        XCTAssertGreaterThan(model.sample(index: 0, elapsed: 1, releasedFor: 0.25, modern: false, emphasis: true).lift, 0)
+        let cjk = LyricsBlossomWordEmphasis(text: "歌词", span: 1.2, glyphCount: 2)
+        XCTAssertTrue(cjk.eligible)
+        XCTAssertEqual(cjk.sample(index: 0, elapsed: 0.9, releasedFor: nil, modern: true, emphasis: true).scale, 1)
+        XCTAssertFalse(LyricsBlossomWordEmphasis(text: "espresso", span: 2, glyphCount: 8).eligible)
+        XCTAssertEqual(LyricsBlossomRowAppearance.scale(special: false, selected: false, wordVersion: 2), 1)
+        XCTAssertEqual(LyricsBlossomRowAppearance.scale(special: true, selected: false, wordVersion: 2), 0.63)
     }
 
     func testOlderAndUnknownStylesKeepSavedAMLLMotionAndOtherPreferences() throws {

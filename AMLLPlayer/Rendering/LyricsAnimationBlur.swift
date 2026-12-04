@@ -2,6 +2,9 @@ import Foundation
 
 extension LyricsRenderConfiguration {
     func resolvedLyricBlurMaximum(isPad: Bool) -> Double {
+        if animationStyle == .appleMusic164 {
+            return LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad)) * 6 / 8
+        }
         if tabletTypography != nil { return TabletLyricTypography.maximumBlur(level: lyricBlurLevel) }
         return LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad))
     }
@@ -18,6 +21,11 @@ enum LyricsAnimationBlur {
     }
 
     static func near(_ maximum: Double) -> Double { min(2, maximum * 0.4) }
+
+    static func blossom(distance: Int, special: Bool = false, maximum: Double = 6) -> Double {
+        let source = special ? 6 : min(6, max(0, (Double(distance) - 0.25) * 1.25))
+        return source * maximum / 6
+    }
 
     static func radius(distance: Int, compact: Bool, calibrated: Bool, maximum: Double) -> Double {
         guard distance != 0 else { return 0 }

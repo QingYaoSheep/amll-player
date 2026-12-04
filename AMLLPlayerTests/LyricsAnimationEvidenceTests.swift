@@ -83,7 +83,7 @@ final class LyricsAnimationEvidenceTests: XCTestCase {
         var alpha = LyricsBlossomFocusAlpha()
         alpha.update(focused: false, delta: 0, force: true)
         alpha.update(focused: true, delta: 0.1, force: false)
-        XCTAssertEqual(alpha.value.bright, 0.2 + 0.8 * (97.8310351866891 - 97) / 3, accuracy: 1e-8)
+        XCTAssertEqual(alpha.value.bright, 0.175 + 0.825 * (97.8310351866891 - 97) / 3, accuracy: 1e-8)
         XCTAssertGreaterThan(alpha.value.dark, 0.2)
         XCTAssertLessThan(alpha.value.dark, 0.4)
         XCTAssertFalse(alpha.arrived)
@@ -92,7 +92,7 @@ final class LyricsAnimationEvidenceTests: XCTestCase {
         XCTAssertEqual(alpha.value.bright, 1)
     }
 
-    func testBackgroundPreparationWakesAtItsOwnAdvanceBoundary() throws {
+    func testBackgroundSelectionCanPrecedeItsOwnTimedSinging() throws {
         let lines = [
             LyricLine(id: "lead", text: "Lead", start: 0, end: 10,
                       words: [.init(text: "Lead", start: 0, end: 10)], precision: .word),
@@ -109,12 +109,18 @@ final class LyricsAnimationEvidenceTests: XCTestCase {
         _ = engine.render(.init(position: 1, playing: true), delta: 0)
         for _ in 0 ..< 60 { _ = engine.render(.init(position: 1.6, playing: true), delta: 1.0 / 120) }
         let before = try XCTUnwrap(engine.render(.init(position: 1.6, playing: true), delta: 0).rows.first { $0.lineIndex == 1 })
-        XCTAssertEqual(before.visualFocus, .waiting)
+        XCTAssertEqual(before.visualFocus, .preparing)
+        XCTAssertFalse(before.active)
+        XCTAssertEqual(before.scale, 0.70, accuracy: 0.001)
+        XCTAssertEqual(before.opacity, 0.30, accuracy: 0.001)
         let after = try XCTUnwrap(engine.render(.init(position: 1.701, playing: true), delta: 0.101).rows.first { $0.lineIndex == 1 })
         XCTAssertEqual(after.visualFocus, .preparing)
         XCTAssertFalse(after.active)
         XCTAssertFalse(after.fillComplete)
         XCTAssertFalse(after.hdrHold)
+        let singing = try XCTUnwrap(engine.render(.init(position: 2.1, playing: true), delta: 0.399).rows.first { $0.lineIndex == 1 })
+        XCTAssertEqual(singing.visualFocus, .current)
+        XCTAssertTrue(singing.active)
     }
 
 }

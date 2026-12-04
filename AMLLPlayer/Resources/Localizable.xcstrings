@@ -7483,19 +7483,19 @@
         }
       }
     },
-    "保留版本选择；目前两版共用已核实的模板弹簧，次级缩放差异尚待适配。": {
+    "调整歌词行缩放及移出焦点时的退亮。": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Preserves version selection; both currently share the verified template spring while secondary scale differences remain unadapted."
+            "value": "Adjusts line scaling and how lyrics dim as they leave focus."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "保留版本选择；目前两版共用已核实的模板弹簧，次级缩放差异尚待适配。"
+            "value": "调整歌词行缩放及移出焦点时的退亮。"
           }
         }
       }

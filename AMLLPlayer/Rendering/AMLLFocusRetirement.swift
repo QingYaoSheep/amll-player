@@ -10,13 +10,15 @@ struct AMLLFocusRetirement: Sendable {
     var targetOpacity: Double
     private var remaining = AMLLSourceTransition(1)
     private var blur: AMLLSourceTransition
+    private let sourceAppearance: Bool
 
-    init(at time: Double, bright: Double, dark: Double, opacity: Double, blur: Double) {
+    init(at time: Double, bright: Double, dark: Double, opacity: Double, blur: Double, sourceAppearance: Bool = false) {
         startedAt = time
         initialBright = bright * opacity
         initialDark = dark * opacity
         targetOpacity = opacity
         self.blur = AMLLSourceTransition(blur)
+        self.sourceAppearance = sourceAppearance
         remaining.setTarget(0, duration: 0.4)
     }
 
@@ -26,7 +28,8 @@ struct AMLLFocusRetirement: Sendable {
         if immediately {
             blur.setPosition(value)
         } else {
-            blur.setTarget(value, duration: 0.4)
+            blur.setTarget(value, duration: sourceAppearance ? 0.12 : 0.4, usesTabletBlurCurve: sourceAppearance,
+                           targetThreshold: sourceAppearance ? 0.01 : 0.001)
         }
     }
 
@@ -42,7 +45,7 @@ struct AMLLFocusRetirement: Sendable {
     func presentation(opacity: Double, blurMaximum: Double = 5)
         -> (bright: Double, dark: Double, blur: Double, state: AMLLFrameState.Row.Retirement) {
         let residual = remaining.value
-        let target = 0.2 * targetOpacity
+        let target = (sourceAppearance ? 0.175 : 0.2) * targetOpacity
         let bright = target + (initialBright - target) * residual
         let dark = target + (initialDark - target) * residual
         let divisor = max(0.0001, opacity)

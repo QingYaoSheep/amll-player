@@ -12,6 +12,7 @@ struct AMLLSourceTransition: Sendable {
     private var initialVelocity: Double?
     var requiresDuration = false
     private var usesTabletBlurCurve = false
+    private var linear = false
 
     init(_ value: Double = 0) {
         self.value = value
@@ -28,6 +29,7 @@ struct AMLLSourceTransition: Sendable {
     var velocity: Double {
         guard !arrived else { return 0 }
         let t = min(1, max(0, elapsed / duration))
+        if linear { return (target - from) / duration }
         if let initialVelocity {
             return (target - from) * 6 * t * (1 - t) / duration + initialVelocity * (1 - t) * (1 - 3 * t)
         }
@@ -43,14 +45,15 @@ struct AMLLSourceTransition: Sendable {
     }
 
     mutating func setTarget(_ value: Double, duration: Double = 0.32, initialVelocity: Double? = nil,
-                            usesTabletBlurCurve: Bool = false) {
+                            usesTabletBlurCurve: Bool = false, targetThreshold: Double = 0.001, linear: Bool = false) {
         guard value.isFinite else { return }
-        guard abs(value - target) > 0.001 else { return }
+        guard abs(value - target) > targetThreshold else { return }
         from = self.value
         target = value
         elapsed = 0
         self.duration = max(0.001, duration)
         self.usesTabletBlurCurve = usesTabletBlurCurve
+        self.linear = linear
         self.initialVelocity = initialVelocity?.isFinite == true ? initialVelocity : nil
     }
 
@@ -66,7 +69,9 @@ struct AMLLSourceTransition: Sendable {
         }
         elapsed = min(duration, elapsed + delta)
         let progress = min(1, max(0, elapsed / duration))
-        if let initialVelocity {
+        if linear {
+            value = from + (target - from) * progress
+        } else if let initialVelocity {
             // A solver-mode change joins the existing position and velocity;
             // ordinary AMLL transitions keep their original cubic ease-out.
             value = from + (target - from) * progress * progress * (3 - 2 * progress)

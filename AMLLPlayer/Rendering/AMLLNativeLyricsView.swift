@@ -1611,6 +1611,9 @@ private final class AMLLNativeRow: UIView {
         var maskIndex: Int
         var advance: Double
         var animation: AMLLSourceWordAnimation.CharacterAnimation?
+        var blossomEmphasis: LyricsBlossomWordEmphasis
+        var blossomIndex: Int
+        var glyphWidth: Double
     }
 
     private let line: LyricLine
@@ -1785,10 +1788,20 @@ private final class AMLLNativeRow: UIView {
         // which may be more numerous than the provider's original words.
         let emphasis = AMLLSourceWordAnimation.chunkEmphasis(words: line.words, lineStart: line.start,
                                                              isBackground: line.isBackground, shapedChunks: layout.pronunciationEmphasisChunks)
+        let glyphsByWord = Dictionary(grouping: layout.characterFragments.filter { $0.rect.width > 0 }, by: \.wordIndex)
+        let blossomGlyphs = glyphsByWord.mapValues { fragments in
+            let indices = Array(Set(fragments.map(\.characterIndex))).sorted()
+            let word = fragments[0].word
+            let emphasis = LyricsBlossomWordEmphasis(text: word.text, span: word.end - word.start, glyphCount: indices.count)
+            let width = fragments.reduce(0.0) { $0 + $1.rect.width } / Double(indices.count)
+            return (emphasis, Dictionary(uniqueKeysWithValues: indices.enumerated().map { ($0.element, $0.offset) }), width)
+        }
         var characterConsumed: [Int: Double] = [:]
         var characterWordIndexes = Set<Int>()
         for fragment in layout.characterFragments where fragment.rect.width > 0 {
-            guard let maskIndex = maskIndexByWord[fragment.wordIndex] else { continue }
+            guard let maskIndex = maskIndexByWord[fragment.wordIndex],
+                  let (blossom, glyphIndices, glyphWidth) = blossomGlyphs[fragment.wordIndex],
+                  let glyphIndex = glyphIndices[fragment.characterIndex] else { continue }
             let piece = CALayer()
             piece.frame = fragment.rect; piece.contents = sharpImage.cgImage; piece.contentsScale = scale
             piece.contentsRect = CGRect(x: fragment.rect.minX / layout.size.width, y: fragment.rect.minY / layout.size.height,
@@ -1800,7 +1813,8 @@ private final class AMLLNativeRow: UIView {
                 ? emphasis[fragment.wordIndex][fragment.characterIndex] : nil
             let advance = characterConsumed[fragment.wordIndex, default: 0]
             characters.append(.init(layer: piece, mask: mask, fragment: fragment, maskIndex: maskIndex,
-                                    advance: advance, animation: animation))
+                                    advance: advance, animation: animation, blossomEmphasis: blossom,
+                                    blossomIndex: glyphIndex, glyphWidth: glyphWidth))
             characterConsumed[fragment.wordIndex] = advance + fragment.rect.width
             characterWordIndexes.insert(fragment.wordIndex)
         }
@@ -1942,10 +1956,9 @@ private final class AMLLNativeRow: UIView {
             settled.advance(min(visual.wordClock.time, visual.wordClock.reverseElapsed), playing: false)
             visual.wordClock = settled
         }
-        let runSample: LyricsBlossomRunLayout.Sample? = wordHighlight && configuration.animationStyle == .appleMusic164 && line.precision == .word
+        let nextSample: LyricsBlossomRunLayout.Sample? = wordHighlight && configuration.animationStyle == .appleMusic164
+            && (configuration.appleMusicAnimation ?? .init()).word != 2 && line.precision == .word
             ? runStore.sample(key: runKey, row: row.lineIndex, layout: blossomLayout, role: runRole) : nil
-        let nextSample = configuration.usesCalibratedApple164Appearance
-            ? runSample.map(blossomLayout.withCalibratedFeather) : runSample
         let flat = runStore.draftTime == nil && usesFlatDeparture(row, configuration: configuration)
         let runChanged = !flat && nextSample != blossomSample
         blossomSample = nextSample
@@ -1967,7 +1980,24 @@ private final class AMLLNativeRow: UIView {
     private func usesFlatDeparture(_ row: AMLLFrameState.Row, configuration: LyricsRenderConfiguration) -> Bool {
         configuration.animationStyle == .appleMusic164 && row.blossomWordExit != nil
             && line.precision == .word && !line.isBackground && !isRomanization
+            && (configuration.appleMusicAnimation ?? .init()).word != 2
             && (configuration.appleMusicAnimation ?? .init()).cutsForegroundOnDeparture
+    }
+
+    private func uniformWordBrightness(_ row: AMLLFrameState.Row, configuration: LyricsRenderConfiguration) -> Double? {
+        guard configuration.animationStyle == .appleMusic164,
+              (configuration.appleMusicAnimation ?? .init()).word == 2 else { return nil }
+        return row.retirement != nil ? row.brightAlpha
+            : row.active || row.visualFocus == .holding || row.visualFocus == .preparing ? row.brightAlpha : row.darkAlpha
+    }
+
+    private func blossomEmphasis(_ model: LyricsBlossomWordEmphasis, index: Int, start: Double,
+                                  clock: AMLLWordAnimationClock, exit: AMLLFrameState.Row.WordExit?,
+                                  options: LyricsBlossomAnimationOptions, emphasized: Bool) -> LyricsBlossomWordEmphasis.Sample {
+        let release = exit?.elapsed ?? (clock.enabled ? nil : clock.reverseElapsed)
+        let elapsed = clock.time - (start - line.start)
+        return model.sample(index: index, elapsed: release == nil ? elapsed : min(model.span, elapsed),
+                            releasedFor: release, modern: options.emphasis != 0, emphasis: emphasized)
     }
 
     /// One geometry calculation feeds both the SDR gradient and HDR coverage.
@@ -2048,8 +2078,9 @@ private final class AMLLNativeRow: UIView {
             accessibilityConfiguration = configuration
             accessibilityLabel = layoutLineAccessibilityText()
         }
-        let dark = row.darkAlpha
-        let bright = flatDeparture ? dark : row.brightAlpha
+        let uniform = uniformWordBrightness(row, configuration: configuration)
+        let dark = uniform ?? row.darkAlpha
+        let bright = flatDeparture ? dark : uniform ?? row.brightAlpha
         let effectClock = row.blossomWordExit?.clock ?? row.wordClock
         let effectWeight = row.blossomWordExit?.weight ?? 1
         for base in runFillBases.values { base.opacity = 0 }
@@ -2059,13 +2090,13 @@ private final class AMLLNativeRow: UIView {
         let sourceFill = wordHighlight && sourceRunFillEnabled(configuration)
         appliesSourceRunFill = sourceFill
         configureRunFillGroup(enabled: sourceFill, sharpWeight: sharpWeight)
-        let calibrated = configuration.usesCalibratedApple164Appearance
-        // The word-float curve returns -0.05 em (or -0.1 for background vocals).
-        // Use the same progress for a fixed 2 pt lift in the calibrated presets.
-        let liftUnit = calibrated ? 2 / (line.isBackground ? 0.1 : 0.05) : Double(textLayout.font.pointSize)
+        let blossom = configuration.animationStyle == .appleMusic164 ? (configuration.appleMusicAnimation ?? .init()) : nil
+        let liftUnit = Double(textLayout.font.pointSize)
+        let sourceUnit = 1 / blossomLayout.pixelsPerPoint
         // A blurred bitmap has no word mask. Preserve the same unplayed
         // brightness instead of displaying its white pixels at full alpha.
-        let lineBrightness = row.retirement != nil ? bright : (row.active || row.visualFocus == .holding ? 1.0 : dark)
+        let lineBrightness = row.retirement != nil ? bright
+            : (row.active || row.visualFocus == .holding ? (blossom == nil ? 1.0 : bright) : dark)
         let blurredAlpha = Float(sourceFill ? LyricsBlossomRunFill(bright: row.brightAlpha, dark: dark, cutsOverlay: flatDeparture).base
             : (row.retirement != nil ? bright : (words.isEmpty || !wordHighlight ? lineBrightness : dark)))
         nearBlur.opacity = weights.near * blurredAlpha
@@ -2073,7 +2104,7 @@ private final class AMLLNativeRow: UIView {
         // Remove the native focus normalization before the source's two passes.
         // The parent still owns visibility, including Hide Played Lines.
         let bodyOpacity = sourceFill ? min(1, row.opacity / 0.85) : row.opacity
-        alpha = bodyOpacity * (line.isBackground ? 0.4 : 1)
+        alpha = bodyOpacity * (line.isBackground && blossom == nil ? 0.4 : 1)
         let annotationWeight = Float(sourceFill ? row.opacity / max(0.0001, bodyOpacity) : 1)
         ruby.opacity = sharpWeight * annotationWeight
         for entry in rubyPieces {
@@ -2088,11 +2119,17 @@ private final class AMLLNativeRow: UIView {
                 let word = textLayout.sourceAtoms[fragment.wordIndex].word
                 let start = fragment.motionStart ?? word.start
                 let end = fragment.motionEnd ?? word.end
-                let elapsed = effectClock.floatElapsed(wordStart: start - line.start, duration: end - start)
-                let offset = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: end - start,
-                                                               isBackground: line.isBackground)
-                entry.layer.setAffineTransform(CGAffineTransform(translationX: 0,
-                    y: motionEnabled ? offset * liftUnit * effectWeight : 0))
+                let offset: Double
+                if let blossom {
+                    let model = LyricsBlossomWordEmphasis(text: word.text, span: end - start, glyphCount: 1)
+                    offset = -blossomEmphasis(model, index: 0, start: start, clock: effectClock,
+                        exit: row.blossomWordExit, options: blossom, emphasized: false).lift * sourceUnit
+                } else {
+                    let elapsed = effectClock.floatElapsed(wordStart: start - line.start, duration: end - start)
+                    offset = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: end - start,
+                                                               isBackground: line.isBackground) * liftUnit * effectWeight
+                }
+                entry.layer.setAffineTransform(CGAffineTransform(translationX: 0, y: motionEnabled && !isRomanization ? offset : 0))
             }
             guard let start = fragment.start, let end = fragment.end,
                   start.isFinite, end.isFinite, end > start
@@ -2100,6 +2137,11 @@ private final class AMLLNativeRow: UIView {
                 // Legacy/untimed annotation remains visible; never manufacture
                 // syllable timing from its character count.
                 entry.mask.colors = [UIColor.white.cgColor, UIColor.white.cgColor]
+                continue
+            }
+            if let uniform {
+                let color = UIColor.white.withAlphaComponent(uniform).cgColor
+                entry.mask.colors = [color, color]
                 continue
             }
             if flatDeparture {
@@ -2136,9 +2178,15 @@ private final class AMLLNativeRow: UIView {
             var lift = 0.0
             if motionEnabled && !isRomanization {
                 let duration = word.end - word.start
-                let elapsed = effectClock.floatElapsed(wordStart: word.start - line.start, duration: duration)
-                lift = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
-                    * liftUnit * effectWeight
+                if let blossom {
+                    let model = LyricsBlossomWordEmphasis(text: word.text, span: duration, glyphCount: 1)
+                    lift = -blossomEmphasis(model, index: 0, start: word.start, clock: effectClock,
+                        exit: row.blossomWordExit, options: blossom, emphasized: false).lift * sourceUnit
+                } else {
+                    let elapsed = effectClock.floatElapsed(wordStart: word.start - line.start, duration: duration)
+                    lift = AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
+                        * liftUnit * effectWeight
+                }
             }
             entry.layer.setAffineTransform(CGAffineTransform(translationX: 0, y: lift))
             let fill = runFill(range: entry.fragment.range, row: row, configuration: configuration, cutsOverlay: flatDeparture)
@@ -2168,31 +2216,36 @@ private final class AMLLNativeRow: UIView {
         }
         for entry in characters {
             let word = entry.fragment.word
-            let presentation = motionEnabled && configuration.emphasizeWords
-                ? entry.animation?.sample(lineTime: effectClock.time)
-                : nil
-            let presetWeight = configuration.animationStyle == .appleMusic164
-                ? (configuration.appleMusicAnimation ?? .init()).emphasisReleaseWeight(
-                    lineTime: effectClock.time, wordEnd: word.end - line.start,
-                    reverseElapsed: effectClock.enabled ? 0 : effectClock.reverseElapsed)
-                : 1
-            let emphasisWeight = presetWeight * effectWeight
-            let scale = 1 + ((presentation?.scale ?? 1) - 1) * emphasisWeight * (calibrated ? 0.14 / 0.12 : 1)
-            let x = (presentation?.offsetX ?? 0) * emphasisWeight * textLayout.font.pointSize
-            var y = 0.0
-            if !isRomanization {
-                y = (presentation?.offsetY ?? 0) * emphasisWeight * textLayout.font.pointSize
-                if motionEnabled {
-                    let duration = max(0.001, entry.fragment.range.length > 0 ? word.end - word.start : 0.001)
+            let scale: Double, x: Double, y: Double, glow: Double, glowRadius: Double
+            if let blossom {
+                let presentation = motionEnabled ? blossomEmphasis(entry.blossomEmphasis, index: entry.blossomIndex,
+                    start: word.start, clock: effectClock, exit: row.blossomWordExit,
+                    options: blossom, emphasized: configuration.emphasizeWords) : .init()
+                scale = presentation.scale
+                x = presentation.fanOffset * entry.glyphWidth * (entry.fragment.rtl ? -1 : 1)
+                y = isRomanization ? 0 : -presentation.lift * sourceUnit
+                glow = presentation.glow
+                glowRadius = 5 * sourceUnit
+            } else {
+                let presentation = motionEnabled && configuration.emphasizeWords
+                    ? entry.animation?.sample(lineTime: effectClock.time) : nil
+                scale = 1 + ((presentation?.scale ?? 1) - 1) * effectWeight
+                x = (presentation?.offsetX ?? 0) * effectWeight * textLayout.font.pointSize
+                var offset = (presentation?.offsetY ?? 0) * effectWeight * textLayout.font.pointSize
+                if motionEnabled && !isRomanization {
+                    let duration = max(0.001, word.end - word.start)
                     let elapsed = effectClock.floatElapsed(wordStart: word.start - line.start, duration: duration)
-                    y += AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
+                    offset += AMLLSourceWordAnimation.wordFloat(elapsed: elapsed, duration: duration, isBackground: line.isBackground)
                         * liftUnit * effectWeight
                 }
+                y = isRomanization ? 0 : offset
+                glow = (presentation?.glowOpacity ?? 0) * effectWeight
+                glowRadius = (presentation?.glowRadius ?? 0) * effectWeight * textLayout.font.pointSize
             }
             entry.layer.setAffineTransform(CGAffineTransform(translationX: x, y: y).scaledBy(x: scale, y: scale))
             entry.layer.shadowColor = UIColor.white.cgColor
-            entry.layer.shadowRadius = CGFloat((presentation?.glowRadius ?? 0) * emphasisWeight) * textLayout.font.pointSize
-            entry.layer.shadowOpacity = Float((presentation?.glowOpacity ?? 0) * emphasisWeight)
+            entry.layer.shadowRadius = glowRadius
+            entry.layer.shadowOpacity = Float(glow)
             entry.layer.shadowOffset = .zero
             let fill = runFill(range: entry.fragment.range, row: row, configuration: configuration, cutsOverlay: flatDeparture)
             if let fill { applyRunFillBase(to: entry.layer, opacity: Float(fill.base)) }
@@ -2237,10 +2290,13 @@ private final class AMLLNativeRow: UIView {
         }
         guard let hdrRow else { return false }
         var pieces: [LyricsHDRRow.Piece] = []
+        let uniform = uniformWordBrightness(row, configuration: configuration)
         if !base.isHidden {
-            let opacity = words.isEmpty ? (row.retirement != nil ? row.brightAlpha : (row.active || row.visualFocus == .holding ? 1.0 : row.darkAlpha)) : row.darkAlpha
+            let activeOpacity = configuration.animationStyle == .appleMusic164 ? row.brightAlpha : 1.0
+            let opacity = words.isEmpty ? (row.retirement != nil ? row.brightAlpha
+                : (row.active || row.visualFocus == .holding ? activeOpacity : row.darkAlpha)) : row.darkAlpha
             pieces.append(.init(rect: bounds, transform: .identity, rtl: false, edge: bounds.width,
-                                feather: 0, dark: opacity, bright: opacity))
+                                feather: 0, dark: uniform ?? opacity, bright: uniform ?? opacity))
         } else {
             for entry in words where !entry.layer.isHidden {
                 let (edge, feather) = fillWindow(range: entry.fragment.range, width: entry.fragment.rect.width,
@@ -2253,7 +2309,8 @@ private final class AMLLNativeRow: UIView {
                 }
                 pieces.append(.init(rect: entry.fragment.rect, transform: entry.layer.affineTransform(),
                                     rtl: entry.fragment.rtl, edge: edge, feather: feather,
-                                    dark: fill == nil ? row.darkAlpha : 0, bright: fill?.overlay ?? row.brightAlpha))
+                                    dark: fill == nil ? (uniform ?? row.darkAlpha) : 0,
+                                    bright: fill?.overlay ?? uniform ?? row.brightAlpha))
             }
             for entry in characters {
                 let (edge, feather) = fillWindow(range: entry.fragment.range, width: entry.fragment.rect.width,
@@ -2266,7 +2323,8 @@ private final class AMLLNativeRow: UIView {
                 }
                 pieces.append(.init(rect: entry.fragment.rect, transform: entry.layer.affineTransform(),
                                     rtl: entry.fragment.rtl, edge: edge, feather: feather,
-                                    dark: fill == nil ? row.darkAlpha : 0, bright: fill?.overlay ?? row.brightAlpha,
+                                    dark: fill == nil ? (uniform ?? row.darkAlpha) : 0,
+                                    bright: fill?.overlay ?? uniform ?? row.brightAlpha,
                                     glowRadius: entry.layer.shadowRadius, glowOpacity: Double(entry.layer.shadowOpacity)))
             }
         }

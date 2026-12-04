@@ -120,10 +120,6 @@ struct LyricsBlossomRunLayout {
         .init(starts: records.map { Double(Self.cursor(at: time, segments: $0) - 2) / pixelsPerPoint - feather }, feather: feather)
     }
 
-    func withCalibratedFeather(_ sample: Sample) -> Sample {
-        // Keep the bright edge and the cursor's separate 30-unit tail intact.
-        .init(starts: sample.starts, feather: 40 / pixelsPerPoint)
-    }
     func equivalent(to other: Self) -> Bool {
         pixelsPerPoint == other.pixelsPerPoint && sourceText.utf8.elementsEqual(other.sourceText.utf8)
             && records == other.records && placements == other.placements

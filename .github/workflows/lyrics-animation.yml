@@ -79,6 +79,7 @@ jobs:
       - name: Resolve packages
         run: xcodebuild -resolvePackageDependencies -project AMLLPlayer.xcodeproj -scheme AMLLPlayer
       - name: Prepare reference simulators
+        id: prepare_simulators
         run: |
           if ! xcrun simctl list runtimes --json | node -e 'const fs = require("node:fs"); const { selectRuntime } = require("./Scripts/prepare-ci-simulators.cjs"); selectRuntime(JSON.parse(fs.readFileSync(0, "utf8")).runtimes)'; then
             xcodebuild -downloadPlatform iOS
@@ -129,6 +130,7 @@ jobs:
             build/Page-presentation-summary.json
           if-no-files-found: ignore
       - name: Test animation engine and real settings page
+        if: ${{ !cancelled() && steps.prepare_simulators.outcome == 'success' }}
         run: |
           mkdir -p build
           set +e

@@ -1,20 +1,19 @@
 @testable import AMLLPlayer
+import os
 import XCTest
 
 @MainActor
 final class SleepTimerControllerTests: XCTestCase {
     func testCountdownExpiresTriggersPauseOnceAndResetsToOff() async throws {
-        var now = Date(timeIntervalSince1970: 1_000)
-        var recordedDelay: TimeInterval?
+        let now = Date(timeIntervalSince1970: 1_000)
+        let waiting = OSAllocatedUnfairLock(initialState: Optional<(TimeInterval, CheckedContinuation<Void, Error>)>.none)
         var pauseCount = 0
-        var resumeTimer: CheckedContinuation<Void, Error>?
 
         let controller = SleepTimerController(
             now: { now },
             sleep: { seconds in
-                recordedDelay = seconds
                 try await withCheckedThrowingContinuation { continuation in
-                    resumeTimer = continuation
+                    waiting.withLock { $0 = (seconds, continuation) }
                 }
             },
             onTriggerPause: {
@@ -26,13 +25,17 @@ final class SleepTimerControllerTests: XCTestCase {
         XCTAssertTrue(controller.isActive)
         XCTAssertEqual(controller.remainingSeconds(at: now), 900)
 
-        for _ in 0 ..< 20 where resumeTimer == nil {
-            await Task.yield()
+        for _ in 0 ..< 200 where waiting.withLock({ $0 == nil }) {
+            try await Task.sleep(for: .milliseconds(1))
         }
-        XCTAssertEqual(recordedDelay, 900)
-        resumeTimer?.resume()
-        for _ in 0 ..< 20 where pauseCount == 0 {
-            await Task.yield()
+        let (delay, continuation) = try XCTUnwrap(waiting.withLock { result in
+            defer { result = nil }
+            return result
+        })
+        XCTAssertEqual(delay, 900)
+        continuation.resume()
+        for _ in 0 ..< 200 where pauseCount == 0 {
+            try await Task.sleep(for: .milliseconds(1))
         }
 
         XCTAssertEqual(pauseCount, 1)
@@ -44,25 +47,29 @@ final class SleepTimerControllerTests: XCTestCase {
     func testExtendMovesDeadlineAndCancelPreventsPause() async throws {
         let now = Date(timeIntervalSince1970: 2_000)
         var pauseCount = 0
-        var delays: [TimeInterval] = []
+        let delays = OSAllocatedUnfairLock(initialState: [TimeInterval]())
 
         let controller = SleepTimerController(
             now: { now },
             sleep: { seconds in
-                delays.append(seconds)
+                delays.withLock { $0.append(seconds) }
                 try await Task.sleep(for: .seconds(60))
             },
             onTriggerPause: { pauseCount += 1 }
         )
 
         controller.start(minutes: 15)
-        await Task.yield()
+        for _ in 0 ..< 200 where delays.withLock({ $0.isEmpty }) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         XCTAssertEqual(controller.remainingSeconds(at: now), 900)
 
         controller.extend(minutes: 5)
-        await Task.yield()
+        for _ in 0 ..< 200 where delays.withLock({ $0.count < 2 }) {
+            try await Task.sleep(for: .milliseconds(1))
+        }
         XCTAssertEqual(controller.remainingSeconds(at: now), 1_200)
-        XCTAssertEqual(delays, [900, 1_200])
+        XCTAssertEqual(delays.withLock { $0 }, [900, 1_200])
 
         controller.cancel()
         XCTAssertEqual(controller.mode, .off)

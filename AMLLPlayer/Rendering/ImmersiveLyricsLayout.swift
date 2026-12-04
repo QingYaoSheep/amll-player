@@ -12,7 +12,7 @@ struct ImmersiveLyricsArtworkSource: Equatable {
 
 /// Layout only: no song time, playback state or lyric animation lives here.
 struct ImmersiveLyricsLayout: Equatable {
-    static let focusAnchor = 0.18
+    static let focusAnchor = 0.15
     static let portraitVideoFocusAnchor = 0.28
     let cover: CGRect
     let visibleCover: CGRect

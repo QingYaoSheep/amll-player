@@ -196,7 +196,7 @@ import XCTest
             canvas.frame.size.height = immersive ? 360 : 874
             var configuration = LyricsRenderConfiguration()
             configuration.immersiveLyrics = immersive
-            configuration.anchor = immersive ? 0.18 : 0.28
+            configuration.anchor = immersive ? ImmersiveLyricsLayout.focusAnchor : 0.28
             configuration.translation = false; configuration.romanization = false
             configuration.emphasizeWords = false; configuration.enableScale = false
             configuration.blurInactive = false; configuration.hdr = .init(enabled: false)

@@ -63,7 +63,7 @@ import XCTest
         let item = player.currentItem, revision = model.lyricsSeekRevision
         for immersive in [true, false] {
             model.renderPreferences.configuration.immersiveLyrics = immersive
-            let expected = immersive ? 0.18 : 0.62
+            let expected = immersive ? ImmersiveLyricsLayout.focusAnchor : 0.62
             try await wait("production focus at \(expected)") {
                 host.view.setNeedsLayout(); host.view.layoutIfNeeded()
                 guard let frame = canvas.frameState, frame.settled, let row = frame.rows.first,

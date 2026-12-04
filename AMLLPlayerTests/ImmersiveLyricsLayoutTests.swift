@@ -113,7 +113,7 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
         XCTAssertEqual(large.effectiveFocusAnchor, ImmersiveLyricsLayout.focusAnchor)
     }
 
-    func testFocusIsEighteenPercentWithoutChangingOrdinaryPreferences() {
+    func testFocusIsFifteenPercentWithoutChangingOrdinaryPreferences() {
         var preference = LyricsRenderConfiguration()
         preference.anchor = 0.62
         preference.sizePreset = .medium
@@ -121,12 +121,12 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
         let layout = ImmersiveLyricsLayout.resolve(viewport: page, artwork: CGSize(width: 1, height: 1),
             informationHeight: 64, bottomInset: 34)
         let projected = layout.lyricConfiguration(preference, page: page).validated()
-        XCTAssertEqual(projected.anchor, 0.18)
+        XCTAssertEqual(projected.anchor, 0.15)
         XCTAssertEqual(projected.fontSize, preference.resolvedFontSize(width: page.width, height: page.height))
         XCTAssertNil(projected.sizePreset)
         XCTAssertEqual(preference.anchor, 0.62)
         XCTAssertEqual(preference.sizePreset, .medium)
-        preference.anchor = 0.18
+        preference.anchor = 0.15
         XCTAssertEqual(preference.validated().anchor, 0.2, "The ordinary anchor range must stay unchanged")
     }
 

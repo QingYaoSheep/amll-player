@@ -200,6 +200,8 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
                 var overlapY: Double?
                 var overlapPitch: Double?
                 var exitY: Double?
+                var departureClock: LyricsBlossomEmphasisClock?
+                var sawEmphasisReleaseAdvance = false
                 var sawExitMovement = false
                 while now < 24 {
                     let dt = cadence[tick % cadence.count]
@@ -226,8 +228,18 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
                         XCTAssertEqual(schedule.selected, [4])
                         XCTAssertEqual(schedule.left, [3])
                         XCTAssertTrue(schedule.catchUp.isEmpty)
+                        let release = try XCTUnwrap(frame.rows[3].blossomWordExit)
+                        XCTAssertEqual(release.elapsed, 0)
+                        XCTAssertEqual(release.weight, 1)
+                        departureClock = try XCTUnwrap(release.emphasisClock)
                         sawExit = true
                         exitY = frame.rows[3].y
+                    }
+                    if let departureClock, let release = frame.rows[3].blossomWordExit,
+                       let elapsed = release.elapsed, elapsed > 0, elapsed < 0.25 {
+                        XCTAssertEqual(release.emphasisClock, departureClock)
+                        XCTAssertEqual(release.weight, 1 - elapsed / 0.25, accuracy: 0.000_001)
+                        sawEmphasisReleaseAdvance = true
                     }
                     if let exitY, frame.rows[3].y < exitY - 1 { sawExitMovement = true }
                     if schedule.catchUp.contains(5) {
@@ -242,6 +254,7 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
                 XCTAssertTrue(sawExit, preset.title)
                 XCTAssertTrue(sawWrapped, preset.title)
                 XCTAssertTrue(sawExitMovement, preset.title)
+                XCTAssertTrue(sawEmphasisReleaseAdvance, preset.title)
                 if let overlapY, let overlapPitch {
                     XCTAssertGreaterThan(overlapPitch, 0)
                     XCTAssertEqual(overlapY, environment.height * environment.alignPosition, accuracy: 1)

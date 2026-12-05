@@ -57,6 +57,21 @@ struct LyricsBlossomSpring: Sendable {
         position = value.position; velocity = value.velocity
         if arrived { resume(position: target, velocity: 0, target: target) }
     }
+
+    mutating func retargetPreservingVelocity(_ target: Double) {
+        resume(position: position, velocity: velocity, target: target)
+    }
+
+    /// The word emphasis channels use the native signed velocity and
+    /// acceleration tests. Layout springs keep their existing rest policy.
+    mutating func updateEmphasis(_ delta: Double) {
+        elapsed += delta
+        let value = Self.sample(from: from, to: target, velocity: initialVelocity, time: elapsed, parameters: parameters)
+        position = value.position; velocity = value.velocity
+        guard abs(target - position) < 0.01, velocity < 0.01 else { return }
+        let acceleration = (parameters.stiffness * (target - position) - parameters.damping * velocity) / parameters.mass
+        if acceleration < 0.01 { resume(position: target, velocity: 0, target: target) }
+    }
 }
 
 /// One production seam for switching solvers without resetting schedules or

@@ -322,9 +322,14 @@ final class LyricsRomanizationEngineTests: XCTestCase {
             return view.subviews.lazy.compactMap { find(in: $0, identifier: identifier) }.first
         }
         func glyphs(in layer: CALayer) -> [CALayer] {
-            if layer.isHidden { return [] }
+            if layer.isHidden || layer.opacity == 0 { return [] }
             if layer.mask is CAGradientLayer { return [layer] }
             return (layer.sublayers ?? []).flatMap { glyphs(in: $0) }
+        }
+        func wordHalo(in layer: CALayer) -> CALayer? {
+            guard !layer.isHidden, layer.opacity > 0 else { return nil }
+            if layer.name == "blossomEmphasis" { return layer }
+            return (layer.sublayers ?? []).lazy.compactMap(wordHalo).first
         }
 
         for (index, preset) in LyricsBlossomAnimationOptions.Preset.allCases.enumerated() {
@@ -338,6 +343,29 @@ final class LyricsRomanizationEngineTests: XCTestCase {
             canvas.advanceFrame(delta: 0)
             let main = try XCTUnwrap(find(in: canvas, identifier: "lyricRow.match"))
             let roman = try XCTUnwrap(find(in: canvas, identifier: "lyricRow.match.romanization"))
+            if let mainHalo = wordHalo(in: main.layer) {
+                let romanHalo = try XCTUnwrap(wordHalo(in: roman.layer))
+                let bodyInk = try XCTUnwrap(mainHalo.sublayers?.first)
+                let romanInk = try XCTUnwrap(romanHalo.sublayers?.first)
+                let bodyMask = try XCTUnwrap(bodyInk.mask as? CAGradientLayer)
+                let romanMask = try XCTUnwrap(romanInk.mask as? CAGradientLayer)
+                XCTAssertEqual(bodyMask.startPoint.x, romanMask.startPoint.x, accuracy: 0.0001)
+                XCTAssertEqual(bodyMask.endPoint.x, romanMask.endPoint.x, accuracy: 0.0001)
+                XCTAssertEqual(mainHalo.shadowRadius, romanHalo.shadowRadius)
+                XCTAssertEqual(mainHalo.shadowOpacity, romanHalo.shadowOpacity)
+                let bodyStamps = try XCTUnwrap(bodyInk.sublayers)
+                let romanStamps = try XCTUnwrap(romanInk.sublayers)
+                XCTAssertEqual(bodyStamps.count, 2)
+                XCTAssertEqual(romanStamps.count, bodyStamps.count)
+                XCTAssertTrue(bodyStamps.contains { $0.affineTransform().ty != 0 })
+                for (body, pronunciation) in zip(bodyStamps, romanStamps) {
+                    var emphasisOnly = body.affineTransform()
+                    emphasisOnly.ty = 0
+                    XCTAssertEqual(emphasisOnly, pronunciation.affineTransform())
+                }
+                continue
+            }
+            XCTAssertNil(wordHalo(in: roman.layer))
             let mainGlyphs = glyphs(in: main.layer)
             let romanGlyphs = glyphs(in: roman.layer)
             XCTAssertEqual(mainGlyphs.count, 2)

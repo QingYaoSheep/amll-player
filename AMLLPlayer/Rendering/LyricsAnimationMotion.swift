@@ -109,6 +109,9 @@ struct LyricsBlossomWordEmphasis {
         var fanOffset = 0.0
         var lift = 0.0
         var glow = 0.0
+        var ordinaryLift = 0.0
+        var secondaryLift: Double?
+        var emphasisVisible = false
     }
 
     let span: Double
@@ -116,20 +119,53 @@ struct LyricsBlossomWordEmphasis {
     let cjk: Bool
     let eligible: Bool
     let byteCount: Int
-    static let ordinaryLiftAmplitude = 3.45
+    let longASCII: Bool
+    let sourceSpan: Double
+    let liftAmplitude: Double
+    static let ordinaryLiftAmplitude = 3.0
     private static let ordinaryLift = AMLLSpringParameters(mass: 1, damping: 7, stiffness: 14)
 
-    init(text: String, span: Double, glyphCount: Int) {
+    init(text: String, span: Double, glyphCount: Int, sourceSpan: Double? = nil,
+         sourceSpecial: Bool = false, liftSetting: Int = 1) {
         self.span = span
         self.glyphCount = max(1, glyphCount)
         let scalars = text.unicodeScalars
-        cjk = scalars.contains { scalar in
+        cjk = Self.containsNarrowCJK(text)
+        eligible = cjk ? scalars.count > 1 : span >= 1 && (1...7).contains(scalars.count) && !sourceSpecial
+        byteCount = text.utf8.count
+        longASCII = span >= 1 && scalars.count > 7 && scalars.allSatisfy {
+            (0x20...0x7e).contains($0.value) || $0.value == 9 || $0.value == 10 || $0.value == 13
+        }
+        self.sourceSpan = sourceSpan ?? span
+        liftAmplitude = Double(2 + min(4, max(0, liftSetting)))
+    }
+
+    static func containsNarrowCJK(_ text: String) -> Bool {
+        text.unicodeScalars.contains { scalar in
             let value = scalar.value
             return (0x4e00..<0xa000).contains(value) || (0x3400..<0x4dc0).contains(value)
                 || (0x3040..<0x3100).contains(value)
         }
-        eligible = cjk ? scalars.count > 1 : span >= 1 && (1...7).contains(scalars.count)
-        byteCount = text.utf8.count
+    }
+
+    var step: Double {
+        let limit = cjk ? 0.8 : 0.4
+        return min(limit, limit * span / Double(glyphCount))
+    }
+    var hold: Double { 2 * span / Double(glyphCount) }
+    var secondaryStart: Double { (Double(byteCount) + 1) * step * 1.5 }
+    var scaleCap: Double { cjk ? 1 : 1 + 0.14 * min(1, max(0, span - 1)) }
+    var canDrawHistory: Bool {
+        eligible && !cjk && scaleCap >= 1.13 && sourceSpan > 1.2 && glyphCount <= 4
+            && byteCount > 0 && Float(Double(Float(sourceSpan) / Float(byteCount)) * 0.4) < 0.1
+    }
+
+    static func settlingTail(_ spring: AMLLSpringParameters) -> Double {
+        let criticalDamping = 2 * sqrt(spring.stiffness * spring.mass)
+        let error = -log(0.01)
+        if spring.damping >= criticalDamping { return 2 * spring.mass * error / spring.damping }
+        let omega = sqrt(spring.stiffness / spring.mass), zeta = spring.damping / criticalDamping
+        return max(4 / (omega * sqrt(1 - zeta * zeta)), error / (omega * zeta))
     }
 
     func sample(index: Int, elapsed: Double, releasedFor: Double?, modern: Bool,
@@ -138,38 +174,51 @@ struct LyricsBlossomWordEmphasis {
         let response = min(span, 3)
         let release = releasedFor ?? max(0, elapsed - span)
         let liftTime = (liftElapsed ?? elapsed) + (releasedFor ?? 0)
-        let ordinaryLift = Self.ordinaryLiftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
-        guard release < 3 else { return .init(lift: ordinaryLift) }
+        let ordinaryLift = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
         let time = releasedFor == nil ? min(span, elapsed) : elapsed
         let spring = LyricsBlossomRowAppearance.criticalSpring(response: response)
-        guard eligible, emphasis else {
-            return .init(lift: ordinaryLift)
+        if emphasis, longASCII, release < 3 {
+            let follow = LyricsBlossomRowAppearance.criticalSpring(response: response * 1.25)
+            let baseline = Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
+            func lift(after start: Double) -> Double {
+                guard release > 0 else { return liftAmplitude * Self.channel(follow, elapsed: time - start, release: 0) }
+                let departing = Self.channel(follow, elapsed: time - start, release: 0) - baseline
+                return ordinaryLift + liftAmplitude * LyricsBlossomSpring.sample(
+                    from: departing, to: 0, velocity: 0, time: release, parameters: follow).position
+            }
+            let main = lift(after: 0)
+            let second = lift(after: secondaryStart)
+            return .init(lift: main, ordinaryLift: ordinaryLift, secondaryLift: second)
         }
-        let spacingLimit = cjk ? 0.8 : 0.4
-        let step = min(spacingLimit * span / Double(glyphCount), spacingLimit)
+        guard release < 3 else { return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift) }
+        guard eligible, emphasis else {
+            return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift)
+        }
         let start = Double(index + 1) * step
-        let hold = 2 * span / Double(glyphCount)
         let liftSpring = cjk ? Self.ordinaryLift : spring
         let exit = modern ? 0 : release
         let weight = modern ? max(0, 1 - release / 0.25) : 1
+        let wholeEnd = Double(byteCount) * step + hold
+        guard time <= wholeEnd + Self.settlingTail(liftSpring), weight > 0 else {
+            return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift)
+        }
         let s0 = Self.channel(spring, elapsed: time - start, release: exit)
-        let s1 = Self.channel(liftSpring, elapsed: (modern ? time : liftTime) - start, release: 0)
+        let s1 = Self.channel(liftSpring, elapsed: time - start, release: exit)
         let s2 = Self.channel(spring, elapsed: time - start - hold, release: exit)
         let envelope = (1 - s2) * s0
         let intensity = min(1, max(0, span - 1))
-        let scaleDelta = cjk ? 0 : 0.14 * intensity * envelope * weight
-        let wholeEnd = Double(byteCount) * step + hold
+        let scaleDelta = (scaleCap - 1) * envelope * weight
         let whole = Self.channel(spring, elapsed: min(time, wholeEnd), release: exit + max(0, time - wholeEnd))
         let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
-        let extra = modern && !cjk ? 4.5 * intensity * envelope : 0
-        let glyphLift = Self.ordinaryLiftAmplitude * s1 + extra
-        let baseAtRelease = Self.ordinaryLiftAmplitude * Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
+        let extra = modern && !cjk ? 1.5 * liftAmplitude * intensity * envelope : 0
+        let glyphLift = liftAmplitude * s1 + extra
+        let baseAtRelease = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
         let lift = modern && release > 0
             ? (glyphLift - baseAtRelease) * weight + ordinaryLift
             : glyphLift
         return .init(scale: 1 + scaleDelta,
                      fanOffset: (Double(index) - Double(glyphCount - 1) * 0.5) * 0.5 * scaleDelta,
-                     lift: lift, glow: glow * weight)
+                     lift: lift, glow: glow * weight, ordinaryLift: ordinaryLift, emphasisVisible: time > 0)
     }
 
     private static func channel(_ spring: AMLLSpringParameters, elapsed: Double, release: Double) -> Double {
@@ -178,6 +227,24 @@ struct LyricsBlossomWordEmphasis {
         guard release > 0 else { return value.position }
         return LyricsBlossomSpring.sample(from: value.position, to: 0, velocity: value.velocity,
                                          time: release, parameters: spring).position
+    }
+}
+
+/// Samples only the glyphs that can take the source history branch. A row's
+/// existing frame loop owns writes, and resets drop the bounded history.
+struct LyricsBlossomGlyphHistory {
+    private var samples: [LyricsBlossomWordEmphasis.Sample] = []
+    private var next = 0
+
+    mutating func push(_ sample: LyricsBlossomWordEmphasis.Sample, step: Double,
+                       delta: Double) -> LyricsBlossomWordEmphasis.Sample? {
+        guard delta.isFinite, delta > 0 else { return nil }
+        if samples.count < 80 { samples.append(sample) }
+        else { samples[next] = sample }
+        next = (next + 1) % 80
+        guard samples.count > 1 else { return nil }
+        let lag = Int(min(Double(samples.count - 1), max(1, 1.5 * step / delta)))
+        return samples[(next - lag + 159) % 80]
     }
 }
 

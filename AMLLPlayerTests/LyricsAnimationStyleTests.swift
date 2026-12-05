@@ -4,6 +4,65 @@ import XCTest
 
 @MainActor
 final class LyricsAnimationStyleTests: XCTestCase {
+    func testBlossomMaskBranchesUseSourceThresholdAndStraightRGBA() {
+        typealias Paint = LyricsBlossomRunFill.Paint
+        let white = Paint(front: 0.85, back: 0.30, brightness: Double(Float(1.001)))
+        XCTAssertTrue(white.gradient)
+        XCTAssertEqual(white.front, .init(gray: 1, alpha: 0.85))
+        XCTAssertEqual(white.back, .init(gray: 1, alpha: 0.30))
+        let luminance = Paint(front: 0.85, back: 0.30, brightness: 1.2)
+        XCTAssertEqual(luminance.front, .init(gray: Float(1.2) * Float(0.85), alpha: 1))
+        XCTAssertEqual(luminance.back, .init(gray: 0.30, alpha: 1))
+        let overlay = Paint(front: 0.85, back: 0.30, brightness: 1.2, forced: true)
+        XCTAssertEqual(overlay.front, .init(gray: 1.2, alpha: 0.85))
+        XCTAssertEqual(overlay.back, .init(gray: 1.2, alpha: 0))
+        let flat = Paint(front: 0.401, back: 0.4, brightness: 1.2)
+        XCTAssertFalse(flat.gradient)
+        XCTAssertEqual(flat.front, .init(gray: Float(1.2) * Float(0.4), alpha: 1))
+        XCTAssertEqual(flat.front, flat.back)
+        XCTAssertFalse(Paint(front: 0, back: Double(Float(0.007843138).nextDown), brightness: 1).gradient)
+        XCTAssertTrue(Paint(front: 0, back: Double(Float(0.007843138)), brightness: 1).gradient)
+        XCTAssertTrue(Paint(front: 0, back: 0, brightness: 1, forced: true).gradient)
+    }
+
+    func testBlossomViewportFeathersFollowWindowCoordinates() {
+        let normal = LyricsBlossomViewportFeather.wide(height: 800, scale: 1, alternate: false)
+        XCTAssertEqual(normal.top, 60...110)
+        XCTAssertEqual(normal.bottom, 630...730)
+        XCTAssertEqual(LyricsBlossomViewportFeather.wide(height: 800, scale: 1, alternate: true).bottom, 530...730)
+        let narrow = LyricsBlossomViewportFeather.narrow(height: 800, coverBottom: 60, reserve: 80)
+        XCTAssertEqual(narrow.top, 60...160)
+        XCTAssertEqual(narrow.bottom, 570...720)
+        let mini = LyricsBlossomViewportFeather.wide(height: 400, scale: 0.5, alternate: false, miniTop: 55, miniScale: 1)
+        XCTAssertEqual(mini.top, 55...115)
+        XCTAssertEqual(mini.bottom, 315...365)
+    }
+
+    func testBlossomLongNotesDistinguishShapedGlyphsAndUnicodeCodePoints() {
+        XCTAssertFalse(LyricsBlossomWordEmphasis(text: "Hold", span: 0.999, glyphCount: 4).eligible)
+        XCTAssertTrue(LyricsBlossomWordEmphasis(text: "Hold", span: 1, glyphCount: 4).eligible)
+        XCTAssertFalse(LyricsBlossomWordEmphasis(text: "Hold", span: 1, glyphCount: 4, sourceSpecial: true).eligible)
+        XCTAssertFalse(LyricsBlossomWordEmphasis(text: "啊", span: 2, glyphCount: 1).eligible)
+        XCTAssertTrue(LyricsBlossomWordEmphasis(text: "啊呀", span: 0.5, glyphCount: 2).eligible)
+        XCTAssertTrue(LyricsBlossomWordEmphasis(text: "한글", span: 1, glyphCount: 2).eligible)
+        let ascii = LyricsBlossomWordEmphasis(text: "Espresso", span: 2.2, glyphCount: 8)
+        XCTAssertTrue(ascii.longASCII)
+        let layered = ascii.sample(index: 0, elapsed: 1.8, releasedFor: nil, modern: true, emphasis: true)
+        XCTAssertNotEqual(layered.lift, layered.secondaryLift)
+        let ghost = LyricsBlossomWordEmphasis(text: "🎵🎵🎵", span: 2, glyphCount: 3, sourceSpan: 2.2)
+        XCTAssertTrue(ghost.canDrawHistory)
+        XCTAssertFalse(LyricsBlossomWordEmphasis(text: "🎵🎵🎵", span: 2, glyphCount: 3, sourceSpan: 3).canDrawHistory)
+        XCTAssertEqual(LyricsBlossomWordEmphasis(text: "Ah", span: 2, glyphCount: 2, liftSetting: 9).liftAmplitude, 6)
+        let tail = LyricsBlossomWordEmphasis.settlingTail(.init(mass: 1, damping: 20, stiffness: 100))
+        XCTAssertEqual(tail, -log(0.01) / 10, accuracy: 0.000_001)
+
+        var history = LyricsBlossomGlyphHistory()
+        XCTAssertNil(history.push(.init(lift: 1), step: 0.1, delta: 0.05))
+        XCTAssertEqual(history.push(.init(lift: 2), step: 0.1, delta: 0.05)?.lift, 1)
+        for lift in 3...90 { _ = history.push(.init(lift: Double(lift)), step: 0.1, delta: 0.05) }
+        XCTAssertEqual(history.push(.init(lift: 91), step: 0.25, delta: 0.125)?.lift, 88)
+    }
+
     func testBlurLevelsFollowDeviceDefaultsAndStayIndependentOfPresets() throws {
         var configuration = try JSONDecoder().decode(LyricsRenderConfiguration.self,
             from: JSONEncoder().encode(LyricsRenderConfiguration()))
@@ -436,7 +495,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(padConfig.resolvedWordGradientWidthInEms, 0.5, accuracy: 0.000_001)
     }
 
-    func testProductionCanvasApple164LatchesLiftAndUsesPhone07EmFeather() throws {
+    func testProductionCanvasApple164LatchesOrdinaryLiftAndUsesSourceFeather() throws {
         let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
         let window = UIWindow(frame: canvas.bounds)
         window.addSubview(canvas)
@@ -501,12 +560,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
             canvas.advanceFrame(delta: 0.1)
         }
 
-        let pointSize = UIFontMetrics(forTextStyle: .title1).scaledValue(
-            for: configuration.resolvedFontSize(width: 402, height: 700),
-            compatibleWith: canvas.traitCollection
-        )
-        let expectedFont = AMLLLyricsFont.make(pointSize: pointSize, weight: .bold)
-        let expectedFeather = Double(expectedFont.lineHeight) * 0.7
+        let expectedFeather = 30 / Double(canvas.window?.screen.scale ?? canvas.traitCollection.displayScale)
 
         let row0Singing = try XCTUnwrap(findRow("l0", in: canvas))
         let singingPieces = visiblePieceLayers(in: row0Singing).sorted { $0.frame.minX < $1.frame.minX }
@@ -514,7 +568,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         // First word finished > 1s after start, so its letters are lifted past -2.0 pt toward -2.3 pt.
         XCTAssertLessThan(singingPieces[0].affineTransform().ty, -2.0)
         XCTAssertGreaterThanOrEqual(singingPieces[0].affineTransform().ty, -2.35)
-        // Last word ("two") is mid-fill at t=2.2, exposing its 0.7 em gradient feather.
+        // Last word ("two") is mid-fill at t=2.2, exposing the local raster feather.
         let activeMask = try XCTUnwrap(singingPieces.last?.mask as? CAGradientLayer)
         let measuredFeather = abs(activeMask.endPoint.x - activeMask.startPoint.x) * singingPieces.last!.bounds.width
         XCTAssertEqual(measuredFeather, expectedFeather, accuracy: 0.05)

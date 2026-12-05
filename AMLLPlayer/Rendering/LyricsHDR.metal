@@ -8,6 +8,7 @@ struct LyricsHDRVertex {
     float4 appearance; // feather, dark alpha, bright alpha, linear gain
     float4 crop;
     float2 glow;
+    float2 sourceInk;
 };
 struct LyricsHDRVarying {
     float4 position [[position]];
@@ -16,11 +17,12 @@ struct LyricsHDRVarying {
     float4 appearance;
     float4 crop;
     float2 glow;
+    float2 sourceInk;
 };
 vertex LyricsHDRVarying lyricsHDRVertex(uint id [[vertex_id]],
                                       const device LyricsHDRVertex *vertices [[buffer(0)]]) {
     LyricsHDRVertex v = vertices[id];
-    return {float4(v.position, 0, 1), v.uv, v.mask, v.appearance, v.crop, v.glow};
+    return {float4(v.position, 0, 1), v.uv, v.mask, v.appearance, v.crop, v.glow, v.sourceInk};
 }
 fragment half4 lyricsHDRFragment(LyricsHDRVarying in [[stage_in]],
                                 texture2d<float> glyphs [[texture(0)]]) {
@@ -45,6 +47,8 @@ fragment half4 lyricsHDRFragment(LyricsHDRVarying in [[stage_in]],
     float dark = in.appearance.y;
     float bright = in.appearance.z;
     float alpha = glyph * mix(dark, bright, coverage);
+    if (in.sourceInk.x >= 0)
+        return half4(half3(alpha * mix(in.sourceInk.x, in.sourceInk.y, coverage)), half(alpha));
     // Replace, rather than overlay, the SDR glyph: only its filled portion
     // receives extended luminance, with the same feather in both terms.
     float light = glyph * (dark * (1.0f - coverage) + bright * coverage * in.appearance.w);

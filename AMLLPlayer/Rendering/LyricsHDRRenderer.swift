@@ -13,6 +13,8 @@ final class LyricsHDRRenderer {
         /// Atlas crop and optional shadow sampling, in normalized texture units.
         var crop: SIMD4<Float> = .init(0, 0, 1, 1)
         var glow: SIMD2<Float> = .zero
+        /// Back/front source ink levels. Negative values select the existing AMLL gain.
+        var sourceInk: SIMD2<Float> = .init(repeating: -1)
     }
 
     let device: MTLDevice

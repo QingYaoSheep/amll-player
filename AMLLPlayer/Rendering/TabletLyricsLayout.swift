@@ -160,6 +160,13 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
     let centersFocus: Bool
     let fade: [Double]
 
+    func blossomFeather(height: Double, alternate: Bool) -> LyricsBlossomViewportFeather {
+        if !centersFocus { return .narrow(height: height, coverBottom: 0) }
+        let miniTop = mini ? 23 * 1.7 * density + 32 : nil
+        return .wide(height: height, scale: density, alternate: alternate,
+                     miniTop: miniTop, miniScale: 1.7 * density)
+    }
+
     var primarySize: Double { 48 * density * (mini ? 1.25 : 1) }
     var visualLineLeading: Double { 10 * density }
     var paragraphGap: Double { 40 * density }
@@ -193,5 +200,24 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
         let available = max(1, visibleWidth - 2 * (custom.map { $0 - 20 } ?? 0))
         let localWidth = background ? available / 0.7 : available
         return (width - localWidth) / 2
+    }
+}
+
+/// Coordinates are local to the clipped lyrics viewport. A narrow native
+/// canvas begins below the cover and ends above its reserved controls.
+struct LyricsBlossomViewportFeather: Equatable {
+    let top: ClosedRange<Double>
+    let bottom: ClosedRange<Double>
+
+    static func wide(height: Double, scale: Double, alternate: Bool,
+                     miniTop: Double? = nil, miniScale: Double = 1) -> Self {
+        let top = miniTop ?? 60 * scale
+        return .init(top: top...(top + (miniTop == nil ? 50 * scale : 60 * miniScale)),
+                     bottom: (height - (alternate ? 270 : 170) * scale)...(height - 70 * scale))
+    }
+
+    static func narrow(height: Double, coverBottom: Double, reserve: Double = 0, scale: Double = 1) -> Self {
+        .init(top: coverBottom...(coverBottom + 100 * scale),
+              bottom: (height - reserve - 150 * scale)...(height - reserve))
     }
 }

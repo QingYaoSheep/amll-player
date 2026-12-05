@@ -42,6 +42,8 @@ final class LyricsBlossomRunStore {
     private(set) var armCount = 0
     private(set) var reconstructionCount = 0
     var count: Int { entries.count }
+    var frameDelta: Double { frame?.delta ?? 0 }
+    private(set) var emphasisEpoch = 0
     var draftTime: Double? { frame?.draftTime }
     var active: Bool { entries.values.contains { $0.cursors.contains { $0.active } } }
     var diagnostic: String {
@@ -56,6 +58,7 @@ final class LyricsBlossomRunStore {
     func reset() {
         entries.removeAll()
         frame = nil
+        emphasisEpoch &+= 1
         retargetingRows.removeAll()
         entryResyncRows.removeAll()
         rewindRows.removeAll()
@@ -74,6 +77,7 @@ final class LyricsBlossomRunStore {
         entryResyncRows.removeAll(keepingCapacity: true)
         if rebuild || next.selectionRebased { retargetingRows = next.selectedRows }
         if rebuild {
+            emphasisEpoch &+= 1
             deferredCatchUp.removeAll()
             pronunciationEvents.removeAll()
         } else if next.draftTime != nil {

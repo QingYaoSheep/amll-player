@@ -21,6 +21,7 @@ struct LyricsBlossomRunLayout {
     let identity = UUID()
     private let placements: [NSRange: Fragment]
     private let sourceText: String
+    private let groupOrigins: [Double]
     let records: [[LyricsBlossomRunSweep.Segment]]
     let pixelsPerPoint: Double
     var feather: Double { 30 / pixelsPerPoint }
@@ -61,6 +62,7 @@ struct LyricsBlossomRunLayout {
             }
         }
         var records: [[LyricsBlossomRunSweep.Segment]] = []
+        var groupOrigins: [Double] = []
         var mapping: [NSRange: Fragment] = [:]
         var failures = pieces.count - valid.count
         for group in groups {
@@ -68,6 +70,7 @@ struct LyricsBlossomRunLayout {
             // Bidi groups are supplied separately by the layout adapter.
             let ordered = entries.sorted { $0.range.location < $1.range.location }
             let x0 = ordered.compactMap(\.origin).min() ?? 0
+            groupOrigins.append(x0)
             var advance = 0.0
             var words: [LyricsBlossomRunSweep.Word] = []
             var invalidGroup = false
@@ -102,7 +105,7 @@ struct LyricsBlossomRunLayout {
                 }
             }
         }
-        placements = mapping; self.records = records; fallbackCount = failures
+        placements = mapping; self.records = records; self.groupOrigins = groupOrigins; fallbackCount = failures
     }
 
     /// Accurate reconstruction is the selected native seek policy. It does not
@@ -112,35 +115,30 @@ struct LyricsBlossomRunLayout {
         return LyricsBlossomRunSweep.target(now: Float(time), segments: segments)
     }
     struct Sample: Equatable { var starts: [Double]; var feather: Double }
+
+    static func drawWindow(origin: Float, cursor: Float) -> (left: Float, right: Float) {
+        let right = (min(10_000, origin) - 2) + max(0, cursor)
+        return (right - 30, right)
+    }
+
     func sample(cursors: [LyricsBlossomRunSweep.Cursor]) -> Sample {
-        .init(starts: cursors.map { Double(max(0, $0.value) - 2) / pixelsPerPoint - feather }, feather: feather)
+        sample { cursors.indices.contains($0) ? cursors[$0].value : 0 }
     }
     func sample(time: Double, featherMultiplier: Double = 1) -> Sample {
         // Kept for deterministic reconstruction tests; production holds cursors.
-        .init(starts: records.map { Double(Self.cursor(at: time, segments: $0) - 2) / pixelsPerPoint - feather }, feather: feather)
+        sample { Self.cursor(at: time, segments: records[$0]) }
     }
 
-    /// Applies a custom point-space gradient width (for example `0.7 em` on
-    /// iPhone) while preserving zero pre-glow before the first word and full
-    /// completion at the end of the run.
-    func withFeather(_ sample: Sample, feather targetFeather: Double) -> Sample {
-        let clamped = targetFeather.isFinite && targetFeather > 0 ? targetFeather : feather
-        let offset = Double(LyricsBlossomRunSweep.endOffset) / pixelsPerPoint
-        let starts = sample.starts.enumerated().map { index, start in
-            let recordWidth = records.indices.contains(index)
-                ? Double(records[index].last?.distance ?? 0) / pixelsPerPoint
-                : 0
-            let baseSpan = recordWidth + feather
-            let targetSpan = recordWidth + clamped
-            let progress = max(0, start + feather + offset)
-            let scaled = baseSpan > 0 ? progress * (targetSpan / baseSpan) : progress
-            return scaled - clamped - offset
+    private func sample(cursor: (Int) -> Float) -> Sample {
+        let starts = groupOrigins.enumerated().map { index, origin in
+            let window = Self.drawWindow(origin: Float(origin * pixelsPerPoint), cursor: cursor(index))
+            return Double(window.left) / pixelsPerPoint - origin
         }
-        return .init(starts: starts, feather: clamped)
+        return .init(starts: starts, feather: feather)
     }
     func equivalent(to other: Self) -> Bool {
         pixelsPerPoint == other.pixelsPerPoint && sourceText.utf8.elementsEqual(other.sourceText.utf8)
-            && records == other.records && placements == other.placements
+            && records == other.records && placements == other.placements && groupOrigins == other.groupOrigins
     }
     func edge(for range: NSRange, sample: Sample) -> Double? {
         guard let fragment = placements[range], sample.starts.indices.contains(fragment.record),

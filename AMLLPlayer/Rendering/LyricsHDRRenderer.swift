@@ -180,12 +180,15 @@ final class LyricsHDRRenderer {
     /// Each command owns its vertex buffer until completion; no mutable shared
     /// buffer can be overwritten by the next display-link callback.
     func render(vertices: [Vertex], glyphs: MTLTexture, target: MTLTexture,
-                drawable: CAMetalDrawable? = nil) -> MTLCommandBuffer?
+                drawable: CAMetalDrawable? = nil, base: Range<Int>? = nil,
+                emphasis: [EmphasisPass] = [], scratch: EmphasisScratch? = nil) -> MTLCommandBuffer?
     {
-        render(vertices: vertices, glyphs: glyphs) { (target, drawable) }
+        render(vertices: vertices, glyphs: glyphs, base: base, emphasis: emphasis, scratch: scratch) { (target, drawable) }
     }
 
     func emphasisScratch(size: CGSize) -> EmphasisScratch? {
+        guard size.width > 0, size.height > 0, size.width <= 8192, size.height <= 8192,
+              size.width * size.height <= 2_000_000 else { return nil }
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
             width: Int(size.width), height: Int(size.height), mipmapped: false)
         descriptor.storageMode = .private
@@ -213,7 +216,8 @@ final class LyricsHDRRenderer {
                         base: Range<Int>? = nil, emphasis: [EmphasisPass] = [], scratch: EmphasisScratch? = nil,
                         acquireTarget: () -> (MTLTexture, CAMetalDrawable?)?) -> MTLCommandBuffer?
     {
-        guard !vertices.isEmpty, inFlight.wait(timeout: .now()) == .success else { return nil }
+        guard !vertices.isEmpty, emphasis.isEmpty || scratch != nil,
+              inFlight.wait(timeout: .now()) == .success else { return nil }
         let gate = inFlight
         var submitted = false
         var lease: VertexBufferLease?

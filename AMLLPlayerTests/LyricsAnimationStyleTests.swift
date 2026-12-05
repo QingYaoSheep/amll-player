@@ -1,4 +1,5 @@
 @testable import AMLLPlayer
+import MetalKit
 import UIKit
 import XCTest
 
@@ -404,6 +405,56 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertGreaterThan(Set(pieces.map { $0.affineTransform().ty }).count, 1)
         XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.25, paintAlpha: 0.01), 0)
         XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.35, paintAlpha: 0.5), 89.0 / 255)
+    }
+
+    func testBlossomHDRBlursTheMaskedUnionOnceAndPreservesExtendedInk() throws {
+        let renderer = try XCTUnwrap(LyricsHDRRenderer())
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+            width: 4, height: 4, mipmapped: false)
+        descriptor.storageMode = .shared; descriptor.usage = .shaderRead
+        let atlas = try XCTUnwrap(renderer.device.makeTexture(descriptor: descriptor))
+        [UInt8](repeating: 255, count: 64).withUnsafeBytes { bytes in
+            atlas.replace(region: MTLRegionMake2D(0, 0, 4, 4), mipmapLevel: 0,
+                          withBytes: bytes.baseAddress!, bytesPerRow: 16)
+        }
+        let width = 32, height = 16
+        let targetDescriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
+            width: width, height: height, mipmapped: false)
+        targetDescriptor.storageMode = .shared; targetDescriptor.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: targetDescriptor))
+        let scratch = try XCTUnwrap(renderer.emphasisScratch(size: .init(width: width, height: height)))
+        let quad: [(Float, Float)] = [(-1, 1), (-1, -1), (1, 1), (1, 1), (-1, -1), (1, -1)]
+        let geometry = quad.map { x, y in
+            LyricsHDRRenderer.Vertex(position: .init(x * 0.5, y * 0.5), uv: .init((x + 1) / 2, (1 - y) / 2),
+                mask: .zero, appearance: .init(0.001, 1, 1, 1))
+        }
+        let paint = quad.map { x, y in
+            LyricsHDRRenderer.Vertex(position: .init(x, y), uv: .init((x + 1) / 2, (1 - y) / 2),
+                mask: .init(x, 0), appearance: .init(0.001, 0, 0.8, 1.2),
+                sourceInk: .init(1.2, 1.2), composition: .init(1, 0))
+        }
+        func output(_ mode: Float, value: Float) -> [LyricsHDRRenderer.Vertex] {
+            quad.map { x, y in
+                .init(position: .init(x, y), uv: .init((x + 1) / 2, (1 - y) / 2), mask: .zero,
+                      appearance: .zero, composition: .init(mode, value))
+            }
+        }
+        let vertices = geometry + geometry + paint + output(3, value: 0.35) + output(2, value: 0)
+        let word = LyricsHDRRenderer.EmphasisPass(silhouette: 0..<12, paint: 12..<18, shadow: 18..<24,
+                                                 output: 24..<30, sigma: 1.5)
+        let command = try XCTUnwrap(renderer.render(vertices: vertices, glyphs: atlas, target: target,
+                                                   base: 0..<0, emphasis: [word], scratch: scratch))
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status, .completed)
+        var pixels = [UInt16](repeating: 0, count: width * height * 4)
+        pixels.withUnsafeMutableBytes { bytes in
+            target.getBytes(bytes.baseAddress!, bytesPerRow: width * 8, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        }
+        func pixel(_ x: Int, _ channel: Int) -> Float { Float(Float16(bitPattern: pixels[(8 * width + x) * 4 + channel])) }
+        XCTAssertGreaterThan(pixel(12, 0), 0.95)
+        XCTAssertGreaterThan(pixel(16, 3), 0.03, "The halo can bleed beyond the stationary paint boundary")
+        XCTAssertLessThan(pixel(16, 3), 0.35, "Two identical stamps must produce just one halo")
+        XCTAssertEqual(pixel(25, 3), 0, accuracy: 0.002, "The unpainted half cannot seed its own halo")
     }
 
     func testBlossomSpringAgesAdvanceBetweenSelectionPulsesAndFreezeWhenPaused() throws {

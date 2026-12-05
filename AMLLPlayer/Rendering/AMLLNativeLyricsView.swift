@@ -2236,9 +2236,8 @@ private final class AMLLNativeRow: UIView {
                 word.exitElapsed = release
             }
             guard let motion = word.motion else { continue }
-            if !motion.window, !ascii || (abs(motion.firstLift - motion.secondLift) < 0.000_1 && elapsed > model.secondaryStart) {
-                let lift = ascii ? motion.firstLift : motion.baseLift
-                let transform = CGAffineTransform(translationX: 0, y: isRomanization ? 0 : -lift * sourceUnit)
+            if !motion.window, !ascii {
+                let transform = CGAffineTransform(translationX: 0, y: isRomanization ? 0 : -motion.baseLift * sourceUnit)
                 for member in word.members {
                     member.setAffineTransform(transform)
                     runFillBases[ObjectIdentifier(member)]?.setAffineTransform(transform)

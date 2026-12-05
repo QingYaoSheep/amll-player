@@ -131,6 +131,7 @@ struct AMLLFrameState: Codable, Sendable {
             var clock: AMLLWordAnimationClock
             var weight: Double
             var elapsed: Double?
+            var emphasisClock: LyricsBlossomEmphasisClock? = nil
         }
         var blossomWordExit: WordExit?
         var retirement: Retirement?
@@ -288,10 +289,12 @@ struct AMLLFrameEngine {
         struct WordRelease {
             let start: Double
             let clock: AMLLWordAnimationClock
+            let emphasisClock: LyricsBlossomEmphasisClock
 
             func presentation(at time: Double, easesOut: Bool) -> AMLLFrameState.Row.WordExit {
                 let elapsed = min(3, max(0, time - start))
-                return .init(clock: clock, weight: easesOut ? max(0, 1 - elapsed / 0.25) : 0, elapsed: elapsed)
+                return .init(clock: clock, weight: easesOut ? LyricsBlossomWordEmphasis.releaseWeight(elapsed: elapsed) : 0,
+                             elapsed: elapsed, emphasisClock: emphasisClock)
             }
         }
 
@@ -523,6 +526,10 @@ struct AMLLFrameEngine {
             || self.environment.appleMusicAnimation != environment.appleMusicAnimation {
             runStore.reset()
             blossomNeedsRebase = true
+            for index in motions.indices {
+                motions[index].mainWordRelease = nil
+                motions[index].backgroundWordRelease = nil
+            }
         }
         if self.environment.enableSpring != environment.enableSpring
             || self.environment.reduceMotion != environment.reduceMotion {
@@ -814,6 +821,7 @@ struct AMLLFrameEngine {
             let group = document.groups[index]
             if appleStyle, runStore.rewindRows.contains(group.main) {
                 motions[index].mainWords = .init()
+                motions[index].mainWordRelease = nil
             }
             let mainStart = document.actualLineStarts[group.main]
             let mainEnd = document.actualLineEnds[group.main]
@@ -850,6 +858,7 @@ struct AMLLFrameEngine {
             if let background = group.background {
                 if appleStyle, runStore.rewindRows.contains(background) {
                     motions[index].backgroundWords = .init()
+                    motions[index].backgroundWordRelease = nil
                 }
                 let backgroundStart = document.actualLineStarts[background]
                 let backgroundSinging = backgroundStart <= time / 1000 && time / 1000 < document.actualLineEnds[background]
@@ -889,6 +898,21 @@ struct AMLLFrameEngine {
         if changedInterlude {
             interlude = candidate
         }
+        if usesBlossomSelector, !browsing, let schedule = blossomSchedule {
+            for key in schedule.left where document.groups.indices.contains(key) {
+                // The departing words have already consumed this frame.
+                // The first release delta belongs to the next display frame.
+                if motions[key].mainWordRelease == nil {
+                    let clock = runStore.emphasisClock
+                    motions[key].mainWordRelease = .init(start: animationTime, clock: motions[key].mainWords, emphasisClock: clock)
+                    motions[key].backgroundWordRelease = .init(start: animationTime, clock: motions[key].backgroundWords, emphasisClock: clock)
+                }
+            }
+            for key in schedule.entered where document.groups.indices.contains(key) {
+                motions[key].mainWordRelease = nil
+                motions[key].backgroundWordRelease = nil
+            }
+        }
         if songEnded {
             visualFocus = nil
             pendingVisualFocus = nil
@@ -903,15 +927,11 @@ struct AMLLFrameEngine {
         } else if usesBlossomSelector && !browsing {
             if let schedule = blossomSchedule {
                 for key in schedule.left where document.groups.indices.contains(key) {
-                    motions[key].mainWordRelease = .init(start: frameStart, clock: motions[key].mainWords)
-                    motions[key].backgroundWordRelease = .init(start: frameStart, clock: motions[key].backgroundWords)
                     releaseVisualFocus(in: key, at: frameStart, selectionExit: true)
                 }
                 for key in schedule.entered where document.groups.indices.contains(key) {
                     motions[key].mainRetirement = nil
                     motions[key].backgroundRetirement = nil
-                    motions[key].mainWordRelease = nil
-                    motions[key].backgroundWordRelease = nil
                 }
                 let selected = Set(schedule.selected)
                 for index in motions.indices {

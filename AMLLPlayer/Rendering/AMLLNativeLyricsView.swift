@@ -1677,12 +1677,16 @@ private final class AMLLNativeRow: UIView {
     private var characters: [CharacterPiece] = []
     private var additionalGlyphs: [ObjectIdentifier: AdditionalGlyph] = [:]
     private var glyphHistory: [ObjectIdentifier: LyricsBlossomGlyphHistory] = [:]
+    private var glyphTiming: [ObjectIdentifier: LyricsBlossomWordEmphasis.Timing] = [:]
+    private var emphasisClock: LyricsBlossomEmphasisClock?
+    private var emphasisEntry = false
     private var emphasisEpoch: Int?
     private var emphasisDelta = 0.0
     private var rubyPieces: [RubyPiece] = []
     private let maskWords: [AMLLWordMask.Word]
     private let blossomLayout: LyricsBlossomRunLayout
     private let maxWordFloatEnd: Double
+    private var maxEmphasisEnd = 0.0
     private var blossomSample: LyricsBlossomRunLayout.Sample?
     private var runFillBases: [ObjectIdentifier: CALayer] = [:]
     private var runFillGroup: CALayer?
@@ -1846,6 +1850,9 @@ private final class AMLLNativeRow: UIView {
         let emphasis = AMLLSourceWordAnimation.chunkEmphasis(words: line.words, lineStart: line.start,
                                                              isBackground: line.isBackground, shapedChunks: layout.pronunciationEmphasisChunks)
         let blossomGlyphs = Self.blossomGlyphs(in: layout, line: line)
+        maxEmphasisEnd = blossomGlyphs.values.reduce(latestFloatEnd + 3) { end, glyph in
+            max(end, glyph.start - line.start + max(glyph.model.windowEnd, glyph.model.secondaryStart + 4))
+        }
         var characterConsumed: [Int: Double] = [:]
         var characterWordIndexes = Set<Int>()
         for fragment in layout.characterFragments where fragment.rect.width > 0 {
@@ -2034,6 +2041,7 @@ private final class AMLLNativeRow: UIView {
         var visual = row
         visual.y = 0
         visual.scale = 1
+        if runStore.draftTime != nil { visual.blossomWordExit = nil }
         if !visual.wordClock.enabled {
             var settled = AMLLWordAnimationClock()
             settled.enable(at: visual.wordClock.time)
@@ -2050,15 +2058,30 @@ private final class AMLLNativeRow: UIView {
             && (configuration.appleMusicAnimation ?? .init()).word != 2 && hasTimedFirstWord
             ? runStore.sample(key: runKey, row: row.lineIndex, layout: blossomLayout, role: runRole) : nil
         let flat = runStore.draftTime == nil && usesFlatDeparture(row, configuration: configuration)
-        let resetHistory = emphasisEpoch != runStore.emphasisEpoch || runStore.rewindRows.contains(row.lineIndex)
+        let entered = !isRomanization && runStore.emphasisEntries.contains(row.lineIndex)
+        let resetHistory = emphasisEpoch != runStore.emphasisEpoch || runStore.rewindRows.contains(row.lineIndex) || entered
+            || (lastVisualConfiguration != nil && lastVisualConfiguration?.emphasizeWords != configuration.emphasizeWords)
             || runStore.draftTime != nil || configuration.animationStyle != .appleMusic164
-        if resetHistory { glyphHistory.removeAll(keepingCapacity: true) }
+        if resetHistory {
+            glyphHistory.removeAll(keepingCapacity: true)
+            glyphTiming.removeAll(keepingCapacity: true)
+        }
         emphasisEpoch = runStore.emphasisEpoch
-        emphasisDelta = resetHistory ? 0 : runStore.frameDelta
+        let nextClock = configuration.animationStyle == .appleMusic164 && motionEnabled && wordHighlight && hasTimedFirstWord
+            ? runStore.emphasisClock : nil
+        let family = (configuration.appleMusicAnimation ?? .init()).selectionFamily
+        let previousTime = emphasisClock?.localTime(start: line.start, family: family)
+        let nextTime = nextClock?.localTime(start: line.start, family: family)
+        let clockChanged = emphasisClock != nextClock
+        let emphasisChanged = entered || (row.blossomWordExit == nil && clockChanged
+            && (nextTime ?? -.infinity) >= -0.1 && (previousTime ?? -.infinity) <= maxEmphasisEnd)
+        emphasisClock = nextClock
+        emphasisEntry = entered
+        emphasisDelta = resetHistory || !clockChanged ? 0 : (nextClock?.delta ?? 0)
         let runChanged = !flat && nextSample != blossomSample
         blossomSample = nextSample
         guard resetHistory && additionalGlyphs.values.contains(where: { !$0.layer.isHidden })
-            || runChanged || flat != lastVisualFlatDeparture || visual != lastVisualRow || configuration != lastVisualConfiguration
+            || emphasisChanged || runChanged || flat != lastVisualFlatDeparture || visual != lastVisualRow || configuration != lastVisualConfiguration
             || motionEnabled != lastVisualMotion || wordHighlight != lastWordHighlight || gain != lastVisualGain else { return }
         lastVisualRow = visual
         lastVisualFlatDeparture = flat
@@ -2067,8 +2090,10 @@ private final class AMLLNativeRow: UIView {
         lastWordHighlight = wordHighlight
         lastVisualGain = gain
         visualUpdateCount += 1
-        apply(row: row, configuration: configuration, motionEnabled: motionEnabled, flatDeparture: flat, wordHighlight: wordHighlight)
-        let hdrSubmitted = applyHDR(renderer: flat ? nil : renderer, gain: gain, row: row, configuration: configuration)
+        var presented = row
+        presented.blossomWordExit = visual.blossomWordExit
+        apply(row: presented, configuration: configuration, motionEnabled: motionEnabled, flatDeparture: flat, wordHighlight: wordHighlight)
+        let hdrSubmitted = applyHDR(renderer: flat ? nil : renderer, gain: gain, row: presented, configuration: configuration)
         needsHDRRetry = gain > 1 && renderer != nil && !hdrSubmitted
         if needsHDRRetry { lastVisualRow = nil }
     }
@@ -2094,22 +2119,31 @@ private final class AMLLNativeRow: UIView {
 
     private func blossomEmphasis(_ model: LyricsBlossomWordEmphasis, index: Int, start: Double,
                                   row: AMLLFrameState.Row,
-                                  options: LyricsBlossomAnimationOptions, emphasized: Bool) -> LyricsBlossomWordEmphasis.Sample {
+                                  options: LyricsBlossomAnimationOptions, emphasized: Bool,
+                                  glyph key: ObjectIdentifier? = nil) -> LyricsBlossomWordEmphasis.Sample {
         let wordOffset = start - line.start
         let exit = row.blossomWordExit
         let liveClock = row.wordClock
-        if !liveClock.enabled && exit == nil && liveClock.time <= 0 {
+        let sourceClock = exit?.emphasisClock ?? emphasisClock
+        let sourceElapsed = sourceClock?.localTime(start: start, family: options.selectionFamily)
+        if sourceElapsed == nil, !liveClock.enabled, exit == nil, liveClock.time <= 0 {
             let ordinary = row.fillComplete ? model.liftAmplitude : 0
             return .init(lift: ordinary, ordinaryLift: ordinary)
         }
-        let useLive = exit != nil && (exit!.clock.time - wordOffset) < 0 && liveClock.time > wordOffset
-        let activeClock = useLive ? liveClock : (exit?.clock ?? liveClock)
-        let release = useLive ? (liveClock.enabled ? nil : liveClock.reverseElapsed)
-            : (exit?.elapsed ?? (liveClock.enabled ? nil : liveClock.reverseElapsed))
-        let elapsed = activeClock.time - wordOffset
+        let activeClock = exit?.clock ?? liveClock
+        let elapsed = sourceElapsed ?? activeClock.time - wordOffset
+        var ages: LyricsBlossomWordEmphasis.Timing.Ages?
+        var elapsedOnEntry = emphasisEntry && elapsed >= model.span
+        if let key, let sourceClock, emphasized, model.eligible || model.longASCII {
+            ages = glyphTiming[key, default: .init()].update(time: elapsed, clock: sourceClock,
+                glyph: Double(index + 1) * model.step, hold: model.hold,
+                glowEnd: model.glowEnd, second: model.secondaryStart, elapsedOnEntry: elapsedOnEntry)
+            elapsedOnEntry = glyphTiming[key]?.elapsedOnEntry == true
+        }
         return model.sample(index: index, elapsed: elapsed,
-                            releasedFor: release, modern: options.emphasis != 0, emphasis: emphasized,
-                            liftElapsed: elapsed)
+                            releasedFor: exit?.elapsed, modern: options.emphasis != 0, emphasis: emphasized,
+                            ages: ages, elapsedOnEntry: elapsedOnEntry,
+                            liveElapsed: emphasisClock?.localTime(start: start, family: options.selectionFamily))
     }
 
     /// One geometry calculation feeds both the SDR gradient and HDR coverage.
@@ -2376,8 +2410,10 @@ private final class AMLLNativeRow: UIView {
             let scale: Double, x: Double, y: Double, glow: Double, glowRadius: Double
             var extraTransform: CGAffineTransform?
             if let blossom {
+                let key = ObjectIdentifier(entry.layer)
                 let presentation = motionEnabled ? blossomEmphasis(entry.blossomEmphasis, index: entry.blossomIndex,
-                    start: entry.blossomStart, row: row, options: blossom, emphasized: configuration.emphasizeWords) : .init()
+                    start: entry.blossomStart, row: row, options: blossom, emphasized: configuration.emphasizeWords,
+                    glyph: key) : .init()
                 scale = presentation.scale
                 x = presentation.fanOffset * entry.glyphWidth * (entry.fragment.rtl ? -1 : 1)
                 func offset(_ sample: LyricsBlossomWordEmphasis.Sample) -> Double {
@@ -2388,14 +2424,19 @@ private final class AMLLNativeRow: UIView {
                 let paintAlpha = max(bright, dark) * row.opacity
                 glow = presentation.glow > 0.01 && paintAlpha > 0.01 ? floor(presentation.glow * 255) / 255 : 0
                 glowRadius = 5 * sourceUnit
-                let key = ObjectIdentifier(entry.layer)
                 if let secondary = presentation.secondaryLift, !isRomanization,
                    abs(secondary - presentation.lift) > 0.01 {
                     let secondaryY = offset(.init(lift: secondary, ordinaryLift: presentation.ordinaryLift))
                     extraTransform = .init(translationX: 0, y: secondaryY)
-                } else if entry.blossomEmphasis.canDrawHistory, presentation.emphasisVisible, !flatDeparture {
-                    let history = glyphHistory[key, default: .init()].push(presentation, step: entry.blossomEmphasis.step, delta: emphasisDelta)
-                    if let history {
+                } else if entry.blossomEmphasis.canDrawHistory, presentation.emphasisVisible {
+                    let history: LyricsBlossomWordEmphasis.Sample?
+                    if blossom.emphasis != 0, let exit = row.blossomWordExit {
+                        history = glyphHistory[key]?.trailing(step: entry.blossomEmphasis.step, delta: exit.emphasisClock?.delta ?? emphasisDelta)?
+                            .contracted(weight: exit.weight, toward: presentation.ordinaryLift)
+                    } else {
+                        history = glyphHistory[key, default: .init()].push(presentation, step: entry.blossomEmphasis.step, delta: emphasisDelta)
+                    }
+                    if let history, !flatDeparture {
                         let dx = history.fanOffset * entry.glyphWidth * (entry.fragment.rtl ? -1 : 1)
                         extraTransform = CGAffineTransform(translationX: dx, y: offset(history))
                             .scaledBy(x: history.scale, y: history.scale)

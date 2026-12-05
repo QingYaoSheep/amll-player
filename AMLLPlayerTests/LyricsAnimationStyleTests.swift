@@ -252,6 +252,71 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(LyricsBlossomRowAppearance.scale(special: true, selected: false, wordVersion: 2), 0.63)
     }
 
+    func testBlossomFourPresetEmphasisMatchesFixedSourceInputs() throws {
+        let model = LyricsBlossomWordEmphasis(text: "Hold", span: 2, glyphCount: 4)
+        let cjk = LyricsBlossomWordEmphasis(text: "歌词", span: 2, glyphCount: 2)
+        var clock = LyricsBlossomEmphasisClock()
+        clock.update(time: 9.95, delta: 0, playing: true, refresh: true, reset: true)
+        let cases: [(LyricsBlossomAnimationOptions.Preset, Double, Double, Bool)] = [
+            (.appleMusic164, 1.5, 0.05, false), (.advance, 1.5, -0.05, false),
+            (.appleMusic264, 4.2, -0.05, true), (.appleMusic27, 4.2, -0.05, false),
+        ]
+        for (preset, lift, local, clearsScaleDelay) in cases {
+            var options = LyricsBlossomAnimationOptions()
+            options.apply(preset)
+            let modern = options.emphasis != 0
+            let glyph = model.glyph(index: 1, s0: 0.75, s1: 0.5, s2: 0.2, modern: modern)
+            XCTAssertEqual(glyph.lift, lift, accuracy: 0.000_001, preset.title)
+            XCTAssertEqual(glyph.scale, 1.084, accuracy: 0.000_001, preset.title)
+            XCTAssertEqual(glyph.fanOffset, -0.021, accuracy: 0.000_001, preset.title)
+            XCTAssertEqual(cjk.glyph(index: 1, s0: 0.75, s1: 0.5, s2: 0.2, modern: modern).lift, 1.5)
+            XCTAssertEqual(try XCTUnwrap(clock.localTime(start: 10, family: options.selectionFamily)), local,
+                           accuracy: 0.000_001, preset.title)
+            XCTAssertEqual(LyricsBlossomLineSchedule.clearsDelay(wordVersion: options.word, paused: false,
+                hidden: false, advanceSatisfied: false), clearsScaleDelay, preset.title)
+            let entry = model.sample(index: 1, elapsed: 2, releasedFor: nil, modern: modern,
+                                     emphasis: true, elapsedOnEntry: true)
+            let tail = model.sample(index: 1, elapsed: model.windowEnd + 0.01, releasedFor: nil,
+                                    modern: modern, emphasis: true)
+            for settled in [entry, tail] {
+                XCTAssertEqual(settled.lift, 3, preset.title)
+                XCTAssertEqual(settled.scale, 1, preset.title)
+                XCTAssertEqual(settled.fanOffset, 0, preset.title)
+                XCTAssertEqual(settled.glow, 0, preset.title)
+            }
+        }
+    }
+
+    func testBlossomSpringAgesAdvanceBetweenSelectionPulsesAndFreezeWhenPaused() throws {
+        let store = LyricsBlossomRunStore()
+        let model = LyricsBlossomWordEmphasis(text: "Hold", span: 2, glyphCount: 4)
+        var timing = LyricsBlossomWordEmphasis.Timing()
+        func sample() throws -> LyricsBlossomWordEmphasis.Sample {
+            let clock = store.emphasisClock
+            let time = try XCTUnwrap(clock.localTime(start: 10, family: 3))
+            let ages = timing.update(time: time, clock: clock, glyph: model.step, hold: model.hold,
+                                     glowEnd: model.glowEnd, second: model.secondaryStart)
+            return model.sample(index: 0, elapsed: time, releasedFor: nil, modern: false, emphasis: true, ages: ages)
+        }
+        store.beginFrame(.init(time: 10.08, delta: 0, playing: true, revision: 0, family: 3))
+        XCTAssertEqual(try sample().scale, 1)
+        store.beginFrame(.init(time: 10.11, delta: 0.03, playing: true, revision: 0, family: 3))
+        let first = try sample()
+        XCTAssertGreaterThan(first.scale, 1)
+        store.beginFrame(.init(time: 10.13, delta: 0.017, playing: true, revision: 0, family: 3, refreshClock: false))
+        XCTAssertEqual(store.emphasisClock.mediaTime, Float(10.11))
+        let continued = try sample()
+        XCTAssertGreaterThan(continued.scale, first.scale)
+        store.beginFrame(.init(time: 10.13, delta: 0.04, playing: false, revision: 0, family: 3, refreshClock: false))
+        XCTAssertEqual(try sample().scale, continued.scale)
+
+        let epoch = store.emphasisEpoch
+        store.beginFrame(.init(time: 7, delta: 0.01, playing: true, revision: 1, family: 3, refreshClock: false))
+        XCTAssertNotEqual(store.emphasisEpoch, epoch)
+        XCTAssertEqual(store.emphasisClock.mediaTime, Float(7))
+        XCTAssertEqual(store.emphasisClock.springTime, 0)
+    }
+
     func testOlderAndUnknownStylesKeepSavedAMLLMotionAndOtherPreferences() throws {
         var original = LyricsRenderConfiguration()
         original.advance = 1

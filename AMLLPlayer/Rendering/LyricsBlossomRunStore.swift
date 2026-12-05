@@ -42,8 +42,9 @@ final class LyricsBlossomRunStore {
     private(set) var armCount = 0
     private(set) var reconstructionCount = 0
     var count: Int { entries.count }
-    var frameDelta: Double { frame?.delta ?? 0 }
     private(set) var emphasisEpoch = 0
+    private(set) var emphasisClock = LyricsBlossomEmphasisClock()
+    private(set) var emphasisEntries: Set<Int> = []
     var draftTime: Double? { frame?.draftTime }
     var active: Bool { entries.values.contains { $0.cursors.contains { $0.active } } }
     var diagnostic: String {
@@ -59,6 +60,8 @@ final class LyricsBlossomRunStore {
         entries.removeAll()
         frame = nil
         emphasisEpoch &+= 1
+        emphasisClock = .init()
+        emphasisEntries.removeAll()
         retargetingRows.removeAll()
         entryResyncRows.removeAll()
         rewindRows.removeAll()
@@ -73,6 +76,12 @@ final class LyricsBlossomRunStore {
     func beginFrame(_ next: Frame) {
         let rebuild = next.rebase || frame == nil || frame?.revision != next.revision || frame?.family != next.family || frame?.offset != next.offset
             || (frame?.draftTime != nil && next.draftTime == nil)
+        let now = next.draftTime ?? next.time
+        let rewind = next.refreshClock && emphasisClock.mediaTime.map { $0 - Float(now) >= 0.5 } == true
+        if (rewind || next.selectionRebased) && !rebuild { emphasisEpoch &+= 1 }
+        emphasisClock.update(time: now, delta: next.delta, playing: next.playing && next.draftTime == nil,
+                             refresh: next.refreshClock, reset: rebuild || rewind || next.selectionRebased || next.draftTime != nil)
+        emphasisEntries.removeAll(keepingCapacity: true)
         frame = next
         entryResyncRows.removeAll(keepingCapacity: true)
         if rebuild || next.selectionRebased { retargetingRows = next.selectedRows }
@@ -141,6 +150,7 @@ final class LyricsBlossomRunStore {
         retargetingRows.subtract(left)
         retargetingRows.formUnion(entered)
         guard let frame, frame.playing, frame.draftTime == nil else { return }
+        emphasisEntries.formUnion(entered)
         if frame.family == 3, !entered.isEmpty {
             entryResyncRows.formUnion(entered)
             for key in Array(entries.keys) {

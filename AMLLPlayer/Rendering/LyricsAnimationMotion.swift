@@ -101,6 +101,26 @@ struct LyricsBlossomBackgroundAlpha: Sendable {
     }
 }
 
+/// The selector samples media time on its own cadence. Spring time still
+/// advances on frames between selector pulses, even when the media time repeats.
+struct LyricsBlossomEmphasisClock: Codable, Equatable, Sendable {
+    private(set) var mediaTime: Float?
+    private(set) var springTime = 0.0
+    private(set) var delta = 0.0
+
+    mutating func update(time: Double, delta: Double, playing: Bool, refresh: Bool, reset: Bool) {
+        let time = Float(time)
+        if reset { self = .init() }
+        self.delta = playing && !reset ? delta : 0
+        springTime += self.delta
+        if refresh || mediaTime == nil { mediaTime = max(mediaTime ?? time, time) }
+    }
+
+    func localTime(start: Double, family: Int) -> Double? {
+        mediaTime.map { Double(($0 + (family == 3 ? 0.1 : 0)) - Float(start)) }
+    }
+}
+
 /// The native layout supplies shaped character ranges. The spring clocks use
 /// the original timed word, even for a character shaped onto a continuation.
 struct LyricsBlossomWordEmphasis {
@@ -112,6 +132,71 @@ struct LyricsBlossomWordEmphasis {
         var ordinaryLift = 0.0
         var secondaryLift: Double?
         var emphasisVisible = false
+
+        func contracted(weight: Double, toward base: Double) -> Self {
+            .init(scale: 1 + (scale - 1) * weight, fanOffset: fanOffset * weight,
+                  lift: base + (lift - ordinaryLift) * weight, glow: glow * weight,
+                  ordinaryLift: base, emphasisVisible: emphasisVisible && weight > 0)
+        }
+    }
+
+    /// When a gate first opens its spring consumes this frame's delta. A
+    /// newly prepared view can seed ages from media time at its first sample.
+    struct Timing {
+        struct Ages {
+            var base: Double
+            var glyph: Double
+            var hold: Double
+            var glow: Double
+            var glowRelease: Double
+            var second: Double
+            var primary: Double
+
+            init(time: Double, start: Double, hold: Double, glowEnd: Double, second: Double) {
+                base = time
+                glyph = time - start
+                self.hold = time - start - hold
+                glow = min(time, glowEnd)
+                glowRelease = max(0, time - glowEnd)
+                self.second = time - second
+                primary = time
+            }
+        }
+
+        private var baseStart: Double?
+        private var glyphStart: Double?
+        private var holdStart: Double?
+        private var glowStart: Double?
+        private var glowEnd: Double?
+        private var glowAgeAtEnd: Double?
+        private var secondStart: Double?
+        private var hasSample = false
+        private(set) var elapsedOnEntry = false
+
+        mutating func update(time: Double, clock: LyricsBlossomEmphasisClock,
+                             glyph: Double, hold: Double, glowEnd: Double, second: Double,
+                             elapsedOnEntry: Bool = false) -> Ages {
+            let first = !hasSample
+            hasSample = true
+            self.elapsedOnEntry = self.elapsedOnEntry || elapsedOnEntry
+            func age(_ stamp: inout Double?, _ gate: Double, open: Bool = true) -> Double {
+                guard time >= gate, open else { return 0 }
+                if stamp == nil { stamp = clock.springTime - (first ? time - gate : clock.delta) }
+                return max(0, clock.springTime - (stamp ?? clock.springTime))
+            }
+            var ages = Ages(time: time, start: glyph, hold: hold, glowEnd: glowEnd, second: second)
+            ages.base = age(&baseStart, 0)
+            ages.glyph = age(&glyphStart, glyph)
+            ages.hold = age(&holdStart, glyph + hold)
+            ages.primary = age(&glowStart, 0, open: time > 0)
+            ages.glowRelease = age(&self.glowEnd, glowEnd)
+            if glowAgeAtEnd == nil, let end = self.glowEnd, let start = glowStart {
+                glowAgeAtEnd = max(0, end - start)
+            }
+            ages.glow = glowAgeAtEnd ?? ages.primary
+            ages.second = age(&secondStart, second)
+            return ages
+        }
     }
 
     let span: Double
@@ -155,6 +240,10 @@ struct LyricsBlossomWordEmphasis {
     var hold: Double { 2 * span / Double(glyphCount) }
     var secondaryStart: Double { (Double(byteCount) + 1) * step * 1.5 }
     var scaleCap: Double { cjk ? 1 : 1 + 0.14 * min(1, max(0, span - 1)) }
+    var glowEnd: Double { Double(byteCount) * step + hold }
+    var windowEnd: Double { glowEnd + Self.settlingTail(glyphLiftSpring) }
+    private var glyphSpring: AMLLSpringParameters { LyricsBlossomRowAppearance.criticalSpring(response: min(span, 3)) }
+    private var glyphLiftSpring: AMLLSpringParameters { cjk ? Self.ordinaryLift : glyphSpring }
     var canDrawHistory: Bool {
         eligible && !cjk && scaleCap >= 1.13 && sourceSpan > 1.2 && glyphCount <= 4
             && byteCount > 0 && Float(Double(Float(sourceSpan) / Float(byteCount)) * 0.4) < 0.1
@@ -169,61 +258,69 @@ struct LyricsBlossomWordEmphasis {
     }
 
     func sample(index: Int, elapsed: Double, releasedFor: Double?, modern: Bool,
-                emphasis: Bool, liftElapsed: Double? = nil) -> Sample {
+                emphasis: Bool, ages: Timing.Ages? = nil, elapsedOnEntry: Bool = false,
+                liveElapsed: Double? = nil) -> Sample {
         guard span.isFinite, span > 0, elapsed.isFinite, elapsed >= 0 else { return .init() }
         let response = min(span, 3)
         let release = max(0, releasedFor ?? 0)
-        let liftTime = (liftElapsed ?? elapsed) + (releasedFor ?? 0)
-        let ordinaryLift = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
-        let time = elapsed
-        let spring = LyricsBlossomRowAppearance.criticalSpring(response: response)
-        if emphasis, longASCII, release < 3 {
+        let start = Double(index + 1) * step
+        let ages = ages ?? .init(time: elapsed, start: start, hold: hold, glowEnd: glowEnd, second: secondaryStart)
+        let ordinaryLift = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: ages.base + release, release: 0)
+        let spring = glyphSpring
+        if emphasis, longASCII {
             let follow = LyricsBlossomRowAppearance.criticalSpring(response: response * 1.25)
-            let baseline = Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
-            func lift(after start: Double) -> Double {
-                guard release > 0 else { return liftAmplitude * Self.channel(follow, elapsed: time - start, release: 0) }
-                let departing = Self.channel(follow, elapsed: time - start, release: 0) - baseline
-                return ordinaryLift + liftAmplitude * LyricsBlossomSpring.sample(
-                    from: departing, to: 0, velocity: 0, time: release, parameters: follow).position
-            }
-            let main = lift(after: 0)
-            let second = lift(after: secondaryStart)
-            return .init(lift: main, ordinaryLift: ordinaryLift, secondaryLift: second)
+            // The ASCII overlays are separate spring channels. The .25-second
+            // cancellation is gated by the ordinary/CJK submodes.
+            let main = elapsed > 0 ? liftAmplitude * Self.channel(follow, elapsed: ages.primary + release, release: 0) : 0
+            let second = elapsed >= secondaryStart
+                ? liftAmplitude * Self.channel(follow, elapsed: ages.second + release, release: 0) : 0
+            let base = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: ages.base, release: release)
+            return .init(lift: main, ordinaryLift: base, secondaryLift: second)
         }
-        guard release < 3 else { return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift) }
         guard eligible, emphasis else {
             return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift)
         }
-        let start = Double(index + 1) * step
-        let liftSpring = cjk ? Self.ordinaryLift : spring
-        let exit = modern ? 0 : release
-        let weight = modern ? max(0, 1 - release / 0.25) : 1
-        let wholeEnd = Double(byteCount) * step + hold
-        guard time <= wholeEnd + Self.settlingTail(liftSpring), weight > 0 else {
-            return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift)
+        let liftSpring = glyphLiftSpring
+        let snap = elapsedOnEntry || elapsed > windowEnd
+        let baseAge = snap ? .infinity : ages.base
+        let baseAtRelease = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: baseAge, release: 0)
+        if snap, releasedFor == nil {
+            return .init(lift: liftAmplitude, ordinaryLift: liftAmplitude)
         }
-        let s0 = Self.channel(spring, elapsed: time - start, release: exit)
-        let s1 = Self.channel(liftSpring, elapsed: time - start, release: exit)
-        let s2 = Self.channel(spring, elapsed: time - start - hold, release: exit)
+        let exit = modern ? 0 : release
+        let s0 = Self.channel(spring, elapsed: snap ? .infinity : ages.glyph, release: exit)
+        let s1 = Self.channel(liftSpring, elapsed: snap ? .infinity : ages.glyph, release: exit)
+        let s2 = Self.channel(spring, elapsed: snap ? .infinity : ages.hold, release: exit)
+        // Legacy departure retargets the base and glyph springs immediately.
+        // Glow keeps its own media gate and continues with display-frame time.
+        let glowExit = ages.glowRelease > 0 ? exit : min(exit, max(0, (liveElapsed ?? elapsed + exit) - glowEnd))
+        let glowAge = ages.glow + (elapsed > 0 ? exit - glowExit : 0)
+        let whole = snap ? 0 : Self.channel(spring, elapsed: glowAge, release: ages.glowRelease + glowExit)
+        let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
+        let base = modern ? baseAtRelease : liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: baseAge, release: exit)
+        let value = glyph(index: index, s0: s0, s1: s1, s2: s2, modern: modern, glow: glow, base: base,
+                          visible: !snap && elapsed > 0)
+        return modern && releasedFor != nil
+            ? value.contracted(weight: Self.releaseWeight(elapsed: release), toward: snap ? liftAmplitude : ordinaryLift) : value
+    }
+
+    static let releaseDuration = 0.25
+    static func releaseWeight(elapsed: Double) -> Double { max(0, 1 - elapsed / releaseDuration) }
+
+    func glyph(index: Int, s0: Double, s1: Double, s2: Double, modern: Bool,
+               glow: Double = 0, base: Double = 0, visible: Bool = true) -> Sample {
         let envelope = (1 - s2) * s0
         let intensity = min(1, max(0, span - 1))
-        let scaleDelta = (scaleCap - 1) * envelope * weight
-        let whole = Self.channel(spring, elapsed: min(time, wholeEnd), release: exit + max(0, time - wholeEnd))
-        let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
+        let scale = (scaleCap - 1) * envelope
         let extra = modern && !cjk ? 1.5 * liftAmplitude * intensity * envelope : 0
-        let glyphLift = liftAmplitude * s1 + extra
-        let baseAtRelease = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: time, release: 0)
-        let lift = modern && release > 0
-            ? (glyphLift - baseAtRelease) * weight + ordinaryLift
-            : glyphLift
-        return .init(scale: 1 + scaleDelta,
-                     fanOffset: (Double(index) - Double(glyphCount - 1) * 0.5) * 0.5 * scaleDelta,
-                     lift: lift, glow: glow * weight, ordinaryLift: ordinaryLift, emphasisVisible: time > 0)
+        return .init(scale: 1 + scale, fanOffset: (Double(index) - Double(glyphCount - 1) * 0.5) * 0.5 * scale,
+                     lift: liftAmplitude * s1 + extra, glow: glow, ordinaryLift: base, emphasisVisible: visible)
     }
 
     private static func channel(_ spring: AMLLSpringParameters, elapsed: Double, release: Double) -> Double {
         guard elapsed > 0 else { return 0 }
-        let value = LyricsBlossomSpring.sample(from: 0, to: 1, velocity: 0, time: elapsed, parameters: spring)
+        let value = elapsed.isInfinite ? (position: 1.0, velocity: 0.0)
+            : LyricsBlossomSpring.sample(from: 0, to: 1, velocity: 0, time: elapsed, parameters: spring)
         guard release > 0 else { return value.position }
         return LyricsBlossomSpring.sample(from: value.position, to: 0, velocity: value.velocity,
                                          time: release, parameters: spring).position
@@ -242,8 +339,12 @@ struct LyricsBlossomGlyphHistory {
         if samples.count < 80 { samples.append(sample) }
         else { samples[next] = sample }
         next = (next + 1) % 80
+        return trailing(step: step, delta: delta)
+    }
+
+    func trailing(step: Double, delta: Double) -> LyricsBlossomWordEmphasis.Sample? {
         guard samples.count > 1 else { return nil }
-        let lag = Int(min(Double(samples.count - 1), max(1, 1.5 * step / delta)))
+        let lag = Int(min(Double(samples.count - 1), max(1, 1.5 * step / max(0.000_001, delta))))
         return samples[(next - lag + 159) % 80]
     }
 }

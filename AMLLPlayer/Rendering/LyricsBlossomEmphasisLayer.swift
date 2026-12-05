@@ -57,6 +57,7 @@ final class LyricsBlossomEmphasisLayer {
 
     func apply(_ paint: LyricsBlossomEmphasisPaint, image: UIImage, atlas: CGSize, opacity: Float) {
         layer.frame = paint.bounds
+        layer.isHidden = false
         layer.opacity = opacity
         layer.shadowRadius = paint.sigma
         layer.shadowOpacity = Float(paint.glow)

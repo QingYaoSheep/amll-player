@@ -2301,7 +2301,7 @@ private final class AMLLNativeRow: UIView {
         let effectClock = row.blossomWordExit?.clock ?? row.wordClock
         let effectWeight = row.blossomWordExit?.weight ?? 1
         for base in runFillBases.values { base.opacity = 0 }
-        for word in emphasisWords { word.presentation?.layer.opacity = 0 }
+        for word in emphasisWords { word.presentation?.layer.isHidden = true }
         emphasisPaints.removeAll(keepingCapacity: true)
         composedPieces.removeAll(keepingCapacity: true)
         let blurRadius = LyricsAnimationBlur.displayRadius(row.blur, style: configuration.animationStyle)
@@ -2557,7 +2557,7 @@ private final class AMLLNativeRow: UIView {
             base.opacity = 0
             words.forEach { $0.layer.opacity = 0 }
             characters.forEach { $0.layer.opacity = 0 }
-            emphasisWords.forEach { $0.presentation?.layer.opacity = 0 }
+            emphasisWords.forEach { $0.presentation?.layer.isHidden = true }
             runFillBases.values.forEach { $0.opacity = 0 }
             runFillGroup?.opacity = 0
             return true

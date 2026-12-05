@@ -282,9 +282,128 @@ final class LyricsAnimationStyleTests: XCTestCase {
                 XCTAssertEqual(settled.lift, 3, preset.title)
                 XCTAssertEqual(settled.scale, 1, preset.title)
                 XCTAssertEqual(settled.fanOffset, 0, preset.title)
-                XCTAssertEqual(settled.glow, 0, preset.title)
+            }
+            XCTAssertGreaterThan(entry.glow, 0, preset.title)
+            XCTAssertEqual(tail.glow, 0, preset.title)
+        }
+    }
+
+    func testBlossomLayoutsTimedDisplayWordsBeforeClassifyingScalars() throws {
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml"><body><div>
+        <p begin="0s" end="1.5s"><span begin="0s" end="0.6s">sing</span><span begin="0.6s" end="1.5s">ing</span></p>
+        <p begin="3s" end="4.5s"><span begin="3s" end="3.6s">sing</span><span begin="3.6s" end="4.5s">ing!</span></p>
+        <p begin="6s" end="7.5s"><span begin="6s" end="6.6s">sing</span><span begin="6.6s" end="7.5s">ing </span></p>
+        <p begin="9s" end="9.4s"><span begin="9s" end="9.4s">啊呀</span></p>
+        <p begin="11s" end="13.4s"><span begin="11s" end="13s">aaaaaaaaa</span><span begin="13s" end="13.4s">b</span></p>
+        <p begin="14s" end="16s"><span begin="14s" end="16s">aaaaaaaaa</span></p>
+        <p begin="17s" end="19s"><span begin="17s" end="19s">aaaaaaaaa-b</span></p>
+        <p begin="20s" end="22s"><span begin="20s" end="22s">e&#x301;marexy</span></p>
+        </div></body></tt>
+        """
+        let lines = try TTMLLyricsParser.parse(xml, duration: 24)
+        XCTAssertEqual(lines.count, 8)
+        let configuration = LyricsRenderConfiguration()
+        func units(_ index: Int) -> [LyricsBlossomEmphasisLayout.Unit] {
+            let line = lines[index]
+            return LyricsBlossomEmphasisLayout.units(in: AMLLCoreTextLayout(line: line, width: 400,
+                font: .systemFont(ofSize: 32), configuration: configuration), line: line)
+        }
+        let ordinary = try XCTUnwrap(units(0).first)
+        XCTAssertEqual(ordinary.text, "singing")
+        XCTAssertEqual(ordinary.glyphs.count, 7)
+        XCTAssertEqual(ordinary.model.span, 1.5)
+        XCTAssertEqual(ordinary.model.sourceSpan, 0.9, accuracy: 0.000_001)
+        XCTAssertEqual(ordinary.model.scaleCap, 1.07, accuracy: 0.000_001)
+        XCTAssertFalse(ordinary.model.canDrawHistory)
+        XCTAssertTrue(units(1).isEmpty)
+        XCTAssertTrue(units(2).isEmpty)
+        let cjk = try XCTUnwrap(units(3).first)
+        XCTAssertEqual(cjk.text, "啊呀")
+        XCTAssertEqual(cjk.model.scaleCap, 1)
+        XCTAssertEqual(cjk.model.glowMaximum, 0)
+        let dual = try XCTUnwrap(units(4).first)
+        XCTAssertEqual(dual.kind, .dualASCII)
+        XCTAssertEqual(dual.glyphs.count, 1)
+        XCTAssertEqual(dual.text, "aaaaaaaaa")
+        XCTAssertTrue(units(5).isEmpty)
+        XCTAssertEqual(units(6).first?.text, "aaaaaaaaa-")
+        XCTAssertTrue(units(7).isEmpty)
+    }
+
+    func testBlossomCompleteWordMotionMatchesReferenceTrajectoryCheckpoint() {
+        let model = LyricsBlossomWordEmphasis(text: "Hold", span: 2, glyphCount: 4)
+        let cases: [(LyricsBlossomAnimationOptions.Preset, Double, Double, Double)] = [
+            (.appleMusic164, 2.371459, 1.110668, 0.304628), (.advance, 2.208212, 1.103050, 0.292161),
+            (.appleMusic264, 5.520531, 1.103050, 0.292161), (.appleMusic27, 5.520531, 1.103050, 0.292161),
+        ]
+        for (preset, lift, scale, glow) in cases {
+            var options = LyricsBlossomAnimationOptions(); options.apply(preset)
+            let modern = options.emphasis != 0
+            var motion = LyricsBlossomEmphasisMotion(model, ascii: false)
+            for frame in 0...80 {
+                let clock = Float(Double(frame) / 60) + (options.selectionFamily == 3 ? 0.1 : 0)
+                motion.tick(time: Double(clock - Float(0.3)), delta: 1.0 / 60, modern: modern)
+            }
+            XCTAssertEqual(motion.pose(0).lift, lift, accuracy: 0.000_025, preset.title)
+            XCTAssertEqual(motion.pose(0).scale, scale, accuracy: 0.000_025, preset.title)
+            XCTAssertEqual(motion.glowOpacity, glow, accuracy: 0.000_025, preset.title)
+            motion.leave(modern: modern)
+            motion.tick(time: 1.08, delta: 0.125, modern: modern)
+            if modern {
+                XCTAssertEqual(motion.glowOpacity, glow / 2, accuracy: 0.000_025)
+                XCTAssertEqual(motion.pose(0).scale, 1 + (scale - 1) / 2, accuracy: 0.000_025)
+                motion.leave(modern: modern)
+                motion.tick(time: 1.2, delta: 0.125, modern: modern)
+                XCTAssertFalse(motion.window)
+                XCTAssertEqual(motion.glowOpacity, 0)
+            } else {
+                XCTAssertTrue(motion.window)
+                XCTAssertGreaterThan(motion.glowOpacity, glow)
             }
         }
+    }
+
+    func testBlossomCanvasPaintsOneStationaryHaloForTheMergedWord() throws {
+        let canvas = AMLLNativeCanvas(frame: .init(x: 0, y: 0, width: 402, height: 700))
+        let window = UIWindow(frame: canvas.bounds)
+        window.addSubview(canvas)
+        defer { canvas.stop(); canvas.removeFromSuperview() }
+        let timed = LyricLine(id: "merged", text: "singing", start: 0, end: 1.5,
+            words: [.init(text: "sing", start: 0, end: 0.6), .init(text: "ing", start: 0.6, end: 1.5)], precision: .word)
+        let document = LyricsDocument(candidate: .init(source: .apple, sourceID: "merged-halo", title: "Halo", artists: []),
+            lines: [timed], language: "en", selectionReason: "Merged emphasis regression")
+        var configuration = LyricsRenderConfiguration()
+        configuration.selectAnimationStyle(.appleMusic164)
+        configuration.emphasizeWords = true; configuration.blurInactive = false
+        configuration.hdr = .init(enabled: false)
+        var time = 0.0
+        canvas.position = { time }
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: time, playing: true), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+        for frame in 1...54 {
+            time = Double(frame) / 60
+            canvas.advanceFrame(delta: 1.0 / 60)
+        }
+        func halos(_ layer: CALayer) -> [CALayer] {
+            (layer.name == "blossomEmphasis" && layer.opacity > 0 ? [layer] : [])
+                + (layer.sublayers ?? []).flatMap(halos)
+        }
+        let visible = halos(canvas.layer)
+        XCTAssertEqual(visible.count, 1)
+        let halo = try XCTUnwrap(visible.first)
+        XCTAssertGreaterThan(halo.shadowOpacity, 0.01)
+        XCTAssertEqual(halo.shadowOffset, .zero)
+        let ink = try XCTUnwrap(halo.sublayers?.first)
+        let mask = try XCTUnwrap(ink.mask as? CAGradientLayer)
+        XCTAssertEqual(mask.frame, ink.bounds)
+        let pieces = try XCTUnwrap(ink.sublayers)
+        XCTAssertEqual(pieces.count, 7)
+        XCTAssertTrue(pieces.allSatisfy { $0.shadowOpacity == 0 && $0.mask == nil })
+        XCTAssertGreaterThan(Set(pieces.map { $0.affineTransform().ty }).count, 1)
+        XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.25, paintAlpha: 0.01), 0)
+        XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.35, paintAlpha: 0.5), 89.0 / 255)
     }
 
     func testBlossomSpringAgesAdvanceBetweenSelectionPulsesAndFreezeWhenPaused() throws {

@@ -1,4 +1,5 @@
 import MetalKit
+import MetalPerformanceShaders
 import UIKit
 
 /// Shared immutable GPU resources. The caller retains ownership of the glyph
@@ -15,6 +16,24 @@ final class LyricsHDRRenderer {
         var glow: SIMD2<Float> = .zero
         /// Back/front source ink levels. Negative values select the existing AMLL gain.
         var sourceInk: SIMD2<Float> = .init(repeating: -1)
+        /// Operation and its argument for offscreen emphasis composition.
+        var composition: SIMD2<Float> = .zero
+    }
+
+    struct EmphasisPass {
+        var silhouette: Range<Int>
+        var paint: Range<Int>
+        var shadow: Range<Int>
+        var output: Range<Int>
+        var sigma: Float
+    }
+
+    struct EmphasisScratch {
+        var silhouette: MTLTexture
+        var paint: MTLTexture
+        var blur: MTLTexture
+
+        var bytes: Int { paint.width * paint.height * 8 * 3 }
     }
 
     let device: MTLDevice
@@ -23,6 +42,8 @@ final class LyricsHDRRenderer {
     private let inFlight = DispatchSemaphore(value: 3)
     private let vertexBuffers = VertexBufferPool()
     private let timings = SubmissionTimings()
+    private var gaussian: MPSImageGaussianBlur?
+    private var gaussianSigma: Float?
 
     private final class VertexBufferLease: @unchecked Sendable {
         let buffer: MTLBuffer
@@ -164,11 +185,22 @@ final class LyricsHDRRenderer {
         render(vertices: vertices, glyphs: glyphs) { (target, drawable) }
     }
 
+    func emphasisScratch(size: CGSize) -> EmphasisScratch? {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float,
+            width: Int(size.width), height: Int(size.height), mipmapped: false)
+        descriptor.storageMode = .private
+        descriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        guard let silhouette = device.makeTexture(descriptor: descriptor), let paint = device.makeTexture(descriptor: descriptor),
+              let blur = device.makeTexture(descriptor: descriptor) else { return nil }
+        return .init(silhouette: silhouette, paint: paint, blur: blur)
+    }
+
     /// Reserve GPU capacity before asking Core Animation for a drawable.
     /// A busy frame falls back to the existing SDR glyphs without waiting for
     /// one of the renderer's outstanding commands to finish.
-    func render(vertices: [Vertex], glyphs: MTLTexture, layer: CAMetalLayer) -> MTLCommandBuffer? {
-        render(vertices: vertices, glyphs: glyphs) {
+    func render(vertices: [Vertex], glyphs: MTLTexture, layer: CAMetalLayer, base: Range<Int>? = nil,
+                emphasis: [EmphasisPass] = [], scratch: EmphasisScratch? = nil) -> MTLCommandBuffer? {
+        render(vertices: vertices, glyphs: glyphs, base: base, emphasis: emphasis, scratch: scratch) {
             let started = CACurrentMediaTime()
             let drawable = layer.nextDrawable()
             timings.add(wait: (CACurrentMediaTime() - started) * 1_000, submit: 0)
@@ -178,6 +210,7 @@ final class LyricsHDRRenderer {
     }
 
     private func render(vertices: [Vertex], glyphs: MTLTexture,
+                        base: Range<Int>? = nil, emphasis: [EmphasisPass] = [], scratch: EmphasisScratch? = nil,
                         acquireTarget: () -> (MTLTexture, CAMetalDrawable?)?) -> MTLCommandBuffer?
     {
         guard !vertices.isEmpty, inFlight.wait(timeout: .now()) == .success else { return nil }
@@ -202,17 +235,40 @@ final class LyricsHDRRenderer {
                 buffer.contents().copyMemory(from: base, byteCount: bytes.count)
             }
         }
-        let pass = MTLRenderPassDescriptor()
-        pass.colorAttachments[0].texture = target
-        pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].storeAction = .store
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-        guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
-        encoder.setRenderPipelineState(pipeline)
-        encoder.setVertexBuffer(buffer, offset: 0, index: 0)
-        encoder.setFragmentTexture(glyphs, index: 0)
-        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: vertices.count)
-        encoder.endEncoding()
+        func draw(_ range: Range<Int>, to output: MTLTexture, from input: MTLTexture, clear: Bool) -> Bool {
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = output
+            pass.colorAttachments[0].loadAction = clear ? .clear : .load
+            pass.colorAttachments[0].storeAction = .store
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return false }
+            encoder.setRenderPipelineState(pipeline)
+            encoder.setVertexBuffer(buffer, offset: 0, index: 0)
+            encoder.setFragmentTexture(input, index: 0)
+            if !range.isEmpty {
+                encoder.drawPrimitives(type: .triangle, vertexStart: range.lowerBound, vertexCount: range.count)
+            }
+            encoder.endEncoding()
+            return true
+        }
+        guard draw(base ?? vertices.indices, to: target, from: glyphs, clear: true) else { return nil }
+        if let scratch {
+            for word in emphasis {
+                guard draw(word.silhouette, to: scratch.silhouette, from: glyphs, clear: true),
+                      draw(word.paint, to: scratch.paint, from: scratch.silhouette, clear: true) else { return nil }
+                if word.sigma > 0 {
+                    if gaussianSigma != word.sigma {
+                        let filter = MPSImageGaussianBlur(device: device, sigma: word.sigma)
+                        filter.edgeMode = .zero
+                        gaussian = filter
+                        gaussianSigma = word.sigma
+                    }
+                    gaussian?.encode(commandBuffer: command, sourceTexture: scratch.paint, destinationTexture: scratch.blur)
+                    guard draw(word.shadow, to: target, from: scratch.blur, clear: false) else { return nil }
+                }
+                guard draw(word.output, to: target, from: scratch.paint, clear: false) else { return nil }
+            }
+        }
         if let drawable {
             command.present(drawable)
         }

@@ -234,14 +234,16 @@ struct LyricsBlossomWordEmphasis {
     }
 
     var step: Double {
-        let limit = cjk ? 0.8 : 0.4
-        return min(limit, limit * span / Double(glyphCount))
+        let limit: Float = cjk ? 0.8 : 0.4
+        return Double(min(limit, limit * (Float(span) / Float(glyphCount))))
     }
-    var hold: Double { 2 * span / Double(glyphCount) }
-    var secondaryStart: Double { (Double(byteCount) + 1) * step * 1.5 }
+    func glyphStart(_ index: Int) -> Double { Double(Float(index + 1) * Float(step)) }
+    var hold: Double { Double(Float(span) / (Float(glyphCount) * 0.5)) }
+    var secondaryStart: Double { Double(Float(byteCount + 1) * Float(step) * 1.5) }
     var scaleCap: Double { cjk ? 1 : 1 + 0.14 * min(1, max(0, span - 1)) }
-    var glowEnd: Double { Double(byteCount) * step + hold }
-    var windowEnd: Double { glowEnd + Self.settlingTail(glyphLiftSpring) }
+    var glowMaximum: Double { cjk ? 0 : Double(Float(0.35) * min(1, max(0, (Float(span) - 1) / 0.5))) }
+    var glowEnd: Double { Double(Float(byteCount) * Float(step) + Float(hold)) }
+    var windowEnd: Double { Double(Float(glowEnd + Self.settlingTail(glyphLiftSpring))) }
     private var glyphSpring: AMLLSpringParameters { LyricsBlossomRowAppearance.criticalSpring(response: min(span, 3)) }
     private var glyphLiftSpring: AMLLSpringParameters { cjk ? Self.ordinaryLift : glyphSpring }
     var canDrawHistory: Bool {
@@ -281,10 +283,11 @@ struct LyricsBlossomWordEmphasis {
             return .init(lift: ordinaryLift, ordinaryLift: ordinaryLift)
         }
         let liftSpring = glyphLiftSpring
-        let snap = elapsedOnEntry || elapsed > windowEnd
+        let pastTail = elapsed > windowEnd
+        let snap = elapsedOnEntry || pastTail
         let baseAge = snap ? .infinity : ages.base
         let baseAtRelease = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: baseAge, release: 0)
-        if snap, releasedFor == nil {
+        if pastTail, releasedFor == nil {
             return .init(lift: liftAmplitude, ordinaryLift: liftAmplitude)
         }
         let exit = modern ? 0 : release
@@ -295,11 +298,11 @@ struct LyricsBlossomWordEmphasis {
         // Glow keeps its own media gate and continues with display-frame time.
         let glowExit = ages.glowRelease > 0 ? exit : min(exit, max(0, (liveElapsed ?? elapsed + exit) - glowEnd))
         let glowAge = ages.glow + (elapsed > 0 ? exit - glowExit : 0)
-        let whole = snap ? 0 : Self.channel(spring, elapsed: glowAge, release: ages.glowRelease + glowExit)
+        let whole = pastTail ? 0 : Self.channel(spring, elapsed: glowAge, release: ages.glowRelease + glowExit)
         let glow = cjk ? 0 : 0.35 * min(1, max(0, (span - 1) / 0.5)) * whole
         let base = modern ? baseAtRelease : liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: baseAge, release: exit)
         let value = glyph(index: index, s0: s0, s1: s1, s2: s2, modern: modern, glow: glow, base: base,
-                          visible: !snap && elapsed > 0)
+                          visible: !pastTail)
         return modern && releasedFor != nil
             ? value.contracted(weight: Self.releaseWeight(elapsed: release), toward: snap ? liftAmplitude : ordinaryLift) : value
     }
@@ -344,7 +347,7 @@ struct LyricsBlossomGlyphHistory {
 
     func trailing(step: Double, delta: Double) -> LyricsBlossomWordEmphasis.Sample? {
         guard samples.count > 1 else { return nil }
-        let lag = Int(min(Double(samples.count - 1), max(1, 1.5 * step / max(0.000_001, delta))))
+        let lag = Int(min(Float(samples.count - 1), max(1, (1.5 * Float(step)) / max(0.000_001, Float(delta)))))
         return samples[(next - lag + 159) % 80]
     }
 }

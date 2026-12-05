@@ -55,6 +55,12 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(LyricsBlossomWordEmphasis(text: "Ah", span: 2, glyphCount: 2, liftSetting: 9).liftAmplitude, 6)
         let tail = LyricsBlossomWordEmphasis.settlingTail(.init(mass: 1, damping: 20, stiffness: 100))
         XCTAssertEqual(tail, -log(0.01) / 10, accuracy: 0.000_001)
+        let held = LyricsBlossomWordEmphasis(text: "Hold", span: 2, glyphCount: 4)
+        let afterWordEnd = held.sample(index: 0, elapsed: 2.3, releasedFor: nil, modern: true, emphasis: true)
+        XCTAssertTrue(afterWordEnd.emphasisVisible)
+        XCTAssertGreaterThan(afterWordEnd.scale, 1)
+        XCTAssertFalse(held.sample(index: 0, elapsed: 2.3, releasedFor: 0.25, modern: true, emphasis: true).emphasisVisible)
+        XCTAssertFalse(held.sample(index: 0, elapsed: 4, releasedFor: nil, modern: true, emphasis: true).emphasisVisible)
 
         var history = LyricsBlossomGlyphHistory()
         XCTAssertNil(history.push(.init(lift: 1), step: 0.1, delta: 0.05))

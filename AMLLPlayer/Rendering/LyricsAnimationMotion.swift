@@ -172,10 +172,10 @@ struct LyricsBlossomWordEmphasis {
                 emphasis: Bool, liftElapsed: Double? = nil) -> Sample {
         guard span.isFinite, span > 0, elapsed.isFinite, elapsed >= 0 else { return .init() }
         let response = min(span, 3)
-        let release = releasedFor ?? max(0, elapsed - span)
+        let release = max(0, releasedFor ?? 0)
         let liftTime = (liftElapsed ?? elapsed) + (releasedFor ?? 0)
         let ordinaryLift = liftAmplitude * Self.channel(Self.ordinaryLift, elapsed: liftTime, release: 0)
-        let time = releasedFor == nil ? min(span, elapsed) : elapsed
+        let time = elapsed
         let spring = LyricsBlossomRowAppearance.criticalSpring(response: response)
         if emphasis, longASCII, release < 3 {
             let follow = LyricsBlossomRowAppearance.criticalSpring(response: response * 1.25)

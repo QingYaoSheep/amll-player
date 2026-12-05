@@ -2107,7 +2107,7 @@ private final class AMLLNativeRow: UIView {
         let release = useLive ? (liveClock.enabled ? nil : liveClock.reverseElapsed)
             : (exit?.elapsed ?? (liveClock.enabled ? nil : liveClock.reverseElapsed))
         let elapsed = activeClock.time - wordOffset
-        return model.sample(index: index, elapsed: release == nil ? elapsed : min(model.span, elapsed),
+        return model.sample(index: index, elapsed: elapsed,
                             releasedFor: release, modern: options.emphasis != 0, emphasis: emphasized,
                             liftElapsed: elapsed)
     }

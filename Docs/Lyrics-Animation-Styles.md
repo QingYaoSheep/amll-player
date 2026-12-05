@@ -1,5 +1,14 @@
 # 歌词动画风格
 
+## 2026-12-06：产品分支整合与 iOS 逻辑点校准
+
+合入 `codex/blossom-mask-emphasis`（`9bfa83ab`）的完整逐组游标遮罩、三条 RGBA 分支、四档长音预设与合成显示词 SDR/HDR 白色辉光，并在 `gemini/product-1.0-release` 进行四项 iOS 视觉坐标校准：
+
+- **iPhone `0.7 em` 逐字渐变**：在逐组游标窗口与三条 RGBA 着色之上通过 `LyricsBlossomRunLayout.withFeather(_:feather:)` 叠加 `0.7 em` 羽化宽度（原生回退行同步使用 `resolvedWordGradientWidthInEms`），保持词首零提前泛光与句尾 100% 完播；iPad 保留原版 30 单位窗口。
+- **短词与长音 `2.3 pt` 统一抬升**：`presentEmphasis` 与普通短词统一使用 `blossomLiftUnit = 2.3 / 3.0`，默认强度下 16.4 / advance 长音与普通短词齐平 `2.3 pt`，26.4 / 27 非窄 CJK 额外抬升按同比例映射。
+- **逻辑 `5.0 pt` 白色辉光与 `15 pt` 边距**：以 `uiScale = pixelsPerPoint` 计算逻辑点 `sigma = 5.0 pt`（HDR Metal MPS 使用 `5.0 * scale` 物理像素），合成边界按逻辑 `15 pt`（左/上/右）与 `4 pt`（底）外扩防裁切。
+- **iPhone 沉浸式视口淡出**：`updateViewportFade()` 对 iPad 宽／窄／迷你窗保留 LyricsBlossom 双梯度羽化，iPhone 继续保留顶部 `fadeTop -> fadeTop + 64 pt` 与底部 `82% -> 100%` 沉浸过渡以配合 `20%` 竖屏动态封面焦点。
+
 ## 2026-12-05：合成词长音与整组辉光
 
 依据 `LONG-NOTE-ANIMATION.md` 和 `animation.mjs`。逐字段落先按空格合成显示词，连字符保留在词内。使用合成字符串的 Unicode 码点数和首尾计时判断 1 秒／7 码点门槛。保留的空格、标点及组合附标均参与计数。滚动渐变仍使用原片段时间。跨排版行或无法安全映射的普通计时片段使用基础抬升。窄 CJK 对自身计时片段做错峰位移，双片段组内的合资格长 ASCII 绘制两次整片段。

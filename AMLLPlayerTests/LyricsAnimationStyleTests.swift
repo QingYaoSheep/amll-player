@@ -396,6 +396,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         let halo = try XCTUnwrap(visible.first)
         XCTAssertGreaterThan(halo.shadowOpacity, 0.01)
         XCTAssertEqual(halo.shadowOffset, .zero)
+        XCTAssertEqual(halo.shadowRadius, 5, accuracy: 0.01)
         let ink = try XCTUnwrap(halo.sublayers?.first)
         let mask = try XCTUnwrap(ink.mask as? CAGradientLayer)
         XCTAssertEqual(mask.frame, ink.bounds)
@@ -403,6 +404,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(pieces.count, 7)
         XCTAssertTrue(pieces.allSatisfy { $0.shadowOpacity == 0 && $0.mask == nil })
         XCTAssertGreaterThan(Set(pieces.map { $0.affineTransform().ty }).count, 1)
+        XCTAssertLessThan(pieces.map { $0.affineTransform().ty }.min() ?? 0, -1.0)
         XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.25, paintAlpha: 0.01), 0)
         XCTAssertEqual(LyricsBlossomEmphasisPaint.glowOpacity(0.35, paintAlpha: 0.5), 89.0 / 255)
     }
@@ -568,7 +570,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
             environment.animationStyle = .amll
             var explicit = AMLLFrameEngine(document: document, environment: environment, heights: Array(repeating: 60, count: 5))
             var time = 0.0
-            for _ in 0 ..< 150 {
+            while time < 2.5 {
                 time += delta
                 let input = AMLLPlayerInput(position: time, playing: true)
                 let oldFrame = legacy.render(input, delta: delta)
@@ -736,7 +738,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(padConfig.resolvedWordGradientWidthInEms, 0.5, accuracy: 0.000_001)
     }
 
-    func testProductionCanvasApple164LatchesOrdinaryLiftAndUsesSourceFeather() throws {
+    func testProductionCanvasApple164LatchesLiftAndUsesPhone07EmFeather() throws {
         let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
         let window = UIWindow(frame: canvas.bounds)
         window.addSubview(canvas)
@@ -801,7 +803,13 @@ final class LyricsAnimationStyleTests: XCTestCase {
             canvas.advanceFrame(delta: 0.1)
         }
 
-        let expectedFeather = 30 / Double(canvas.window?.screen.scale ?? canvas.traitCollection.displayScale)
+        let pointSize = UIFontMetrics(forTextStyle: .title1).scaledValue(
+            for: configuration.resolvedFontSize(width: 402, height: 700),
+            compatibleWith: canvas.traitCollection
+        )
+        let expectedFont = AMLLLyricsFont.make(pointSize: pointSize, weight: .bold)
+        let expectedFeather = Double(expectedFont.lineHeight) * 0.7
+        XCTAssertNil(canvas.layer.mask?.mask)
 
         let row0Singing = try XCTUnwrap(findRow("l0", in: canvas))
         let singingPieces = visiblePieceLayers(in: row0Singing).sorted { $0.frame.minX < $1.frame.minX }

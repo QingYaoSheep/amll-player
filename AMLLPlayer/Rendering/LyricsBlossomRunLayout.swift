@@ -129,6 +129,23 @@ struct LyricsBlossomRunLayout {
         sample { Self.cursor(at: time, segments: records[$0]) }
     }
 
+    /// Re-scales a sampled run window to a custom feather width (e.g. 0.7 em on iPhone)
+    /// while preserving zero pre-glow at cursor == 0 and exact completion at the group end.
+    func withFeather(_ sample: Sample, feather customFeather: Double) -> Sample {
+        guard customFeather.isFinite, customFeather > 0, sample.feather > 0 else { return sample }
+        let offset = 2 / pixelsPerPoint
+        let starts = sample.starts.enumerated().map { index, start -> Double in
+            guard records.indices.contains(index), let last = records[index].last else { return start }
+            let distance = Double(last.distance) / pixelsPerPoint
+            let sourceStart = -sample.feather - offset
+            let sourceSpan = distance + sample.feather
+            guard sourceSpan > 0 else { return start }
+            let progress = (start - sourceStart) / sourceSpan
+            return (-customFeather - offset) + progress * (distance + customFeather)
+        }
+        return .init(starts: starts, feather: customFeather)
+    }
+
     private func sample(cursor: (Int) -> Float) -> Sample {
         let starts = groupOrigins.enumerated().map { index, origin in
             let window = Self.drawWindow(origin: Float(origin * pixelsPerPoint), cursor: cursor(index))

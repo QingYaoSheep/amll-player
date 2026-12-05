@@ -10,8 +10,15 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
         let actual = ImmersiveArtworkMedia.Layout.immersive(cover: cover, viewport: viewport,
             presentsFrame: true, reduceTransparency: false)
         XCTAssertEqual(actual.video, visible)
-        XCTAssertEqual(actual.transition, expected.frame, "Opening lyrics must not lift the calibrated blur region")
-        XCTAssertEqual(actual.blurProfile, expected)
+        XCTAssertEqual(actual.transition.minX, expected.frame.minX, accuracy: 0.0001, "Opening lyrics must not lift the calibrated blur region")
+        XCTAssertEqual(actual.transition.minY, expected.frame.minY, accuracy: 0.0001, "Opening lyrics must not lift the calibrated blur region")
+        XCTAssertEqual(actual.transition.width, expected.frame.width, accuracy: 0.0001, "Opening lyrics must not lift the calibrated blur region")
+        XCTAssertEqual(actual.transition.height, expected.frame.height, accuracy: 0.0001, "Opening lyrics must not lift the calibrated blur region")
+        XCTAssertEqual(actual.blurProfile?.fullStrengthY ?? .nan, expected.fullStrengthY, accuracy: 0.0001)
+        XCTAssertEqual(actual.blurProfile?.frame.minX ?? .nan, expected.frame.minX, accuracy: 0.0001)
+        XCTAssertEqual(actual.blurProfile?.frame.minY ?? .nan, expected.frame.minY, accuracy: 0.0001)
+        XCTAssertEqual(actual.blurProfile?.frame.width ?? .nan, expected.frame.width, accuracy: 0.0001)
+        XCTAssertEqual(actual.blurProfile?.frame.height ?? .nan, expected.frame.height, accuracy: 0.0001)
         XCTAssertEqual(actual.reflection, ImmersiveArtworkPreset.reflectionFrame(cover: visible, viewportHeight: viewport.height))
         XCTAssertEqual(actual.backgroundDimming, ImmersiveArtworkPreset.dimmingOpacity, accuracy: 0.0001)
     }

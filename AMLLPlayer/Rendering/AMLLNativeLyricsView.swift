@@ -459,12 +459,11 @@ final class AMLLNativeCanvas: UIView {
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
         if configuration.animationStyle == .appleMusic164, bounds.height > 0,
-           desktopSettings?.mode != .singleLine {
+           desktopSettings?.mode != .singleLine,
+           let tablet = configuration.tabletTypography {
             let alternate = (configuration.translation && (source?.translationCoverage ?? 0) > 0)
                 || (configuration.romanization && (source?.romanizationCoverage ?? 0) > 0)
-            let scale = window?.screen.scale ?? traitCollection.displayScale
-            let source = configuration.tabletTypography?.blossomFeather(height: bounds.height, alternate: alternate)
-                ?? .narrow(height: bounds.height, coverBottom: max(0, fadeTop ?? 0), scale: 1 / max(1, scale))
+            let source = tablet.blossomFeather(height: bounds.height, alternate: alternate)
             installViewportGradient(viewportUpperFade, range: source.top, entering: true)
             installViewportGradient(viewportFade, range: source.bottom, entering: false)
             viewportFade.mask = viewportUpperFade
@@ -2028,9 +2027,16 @@ private final class AMLLNativeRow: UIView {
             settled.advance(min(settleLimit, visual.wordClock.reverseElapsed), playing: false)
             visual.wordClock = settled
         }
-        let nextSample: LyricsBlossomRunLayout.Sample? = wordHighlight && configuration.animationStyle == .appleMusic164
+        let runSample: LyricsBlossomRunLayout.Sample? = wordHighlight && configuration.animationStyle == .appleMusic164
             && (configuration.appleMusicAnimation ?? .init()).word != 2 && hasTimedFirstWord
             ? runStore.sample(key: runKey, row: row.lineIndex, layout: blossomLayout, role: runRole) : nil
+        let nextSample: LyricsBlossomRunLayout.Sample?
+        if configuration.animationStyle == .appleMusic164, configuration.tabletTypography == nil {
+            let phoneFeather = Double(textLayout.font.lineHeight) * configuration.resolvedWordGradientWidthInEms
+            nextSample = runSample.map { blossomLayout.withFeather($0, feather: phoneFeather) }
+        } else {
+            nextSample = runSample
+        }
         let flat = runStore.draftTime == nil && usesFlatDeparture(row, configuration: configuration)
         let entered = !isRomanization && runStore.emphasisEntries.contains(row.lineIndex)
         let resetHistory = emphasisEpoch != runStore.emphasisEpoch || runStore.rewindRows.contains(row.lineIndex) || entered
@@ -2116,7 +2122,7 @@ private final class AMLLNativeRow: UIView {
            let edge = blossomLayout.edge(for: range, sample: blossomSample) {
             return (edge, blossomSample.feather)
         }
-        let feather = textLayout.font.lineHeight * configuration.gradientWidth
+        let feather = textLayout.font.lineHeight * configuration.resolvedWordGradientWidthInEms
         let edge = row.fillComplete ? width + feather
             : AMLLWordMask.edge(time: line.start + row.wordClock.time, index: maskIndex,
                                 words: maskWords, feather: feather) - advance
@@ -2206,8 +2212,8 @@ private final class AMLLNativeRow: UIView {
         let clock = exit?.emphasisClock ?? emphasisClock
         let family = options.selectionFamily
         let modern = options.emphasis != 0
-        let sourceUnit = 1 / blossomLayout.pixelsPerPoint
-        let sigma = LyricsBlossomEmphasisPaint.standardDeviation(uiScale: 1, pixelsPerPoint: blossomLayout.pixelsPerPoint)
+        let liftUnit = LyricsRenderConfiguration.appleMusic164CalibratedLiftPoints / LyricsBlossomWordEmphasis.ordinaryLiftAmplitude
+        let sigma = LyricsBlossomEmphasisPaint.standardDeviation(uiScale: blossomLayout.pixelsPerPoint, pixelsPerPoint: blossomLayout.pixelsPerPoint)
         for word in emphasisWords {
             let unit = word.unit, model = unit.model
             let elapsed = clock?.localTime(start: unit.start, family: family)
@@ -2237,7 +2243,7 @@ private final class AMLLNativeRow: UIView {
             }
             guard let motion = word.motion else { continue }
             if !motion.window, !ascii {
-                let transform = CGAffineTransform(translationX: 0, y: isRomanization ? 0 : -motion.baseLift * sourceUnit)
+                let transform = CGAffineTransform(translationX: 0, y: isRomanization ? 0 : -motion.baseLift * liftUnit)
                 for member in word.members {
                     member.setAffineTransform(transform)
                     runFillBases[ObjectIdentifier(member)]?.setAffineTransform(transform)
@@ -2248,7 +2254,7 @@ private final class AMLLNativeRow: UIView {
             let spacing = unit.bounds.width / Double(model.glyphCount)
             func stamp(_ rect: CGRect, _ sample: LyricsBlossomWordEmphasis.Sample) -> LyricsBlossomEmphasisPaint.Stamp {
                 let x = spacing * sample.fanOffset * (unit.rtl ? -1 : 1)
-                let y = isRomanization ? 0 : -sample.lift * sourceUnit
+                let y = isRomanization ? 0 : -sample.lift * liftUnit
                 return .init(rect: rect, transform: CGAffineTransform(translationX: x, y: y).scaledBy(x: sample.scale, y: sample.scale))
             }
             if ascii {
@@ -2265,8 +2271,8 @@ private final class AMLLNativeRow: UIView {
             let fill = runFill(range: range, row: row, configuration: configuration, cutsOverlay: cutsOverlay)
             let (edge, feather) = fillWindow(range: range, width: width, maskIndex: anchor.maskIndex,
                                            advance: anchor.advance, row: row, configuration: configuration)
-            let bounds = CGRect(x: unit.bounds.minX - 15 * sourceUnit, y: unit.bounds.minY - 15 * sourceUnit,
-                                width: unit.bounds.width + 30 * sourceUnit, height: unit.bounds.height + 19 * sourceUnit)
+            let bounds = CGRect(x: unit.bounds.minX - 15, y: unit.bounds.minY - 15,
+                                width: unit.bounds.width + 30, height: unit.bounds.height + 19)
             let anchorOffset = unit.rtl ? bounds.maxX - anchor.fragment.rect.maxX : anchor.fragment.rect.minX - bounds.minX
             let front = fill?.overlay ?? bright
             let back = fill == nil ? dark : 0

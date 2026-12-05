@@ -32,6 +32,24 @@ final class LyricsBlossomRunLayoutTests: XCTestCase {
         XCTAssertEqual(LyricsBlossomRunLayout.drawWindow(origin: 20_000, cursor: -30).right, 9_998)
     }
 
+    func testCustomFeatherAvoidsPreGlowAndPreservesCompletionAcrossScales() throws {
+        let range = NSRange(location: 0, length: 4)
+        for scale in [1.0, 2.0, 3.0] {
+            let layout = LyricsBlossomRunLayout(text: "word", pieces: [
+                .init(range: range, width: 100, start: 0, end: 1)
+            ], pixelsPerPoint: scale)
+            let beforeSource = layout.sample(time: 0)
+            XCTAssertEqual(layout.withFeather(beforeSource, feather: beforeSource.feather), beforeSource)
+            let beforeCustom = layout.withFeather(beforeSource, feather: 24)
+            let beforeEdge = try XCTUnwrap(layout.edge(for: range, sample: beforeCustom))
+            XCTAssertEqual(beforeCustom.feather, 24)
+            XCTAssertEqual(beforeEdge + beforeCustom.feather, -2 / scale, accuracy: 0.000_1)
+            let completedCustom = layout.withFeather(layout.sample(time: 1), feather: 24)
+            let completedEdge = try XCTUnwrap(layout.edge(for: range, sample: completedCustom))
+            XCTAssertEqual(completedEdge, 100 - 2 / scale, accuracy: 0.000_1)
+        }
+    }
+
     func testRecordKeepsTimedSyllablesAndDoesNotSplitHyphens() {
         let model = LyricsBlossomRunLayout(text: "talking L-O-V-E", pieces: [
             .init(range: NSRange(location: 0, length: 3), width: 30, start: 1, end: 2),

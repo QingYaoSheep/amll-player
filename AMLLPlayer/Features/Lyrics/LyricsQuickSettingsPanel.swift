@@ -5,7 +5,7 @@ import UIKit
 /// Owns both levels of the docked panel, including its dismissal transition.
 @MainActor @Observable
 final class LyricsQuickSettingsPresentation {
-    static let motionAnimation = Animation.spring(response: 0.32, dampingFraction: 0.9)
+    static let motionAnimation = Animation.spring(response: 0.28, dampingFraction: 0.92)
     enum Destination: String, Identifiable {
         case devices, queue, listeningRoom, lyricsSearch, appearance, lyricsSources
         var id: String { rawValue }
@@ -132,15 +132,8 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
     @Bindable var presentation: LyricsQuickSettingsPresentation
     var artworkStatus: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var sheetDrag: CGFloat = 0
     @State private var measuredPanelHeight: CGFloat = 0
     private var floatingPanel: Bool { UIDevice.current.userInterfaceIdiom == .pad }
-
-    private var scrimOpacity: Double {
-        if reduceMotion { return 0.10 }
-        let progress = max(0, min(1, 1 - max(0, sheetDrag) / 280))
-        return 0.08 * progress
-    }
 
     func body(content: Content) -> some View {
         ZStack {
@@ -167,7 +160,7 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                                 }
                                 return min(proposedPanelHeight, measuredPanelHeight)
                             }()
-                            let bottomBleed = insets.bottom + 24
+                            let bottomBleed = insets.bottom
                             let availableAbove = max(
                                 0,
                                 geometry.size.height + insets.top - activePanelHeight - panelBottomPadding
@@ -178,7 +171,7 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                                 availableAbove: availableAbove
                             )
 
-                            Color.black.opacity(scrimOpacity)
+                            Color.clear
                                 .ignoresSafeArea()
                                 .contentShape(Rectangle())
                                 .onTapGesture {
@@ -187,16 +180,14 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                                 }
                                 .accessibilityHidden(true)
                                 .accessibilityIdentifier("lyricsQuickSettingsOutside")
-                                .transition(.opacity)
 
                             QuickSettingsControlCenterBackdrop(geometry: backdropGeometry)
                                 .padding(.bottom, -bottomBleed)
-                                .offset(y: reduceMotion ? 0 : sheetDrag)
                                 .animation(
                                     reduceMotion ? nil : LyricsQuickSettingsPresentation.motionAnimation,
                                     value: presentation.destination
                                 )
-                                .transition(reduceMotion ? .opacity : .offset(y: geometry.size.height + bottomBleed))
+                                .transition(.opacity)
 
                             LyricsQuickSettingsPanel(
                                 model: model,
@@ -205,30 +196,32 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                                 floating: floatingPanel,
                                 screenInsets: insets,
                                 primaryHeight: available * 0.6,
-                                drag: $sheetDrag,
                                 measuredPanelHeight: $measuredPanelHeight
                             )
                             .frame(width: floatingPanel ? min(560, max(0, geometry.size.width - 40)) : geometry.size.width)
                             // GeometryReader needs a concrete proposal. A maxHeight
-                            // alone can collapse to the header's intrinsic height,
+                            // alone can collapse to the scroll view's intrinsic height,
                             // leaving the scroll viewport with zero height.
                             .frame(height: proposedPanelHeight)
                             .animation(reduceMotion ? nil : LyricsQuickSettingsPresentation.motionAnimation,
                                        value: presentation.destination)
                             .padding(.bottom, panelBottomPadding)
-                            .transition(reduceMotion ? .opacity : .offset(y: geometry.size.height))
+                            .transition(
+                                reduceMotion
+                                    ? .opacity
+                                    : .opacity.combined(with: .scale(scale: 0.97, anchor: .bottom))
+                            )
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 }
             }
         }
-        // A drag on our floating handle belongs to this panel, not the
-        // full-screen player's system zoom dismissal underneath it.
+        // Keep the presentation independent from the full-screen player's
+        // interactive zoom dismissal underneath it.
         .interactiveDismissDisabled(presentation.isPresented)
         .onChange(of: presentation.isPresented) { _, presented in
             if !presented {
-                sheetDrag = 0
                 measuredPanelHeight = 0
             }
         }
@@ -244,16 +237,12 @@ struct LyricsQuickSettingsPanel: View {
     let floating: Bool
     let screenInsets: EdgeInsets
     let primaryHeight: CGFloat
-    @Binding var drag: CGFloat
     @Binding var measuredPanelHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var contentHeight: CGFloat = 0
-    @State private var headerHeight: CGFloat = 56
     @State private var compositingDiagnosticCopied = false
     @State private var artworkDebug = ImmersiveArtworkDebugStore.shared
-    @GestureState private var dragIsActive = false
-    @AccessibilityFocusState private var titleFocused: Bool
     @AccessibilityFocusState private var focusedRoute: LyricsQuickSettingsPresentation.Destination?
 
     private var configuration: LyricsRenderConfiguration { model.renderPreferences.configuration }
@@ -265,12 +254,12 @@ struct LyricsQuickSettingsPanel: View {
     var body: some View {
         GeometryReader { _ in
             VStack(spacing: 0) {
-                handle
                 ZStack(alignment: .top) {
-                    primaryContent(height: max(0, primaryHeight - 44))
+                    primaryContent(height: primaryHeight)
                         .scaleEffect(presentation.destination == nil || reduceMotion ? 1 : 0.97, anchor: .center)
                         .opacity(presentation.destination == nil ? 1 : 0)
                         .accessibilityElement(children: .contain)
+                        .accessibilityIdentifier("lyricsQuickSettingsPanel")
                         .accessibilityHidden(presentation.destination != nil)
                         .allowsHitTesting(presentation.destination == nil)
                     if let target = presentation.destination {
@@ -287,50 +276,40 @@ struct LyricsQuickSettingsPanel: View {
             .frame(maxWidth: .infinity)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measuredPanelHeight = $0 }
             .modifier(QuickSettingsSDR())
-            .offset(y: reduceMotion ? 0 : drag)
             .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
-        .onAppear { if presentation.destination == nil { titleFocused = true } }
         .onChange(of: presentation.destination) { old, new in
             if new == nil, presentation.isPresented { focusedRoute = old }
             else { focusedRoute = nil }
-        }
-        .onChange(of: dragIsActive) { _, active in
-            // onEnded is not called for a system-cancelled gesture. Gesture
-            // activity resets on cancellation, but the released offset must
-            // remain intact if a successful dismissal is already underway.
-            if !active, presentation.isPresented, drag != 0 { returnToRest() }
         }
         .accessibilityAction(.escape) { presentation.close(reduceMotion: reduceMotion) }
     }
 
     private func primaryContent(height: CGFloat) -> some View {
-        VStack(spacing: 0) {
-            primaryHeader
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { headerHeight = $0 }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 20) {
-                    appearance
-                    typography
-                    playback
-                    globalTiming
-                    lyricActions
-                    more
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 22)
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                appearance
+                typography
+                playback
+                globalTiming
+                lyricActions
+                more
             }
-            .scrollIndicators(.hidden)
-            .accessibilityIdentifier("lyricsQuickSettingsScroll")
-            .frame(height: max(0, min(contentHeight > 0 ? contentHeight : height, height - headerHeight)))
+            .padding(.top, 28)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 22)
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
         }
+        .scrollIndicators(.hidden)
+        .modifier(ImmersiveLyricsScrollEdge(active: true))
+        .modifier(QuickSettingsTopFadeMask())
+        .accessibilityIdentifier("lyricsQuickSettingsScroll")
+        .frame(height: max(0, min(contentHeight > 0 ? contentHeight : height, height)))
     }
 
     @ViewBuilder private func destination(_ target: LyricsQuickSettingsPresentation.Destination) -> some View {
@@ -351,90 +330,6 @@ struct LyricsQuickSettingsPanel: View {
         case .lyricsSources:
             NavigationStack { LyricsSettingsView(coordinator: model.lyrics) }
         }
-    }
-
-    private var handle: some View {
-        Capsule().fill(.white.opacity(0.42)).frame(width: 38, height: 5)
-            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: 44)
-            .contentShape(Rectangle())
-            .accessibilityElement()
-            .accessibilityLabel(Text("quickSettings.closeHint"))
-            .accessibilityIdentifier("lyricsQuickSettingsHandle")
-            .accessibilityAction { presentation.close(reduceMotion: reduceMotion) }
-            // Measure against the screen, not the handle that moves with
-            // this gesture, so following the finger cannot reduce its delta.
-            .gesture(DragGesture(minimumDistance: 8, coordinateSpace: .global)
-                .updating($dragIsActive) { _, active, _ in active = true }
-                .onChanged { value in
-                    let vertical = abs(value.translation.height) > abs(value.translation.width)
-                    if vertical || drag != 0 {
-                        // Follow the finger directly, including a reversal.
-                        // Do not interpolate between gesture samples.
-                        withTransaction(Transaction(animation: nil)) {
-                            if value.translation.height >= 0 {
-                                drag = value.translation.height
-                            } else {
-                                drag = -rubberband(-value.translation.height, dimension: 140, constant: 0.45)
-                            }
-                        }
-                    }
-                }
-                .onEnded { value in
-                    if value.translation.height > abs(value.translation.width),
-                       value.translation.height > 60 || value.predictedEndTranslation.height > 120
-                    {
-                        // Keep the released position through removal so
-                        // the exit continues downward instead of snapping
-                        // back when GestureState would reset to zero.
-                        AppHaptics.shared.play(.controlTap)
-                        presentation.close(reduceMotion: reduceMotion)
-                    } else {
-                        returnToRest()
-                    }
-                })
-    }
-
-    private func rubberband(_ overshoot: CGFloat, dimension: CGFloat, constant: CGFloat) -> CGFloat {
-        let clamped = max(0, overshoot)
-        let result = (clamped * dimension * constant) / (dimension + constant * clamped)
-        return min(22, result)
-    }
-
-    private var primaryHeader: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("quickSettings.title")
-                    .font(.title3.bold())
-                    .accessibilityAddTraits(.isHeader)
-                    .accessibilityIdentifier("lyricsQuickSettingsPanel")
-                    .accessibilityFocused($titleFocused)
-                if let trackSubtitle {
-                    Text(trackSubtitle)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.62))
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 8)
-            QuickSettingsCircleButton(label: "common.done", symbol: "xmark") {
-                presentation.close(reduceMotion: reduceMotion)
-            }
-            .accessibilityIdentifier("closeLyricsQuickSettings")
-        }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 10)
-    }
-
-    private var trackSubtitle: String? {
-        guard let track = model.lyrics.track else { return nil }
-        let title = track.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return nil }
-        let artists = track.artists.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        return artists.isEmpty ? title : title + " · " + artists.joined(separator: ", ")
-    }
-
-    private func returnToRest() {
-        withAnimation(reduceMotion ? nil : LyricsQuickSettingsPresentation.motionAnimation) { drag = 0 }
     }
 
     private var appearance: some View {
@@ -1191,7 +1086,32 @@ private struct LyricsQuickSettingsDestinationChrome: ViewModifier {
                 .accessibilityIdentifier("closeLyricsQuickSettingsDestination")
         }
         .padding(.horizontal, 20)
+        .padding(.top, 16)
         .padding(.bottom, 12)
+    }
+}
+
+private struct QuickSettingsTopFadeMask: ViewModifier {
+    static let fadeHeight: CGFloat = 44
+
+    func body(content: Content) -> some View {
+        content.mask {
+            VStack(spacing: 0) {
+                LinearGradient(
+                    stops: [
+                        .init(color: .clear, location: 0.0),
+                        .init(color: .black.opacity(0.12), location: 0.20),
+                        .init(color: .black.opacity(0.55), location: 0.45),
+                        .init(color: .black.opacity(0.94), location: 0.64),
+                        .init(color: .black, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: Self.fadeHeight)
+                Color.black
+            }
+        }
     }
 }
 

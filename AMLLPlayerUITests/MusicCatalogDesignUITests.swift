@@ -41,8 +41,7 @@ final class MusicCatalogDesignUITests: XCTestCase {
     }
 
     @MainActor private func assertNoGlassSeam(in app: XCUIApplication, name: String) throws {
-        let handle = app.descendants(matching: .any)["lyricsQuickSettingsHandle"].firstMatch.frame
-        XCTAssertEqual(handle.height, 44, accuracy: 1)
+        let titleFrame = app.staticTexts["lyricsQuickSettingsDestinationTitle"].firstMatch.frame
         let screen = app.frame
         let capture = app.screenshot()
         let attachment = XCTAttachment(screenshot: capture)
@@ -54,14 +53,14 @@ final class MusicCatalogDesignUITests: XCTestCase {
         let scaleY = CGFloat(image.height) / screen.height
 
         let jumps = try (2 ... 8).map { column -> Double in
-            let x = (handle.minX - screen.minX + handle.width * CGFloat(column) / 10) * scaleX
-            let y = handle.maxY - screen.minY
+            let x = screen.width * CGFloat(column) / 10 * scaleX
+            let y = titleFrame.maxY - screen.minY + 12
             let above = try pixelLuminance(image, x: Int(x), y: Int((y - 1) * scaleY))
             let below = try pixelLuminance(image, x: Int(x), y: Int((y + 1) * scaleY))
             return abs(above - below)
         }.sorted()
         XCTAssertLessThan(jumps[jumps.count / 2], 12,
-                          "A full-width brightness step at the bottom of the handle indicates a second backdrop: \(jumps)")
+                          "A full-width brightness step below the destination header indicates a second backdrop: \(jumps)")
     }
 
     private func pixelLuminance(_ image: CGImage, x: Int, y: Int) throws -> Double {

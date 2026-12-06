@@ -316,7 +316,7 @@ final class AMLLPlayerUITests: XCTestCase {
         visibility.tap()
         let shown = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == 'On'"), object: visibility)
         XCTAssertEqual(XCTWaiter.wait(for: [shown], timeout: 3), .completed)
-        app.buttons["closeLyricsQuickSettings"].tap()
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
         XCTAssertTrue(lyrics.waitForExistence(timeout: 3))
         capture(app, name: "Product-lyrics-portrait")
         XCUIDevice.shared.orientation = .landscapeLeft

@@ -2,15 +2,16 @@ import CoreGraphics
 import SwiftUI
 
 /// Layout geometry for the Control Center style quick-settings system backdrop.
-/// Keeps full blur strength behind the panel while feathering smoothly upward above it.
+/// Keeps soft blur behind the lower half of the backdrop while feathering smoothly
+/// from its vertical midpoint up to zero right at the top boundary.
 struct QuickSettingsBackdropBlurGeometry: Equatable, Sendable {
-    static let defaultBlurRadius: CGFloat = 26
-    static let defaultFadeHeight: CGFloat = 84
-    static let defaultDimmingOpacity: Double = 0.20
+    static let defaultBlurRadius: CGFloat = 14
+    static let defaultTopExtension: CGFloat = 140
+    static let defaultDimmingOpacity: Double = 0.14
 
     let width: CGFloat
     let panelHeight: CGFloat
-    let effectiveFadeHeight: CGFloat
+    let effectiveTopExtension: CGFloat
     let blurRadius: CGFloat
     let dimmingOpacity: Double
 
@@ -19,39 +20,43 @@ struct QuickSettingsBackdropBlurGeometry: Equatable, Sendable {
         panelHeight: CGFloat,
         availableAbove: CGFloat,
         blurRadius: CGFloat = defaultBlurRadius,
-        fadeHeight: CGFloat = defaultFadeHeight,
+        topExtension: CGFloat = defaultTopExtension,
         dimmingOpacity: Double = defaultDimmingOpacity
     ) {
         let safeWidth = width.isFinite ? max(0, width) : 0
         let safePanelHeight = panelHeight.isFinite ? max(0, panelHeight) : 0
         let safeAvailableAbove = availableAbove.isFinite ? max(0, availableAbove) : 0
-        let safeFadeHeight = fadeHeight.isFinite ? max(0, fadeHeight) : 0
+        let safeTopExtension = topExtension.isFinite ? max(0, topExtension) : 0
         let safeBlurRadius = blurRadius.isFinite ? max(0, blurRadius) : 0
         let safeDimmingOpacity = dimmingOpacity.isFinite ? min(1, max(0, dimmingOpacity)) : 0
 
         self.width = safeWidth
         self.panelHeight = safePanelHeight
-        self.effectiveFadeHeight = min(safeFadeHeight, safeAvailableAbove)
+        self.effectiveTopExtension = min(safeTopExtension, safeAvailableAbove)
         self.blurRadius = safeBlurRadius
         self.dimmingOpacity = safeDimmingOpacity
     }
 
     var totalHeight: CGFloat {
-        panelHeight + effectiveFadeHeight
+        panelHeight + effectiveTopExtension
+    }
+
+    var fadeHeight: CGFloat {
+        totalHeight * 0.5
     }
 
     var profile: ImmersiveBackgroundBlurProfile {
         ImmersiveBackgroundBlurProfile(
             frame: CGRect(x: 0, y: 0, width: width, height: totalHeight),
-            fullStrengthY: effectiveFadeHeight
+            fullStrengthY: fadeHeight
         )
     }
 
-    func dimmingStops(samples: Int = 16) -> [(location: Double, opacity: Double)] {
+    func dimmingStops(samples: Int = 24) -> [(location: Double, opacity: Double)] {
         guard totalHeight > 0 else {
             return [(0, 0), (1, 0)]
         }
-        guard effectiveFadeHeight > 0 else {
+        guard fadeHeight > 0 else {
             return [(0, dimmingOpacity), (1, dimmingOpacity)]
         }
 
@@ -62,13 +67,13 @@ struct QuickSettingsBackdropBlurGeometry: Equatable, Sendable {
 
         for index in 0 ... count {
             let t = Double(index) / Double(count)
-            let y = CGFloat(t) * effectiveFadeHeight
+            let y = CGFloat(t) * fadeHeight
             let location = min(1, max(0, Double(y / totalHeight)))
             let strength = Double(activeProfile.strength(at: y))
             stops.append((location, dimmingOpacity * strength))
         }
 
-        if effectiveFadeHeight < totalHeight {
+        if fadeHeight < totalHeight {
             stops.append((1.0, dimmingOpacity))
         }
         return stops
@@ -105,7 +110,7 @@ struct QuickSettingsControlCenterBackdrop: View {
         Group {
             if reduceTransparency {
                 VStack(spacing: 0) {
-                    Color.clear.frame(height: geometry.effectiveFadeHeight)
+                    Color.clear.frame(height: geometry.effectiveTopExtension)
                     Color(uiColor: .secondarySystemBackground).frame(height: geometry.panelHeight)
                 }
             } else {

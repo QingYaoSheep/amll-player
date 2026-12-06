@@ -2,46 +2,48 @@
 import XCTest
 
 @MainActor final class QuickSettingsBackdropBlurTests: XCTestCase {
-    func testGeometryFeathersAbovePanelAndHoldsFullBlurAcrossPanelHeight() {
+    func testGeometryFeathersFromVerticalMidpointToZeroAtTopEdge() {
         let geometry = QuickSettingsBackdropBlurGeometry(
             width: 393,
-            panelHeight: 510,
+            panelHeight: 500,
             availableAbove: 300
         )
 
-        XCTAssertEqual(geometry.blurRadius, 26, accuracy: 0.001)
-        XCTAssertEqual(geometry.effectiveFadeHeight, 84, accuracy: 0.001)
-        XCTAssertEqual(geometry.dimmingOpacity, 0.20, accuracy: 0.001)
-        XCTAssertEqual(geometry.totalHeight, 594, accuracy: 0.001)
+        XCTAssertEqual(geometry.blurRadius, 14, accuracy: 0.001)
+        XCTAssertEqual(geometry.effectiveTopExtension, 140, accuracy: 0.001)
+        XCTAssertEqual(geometry.dimmingOpacity, 0.14, accuracy: 0.001)
+        XCTAssertEqual(geometry.totalHeight, 640, accuracy: 0.001)
+        XCTAssertEqual(geometry.fadeHeight, 320, accuracy: 0.001)
 
         let profile = geometry.profile
-        XCTAssertEqual(profile.frame, CGRect(x: 0, y: 0, width: 393, height: 594))
-        XCTAssertEqual(profile.fullStrengthY, 84, accuracy: 0.001)
+        XCTAssertEqual(profile.frame, CGRect(x: 0, y: 0, width: 393, height: 640))
+        XCTAssertEqual(profile.fullStrengthY, 320, accuracy: 0.001)
         XCTAssertEqual(profile.strength(at: 0), 0, accuracy: 0.001)
-        XCTAssertEqual(profile.strength(at: 42), 0.5, accuracy: 0.001)
-        XCTAssertEqual(profile.strength(at: 84), 1, accuracy: 0.001)
-        XCTAssertEqual(profile.strength(at: 594), 1, accuracy: 0.001)
+        XCTAssertEqual(profile.strength(at: 160), 0.5, accuracy: 0.001)
+        XCTAssertEqual(profile.strength(at: 320), 1, accuracy: 0.001)
+        XCTAssertEqual(profile.strength(at: 640), 1, accuracy: 0.001)
 
         let stops = geometry.dimmingStops()
         XCTAssertEqual(stops.first?.location ?? -1, 0, accuracy: 0.0001)
         XCTAssertEqual(stops.first?.opacity ?? -1, 0, accuracy: 0.0001)
         XCTAssertEqual(stops.last?.location ?? -1, 1, accuracy: 0.0001)
-        XCTAssertEqual(stops.last?.opacity ?? -1, 0.20, accuracy: 0.0001)
-        let junctionStop = stops.first { abs($0.location - Double(84.0 / 594.0)) < 0.001 }
-        XCTAssertEqual(junctionStop?.opacity ?? -1, 0.20, accuracy: 0.001)
+        XCTAssertEqual(stops.last?.opacity ?? -1, 0.14, accuracy: 0.0001)
+        let midpointStop = stops.first { abs($0.location - 0.5) < 0.001 }
+        XCTAssertEqual(midpointStop?.opacity ?? -1, 0.14, accuracy: 0.001)
     }
 
-    func testGeometryClampsFadeHeightWhenAvailableSpaceAboveIsSmall() {
+    func testGeometryClampsTopExtensionWhenAvailableSpaceAboveIsSmall() {
         let geometry = QuickSettingsBackdropBlurGeometry(
             width: 852,
             panelHeight: 320,
             availableAbove: 40
         )
 
-        XCTAssertEqual(geometry.effectiveFadeHeight, 40, accuracy: 0.001)
+        XCTAssertEqual(geometry.effectiveTopExtension, 40, accuracy: 0.001)
         XCTAssertEqual(geometry.totalHeight, 360, accuracy: 0.001)
+        XCTAssertEqual(geometry.fadeHeight, 180, accuracy: 0.001)
         XCTAssertEqual(geometry.profile.strength(at: 0), 0, accuracy: 0.001)
-        XCTAssertEqual(geometry.profile.strength(at: 40), 1, accuracy: 0.001)
+        XCTAssertEqual(geometry.profile.strength(at: 180), 1, accuracy: 0.001)
     }
 
     func testImmersiveBackdropViewAcceptsQuickSettingsProfileAndHidesWhenDisabled() {

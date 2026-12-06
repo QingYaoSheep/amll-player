@@ -72,6 +72,12 @@ struct LyricsBlossomSpring: Sendable {
         let acceleration = (parameters.stiffness * (target - position) - parameters.damping * velocity) / parameters.mass
         if acceleration < 0.01 { resume(position: target, velocity: 0, target: target) }
     }
+
+    var emphasisArrived: Bool {
+        guard abs(target - position) < 0.01, velocity < 0.01 else { return false }
+        let acceleration = (parameters.stiffness * (target - position) - parameters.damping * velocity) / parameters.mass
+        return acceleration < 0.01
+    }
 }
 
 /// One production seam for switching solvers without resetting schedules or

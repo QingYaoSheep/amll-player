@@ -108,12 +108,15 @@ struct LyricsBlossomEmphasisClock: Codable, Equatable, Sendable {
     private(set) var springTime = 0.0
     private(set) var delta = 0.0
 
-    mutating func update(time: Double, delta: Double, playing: Bool, refresh: Bool, reset: Bool) {
+    mutating func update(time: Double, delta: Double, playing: Bool, refresh: Bool, reset: Bool,
+                         allowBackward: Bool = false) {
         let time = Float(time)
         if reset { self = .init() }
         self.delta = playing && !reset ? delta : 0
         springTime += self.delta
-        if refresh || mediaTime == nil { mediaTime = max(mediaTime ?? time, time) }
+        if refresh || mediaTime == nil {
+            mediaTime = allowBackward ? time : max(mediaTime ?? time, time)
+        }
     }
 
     func localTime(start: Double, family: Int) -> Double? {
@@ -349,6 +352,13 @@ struct LyricsBlossomGlyphHistory {
         guard samples.count > 1 else { return nil }
         let lag = Int(min(Float(samples.count - 1), max(1, (1.5 * Float(step)) / max(0.000_001, Float(delta)))))
         return samples[(next - lag + 159) % 80]
+    }
+
+    mutating func contract(weight: Double, toward base: Double, from oldBase: Double) {
+        for index in samples.indices {
+            samples[index].ordinaryLift = oldBase
+            samples[index] = samples[index].contracted(weight: weight, toward: base)
+        }
     }
 }
 

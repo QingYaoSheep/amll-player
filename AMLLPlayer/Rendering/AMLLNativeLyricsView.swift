@@ -2037,11 +2037,12 @@ private final class AMLLNativeRow: UIView {
         } else {
             nextSample = runSample
         }
-        let flat = runStore.draftTime == nil && usesFlatDeparture(row, configuration: configuration)
+        let isDragging = runStore.draftTime != nil
+        let flat = !isDragging && usesFlatDeparture(row, configuration: configuration)
         let entered = !isRomanization && runStore.emphasisEntries.contains(row.lineIndex)
         let resetHistory = emphasisEpoch != runStore.emphasisEpoch || runStore.rewindRows.contains(row.lineIndex) || entered
             || (lastVisualConfiguration != nil && lastVisualConfiguration?.emphasizeWords != configuration.emphasizeWords)
-            || runStore.draftTime != nil || configuration.animationStyle != .appleMusic164
+            || configuration.animationStyle != .appleMusic164
         if resetHistory {
             for word in emphasisWords { word.reset() }
         }
@@ -2052,8 +2053,10 @@ private final class AMLLNativeRow: UIView {
         let previousTime = emphasisClock?.localTime(start: line.start, family: family)
         let nextTime = nextClock?.localTime(start: line.start, family: family)
         let clockChanged = emphasisClock != nextClock
-        let emphasisChanged = entered || (row.blossomWordExit == nil && clockChanged
-            && (nextTime ?? -.infinity) >= -0.1 && (previousTime ?? -.infinity) <= maxEmphasisEnd)
+        let hasActiveEmphasis = emphasisWords.contains { $0.motion?.isSoftRewinding == true || $0.motion?.isCancelling == true }
+        let emphasisChanged = entered || hasActiveEmphasis || (isDragging && clockChanged)
+            || (row.blossomWordExit == nil && clockChanged
+                && (nextTime ?? -.infinity) >= -0.1 && (previousTime ?? -.infinity) <= maxEmphasisEnd)
         emphasisClock = nextClock
         emphasisEntry = entered
         let runChanged = !flat && nextSample != blossomSample
@@ -2070,7 +2073,8 @@ private final class AMLLNativeRow: UIView {
         visualUpdateCount += 1
         var presented = row
         presented.blossomWordExit = visual.blossomWordExit
-        apply(row: presented, configuration: configuration, motionEnabled: motionEnabled, flatDeparture: flat, wordHighlight: wordHighlight)
+        apply(row: presented, configuration: configuration, motionEnabled: motionEnabled,
+              flatDeparture: flat, wordHighlight: wordHighlight, isDragging: isDragging)
         let hdrSubmitted = applyHDR(renderer: flat ? nil : renderer, gain: gain, row: presented, configuration: configuration)
         needsHDRRetry = gain > 1 && renderer != nil && !hdrSubmitted
         if needsHDRRetry { lastVisualRow = nil }
@@ -2207,7 +2211,7 @@ private final class AMLLNativeRow: UIView {
 
     private func presentEmphasis(row: AMLLFrameState.Row, options: LyricsBlossomAnimationOptions,
                                  configuration: LyricsRenderConfiguration, bright: Double, dark: Double,
-                                 sharpWeight: Float, cutsOverlay: Bool) {
+                                 sharpWeight: Float, cutsOverlay: Bool, isDragging: Bool = false) {
         let exit = row.blossomWordExit
         let clock = exit?.emphasisClock ?? emphasisClock
         let family = options.selectionFamily
@@ -2219,11 +2223,17 @@ private final class AMLLNativeRow: UIView {
             let elapsed = clock?.localTime(start: unit.start, family: family)
                 ?? (exit?.clock ?? row.wordClock).time - (unit.start - line.start)
             let ascii = unit.kind == .dualASCII
-            guard elapsed >= 0 else { continue }
+            let keepAlive = word.motion?.isSoftRewinding == true || word.motion?.isCancelling == true
+                || (isDragging && word.motion != nil)
+            guard elapsed >= 0 || keepAlive else { continue }
+            let allowMidWord = !isDragging
+            let animatedEntry = elapsed <= 0 || (allowMidWord && elapsed < model.span)
             if word.motion == nil {
+                guard elapsed >= 0 else { continue }
                 word.motion = .init(model, ascii: ascii)
-                if emphasisEntry, elapsed > 0 {
-                    word.motion?.tick(time: elapsed, delta: clock?.delta ?? 0, modern: modern, lateEntry: true)
+                if emphasisEntry, !animatedEntry {
+                    word.motion?.tick(time: elapsed, delta: clock?.delta ?? 0, modern: modern,
+                                      lateEntry: true, softRewind: isDragging)
                     word.clock = clock
                 } else {
                     word.motion?.reconstruct(time: elapsed, modern: modern)
@@ -2231,7 +2241,7 @@ private final class AMLLNativeRow: UIView {
                 }
             } else if let clock, word.clock != clock, word.exitElapsed == nil {
                 let delta = clock.springTime - (word.clock?.springTime ?? clock.springTime)
-                word.motion?.tick(time: elapsed, delta: max(0, delta), modern: modern)
+                word.motion?.tick(time: elapsed, delta: max(0, delta), modern: modern, softRewind: isDragging)
                 word.clock = clock
             }
             if let release = exit?.elapsed {
@@ -2276,7 +2286,8 @@ private final class AMLLNativeRow: UIView {
             let anchorOffset = unit.rtl ? bounds.maxX - anchor.fragment.rect.maxX : anchor.fragment.rect.minX - bounds.minX
             let front = fill?.overlay ?? bright
             let back = fill == nil ? dark : 0
-            let glow = LyricsBlossomEmphasisPaint.glowOpacity(motion.glowOpacity, paintAlpha: max(front, back) * row.opacity)
+            let effectivePaintAlpha = max(fill?.base ?? 0, max(front, back)) * row.opacity
+            let glow = LyricsBlossomEmphasisPaint.glowOpacity(motion.glowOpacity, paintAlpha: effectivePaintAlpha)
             let paint = LyricsBlossomEmphasisPaint(bounds: bounds, edge: edge + anchorOffset, feather: max(0.0001, feather),
                 rtl: unit.rtl, front: front, back: back, base: fill?.base ?? 0,
                 hasRunPaint: sourcePaint(range: range, front: front, back: back, brightness: 1, forced: fill != nil) != nil,
@@ -2296,7 +2307,7 @@ private final class AMLLNativeRow: UIView {
     }
 
     func apply(row: AMLLFrameState.Row, configuration: LyricsRenderConfiguration, motionEnabled: Bool,
-               flatDeparture: Bool = false, wordHighlight: Bool = true) {
+               flatDeparture: Bool = false, wordHighlight: Bool = true, isDragging: Bool = false) {
         if accessibilityConfiguration != configuration {
             accessibilityConfiguration = configuration
             accessibilityLabel = layoutLineAccessibilityText()
@@ -2487,7 +2498,7 @@ private final class AMLLNativeRow: UIView {
         }
         if let blossom, motionEnabled, configuration.emphasizeWords {
             presentEmphasis(row: row, options: blossom, configuration: configuration, bright: bright, dark: dark,
-                            sharpWeight: sharpWeight, cutsOverlay: flatDeparture)
+                            sharpWeight: sharpWeight, cutsOverlay: flatDeparture, isDragging: isDragging)
         }
     }
 

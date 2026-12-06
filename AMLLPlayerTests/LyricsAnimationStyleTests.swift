@@ -860,4 +860,103 @@ final class LyricsAnimationStyleTests: XCTestCase {
             XCTAssertEqual(piece.affineTransform().ty, 0, accuracy: 0.05)
         }
     }
+
+    func testBlossomEmphasisSoftRewindMidWordEntryAndModernFlatDepartureHalo() throws {
+        XCTAssertEqual(LyricsAnimationStyle.appleMusic164.title, "Apple Music")
+        let decodedStyle = try JSONDecoder().decode(LyricsAnimationStyle.self, from: Data(#""appleMusic164""#.utf8))
+        XCTAssertEqual(decodedStyle, .appleMusic164)
+
+        // 1. Progress scrubbing before a started word smoothly glides springs back down via softRewind.
+        let model = LyricsBlossomWordEmphasis(text: "Hold", span: 2, glyphCount: 4)
+        var motion = LyricsBlossomEmphasisMotion(model, ascii: false)
+        for frame in 1 ... 45 {
+            motion.tick(time: Double(frame) / 60, delta: 1.0 / 60, modern: true, softRewind: true)
+        }
+        XCTAssertGreaterThan(motion.pose(0).scale, 1.02)
+        XCTAssertGreaterThan(motion.pose(0).lift, 1.0)
+        motion.tick(time: -0.1, delta: 1.0 / 60, modern: true, softRewind: true)
+        XCTAssertTrue(motion.isSoftRewinding)
+        let afterFirstRewindLift = motion.pose(0).lift
+        XCTAssertGreaterThan(afterFirstRewindLift, 0.2)
+        for _ in 0 ..< 180 where motion.isSoftRewinding {
+            motion.tick(time: -0.1, delta: 1.0 / 60, modern: true, softRewind: true)
+        }
+        XCTAssertFalse(motion.isSoftRewinding)
+        XCTAssertFalse(motion.window)
+
+        // 2. Modern 250ms cancellation contracts history samples in-place alongside live glyph poses.
+        var cancelling = LyricsBlossomEmphasisMotion(model, ascii: false)
+        for frame in 1 ... 54 {
+            cancelling.tick(time: Double(frame) / 60, delta: 1.0 / 60, modern: true)
+        }
+        cancelling.leave(modern: true)
+        cancelling.tick(time: 1.025, delta: 0.125, modern: true)
+        XCTAssertTrue(cancelling.isCancelling)
+        let contractedHistory = try XCTUnwrap(cancelling.historicalPose(0))
+        XCTAssertLessThan(contractedHistory.scale, 1.14)
+        XCTAssertGreaterThan(cancelling.pose(0).scale, 1)
+        cancelling.tick(time: 1.15, delta: 0.125, modern: true)
+        XCTAssertFalse(cancelling.isCancelling)
+        XCTAssertNil(cancelling.historicalPose(0))
+
+        // 3. Preset 26.4 flatDeparture cuts the gradient overlay while letting the base pass contract the halo.
+        let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        let window = UIWindow(frame: canvas.bounds)
+        window.addSubview(canvas)
+        defer { canvas.stop(); canvas.removeFromSuperview(); window.isHidden = true }
+
+        let lines = [
+            LyricLine(id: "first", text: "singing", start: 0.0, end: 1.5,
+                      words: [.init(text: "sing", start: 0.0, end: 0.6), .init(text: "ing", start: 0.6, end: 1.5)],
+                      precision: .word),
+            LyricLine(id: "second", text: "next", start: 1.6, end: 3.0,
+                      words: [.init(text: "next", start: 1.6, end: 3.0)], precision: .word),
+        ]
+        let document = LyricsDocument(candidate: .init(source: .apple, sourceID: "modern-halo", title: "Modern Halo", artists: []),
+                                      lines: lines, language: "en", selectionReason: "26.4 flatDeparture halo")
+        var configuration = LyricsRenderConfiguration()
+        configuration.selectAnimationStyle(.appleMusic164)
+        var options = LyricsBlossomAnimationOptions()
+        options.apply(.appleMusic264)
+        configuration.appleMusicAnimation = options
+        configuration.emphasizeWords = true
+        configuration.blurInactive = false
+        configuration.hdr = .init(enabled: false)
+
+        func findRow(_ id: String, in view: UIView) -> UIView? {
+            if view.accessibilityIdentifier == "lyricRow." + id { return view }
+            for subview in view.subviews {
+                if let match = findRow(id, in: subview) { return match }
+            }
+            return nil
+        }
+        func firstHalo(in root: CALayer) -> CALayer? {
+            if root.name == "blossomEmphasis" { return root }
+            for child in root.sublayers ?? [] {
+                if let match = firstHalo(in: child) { return match }
+            }
+            return nil
+        }
+
+        var currentTime = 0.0
+        canvas.position = { currentTime }
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: currentTime, playing: true), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+
+        var sawFlatDepartureHalo = false
+        for frame in 1 ... 120 {
+            currentTime = Double(frame) / 60
+            canvas.configure(document: document, configuration: configuration,
+                             input: .init(position: currentTime, playing: true), active: false, reduceMotion: false)
+            canvas.advanceFrame(delta: 1.0 / 60)
+            if let row0 = findRow("first", in: canvas),
+               row0.layer.sublayers?.contains(where: { $0.name == "blossomRunFill" }) == true,
+               let halo = firstHalo(in: row0.layer), !halo.isHidden, halo.shadowOpacity > 0.01 {
+                sawFlatDepartureHalo = true
+                break
+            }
+        }
+        XCTAssertTrue(sawFlatDepartureHalo, "Base pass must keep contracting halo visible after 26.4 cuts overlay")
+    }
 }

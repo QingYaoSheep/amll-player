@@ -5,7 +5,7 @@ enum LyricsAnimationStyle: String, Codable, CaseIterable, Sendable {
     case amll
     case appleMusic164
 
-    var title: String { self == .amll ? "AMLL" : "Apple Music 16.4" }
+    var title: String { self == .amll ? "AMLL" : "Apple Music" }
 
     init(from decoder: Decoder) throws {
         self = Self(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .amll

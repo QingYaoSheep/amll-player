@@ -76,11 +76,14 @@ final class LyricsBlossomRunStore {
     func beginFrame(_ next: Frame) {
         let rebuild = next.rebase || frame == nil || frame?.revision != next.revision || frame?.family != next.family || frame?.offset != next.offset
             || (frame?.draftTime != nil && next.draftTime == nil)
+        let dragging = next.draftTime != nil
         let now = next.draftTime ?? next.time
-        let rewind = next.refreshClock && emphasisClock.mediaTime.map { $0 - Float(now) >= 0.5 } == true
+        let rewind = !dragging && next.refreshClock && emphasisClock.mediaTime.map { $0 - Float(now) >= 0.5 } == true
         if (rewind || next.selectionRebased) && !rebuild { emphasisEpoch &+= 1 }
-        emphasisClock.update(time: now, delta: next.delta, playing: next.playing && next.draftTime == nil,
-                             refresh: next.refreshClock, reset: rebuild || rewind || next.selectionRebased || next.draftTime != nil)
+        emphasisClock.update(time: now, delta: next.delta, playing: next.playing || dragging,
+                             refresh: next.refreshClock || dragging,
+                             reset: rebuild || rewind || next.selectionRebased,
+                             allowBackward: dragging)
         emphasisEntries.removeAll(keepingCapacity: true)
         frame = next
         entryResyncRows.removeAll(keepingCapacity: true)

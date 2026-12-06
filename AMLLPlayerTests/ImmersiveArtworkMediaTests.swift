@@ -97,7 +97,7 @@ final class ImmersiveArtworkMediaTests: XCTestCase {
         }
 
         blurView.configure(profile: profile, radius: ImmersiveArtworkPreset.blurRadius,
-                           topFeatherLength: ImmersiveArtworkPreset.topFeatherLength, hidden: false)
+                           topFeatherLength: 80, hidden: false)
         blurView.layoutIfNeeded()
         try await Task.sleep(for: .milliseconds(50))
 
@@ -136,6 +136,19 @@ final class ImmersiveArtworkMediaTests: XCTestCase {
             XCTAssertEqual(subview.alpha, 0, accuracy: 0.001)
         }
         XCTAssertNotNil(blurView.mask)
+
+        blurView.configure(
+            profile: profile,
+            radius: ImmersiveArtworkPreset.blurRadius,
+            topFeatherLength: ImmersiveArtworkPreset.topFeatherLength,
+            clearThroughY: 0,
+            hidden: false
+        )
+        blurView.layoutIfNeeded()
+        if blurView.activeMode == .variableBlur {
+            XCTAssertNil(blurView.mask)
+            XCTAssertNil(blurView.currentFeatherMaskImage)
+        }
 
         blurView.configure(
             profile: profile.backgroundOnly(viewportHeight: 470),

@@ -12,15 +12,16 @@ final class ImmersiveArtworkLayersTests: XCTestCase {
         let profile = ImmersiveBackgroundBlurProfile.extendingBackground(video: video, viewport: viewport)
         let expectedHeight = AMLLImmersiveArtworkGeometry.transitionHalfHeight(videoHeight: video.height)
             * ImmersiveArtworkPreset.transitionHeightScale
-        let expectedTop = min(video.maxY, max(0, video.maxY - expectedHeight + ImmersiveArtworkPreset.transitionYOffset))
+        let expectedFullStrengthY = video.maxY + ImmersiveArtworkPreset.transitionYOffset
+        let expectedTop = min(viewport.height, max(0, expectedFullStrengthY - expectedHeight))
         XCTAssertEqual(profile.frame.minX, 0)
         XCTAssertEqual(profile.frame.width, viewport.width)
         XCTAssertEqual(profile.frame.minY, expectedTop, accuracy: 0.001)
         XCTAssertEqual(profile.frame.maxY, viewport.height)
-        XCTAssertEqual(profile.fullStrengthY, video.maxY, accuracy: 0.001)
+        XCTAssertEqual(profile.fullStrengthY, expectedFullStrengthY, accuracy: 0.001)
         XCTAssertEqual(profile.strength(at: profile.frame.minY), 0)
-        XCTAssertEqual(profile.strength(at: video.maxY), 1)
-        XCTAssertEqual(profile.strength(at: viewport.height), 1)
+        XCTAssertEqual(profile.strength(at: profile.fullStrengthY), 1)
+        XCTAssertGreaterThan(profile.strength(at: viewport.height), 0.9)
 
         let custom = ImmersiveBackgroundBlurProfile.extendingBackground(video: video, viewport: viewport,
                                                                         yOffset: -20, heightScale: 1.5)
@@ -104,9 +105,15 @@ final class ImmersiveArtworkLayersTests: XCTestCase {
 
     func testTopFeatherDisplayMaskMatchesSmoothstepAndStatusBarCutoff() throws {
         let profile = ImmersiveBackgroundBlurProfile(frame: CGRect(x: 0, y: 180, width: 128, height: 470), fullStrengthY: 400)
-        let image = try XCTUnwrap(ImmersiveVariableBlurMask.makeTopFeatherMask(
+        XCTAssertNil(ImmersiveVariableBlurMask.makeTopFeatherMask(
             profile: profile,
             topFeatherLength: ImmersiveArtworkPreset.topFeatherLength,
+            includeRadiusRamp: false
+        ))
+        let featherLength: CGFloat = 80
+        let image = try XCTUnwrap(ImmersiveVariableBlurMask.makeTopFeatherMask(
+            profile: profile,
+            topFeatherLength: featherLength,
             includeRadiusRamp: false
         ))
         XCTAssertEqual(image.width, 1)
@@ -118,7 +125,7 @@ final class ImmersiveArtworkLayersTests: XCTestCase {
         XCTAssertEqual(Double(alphas[midRow]), 128, accuracy: 10)
         for row in 0 ..< image.height {
             let y = profile.frame.minY + (CGFloat(row) + 0.5) / CGFloat(image.height) * profile.frame.height
-            if y >= profile.frame.minY + ImmersiveArtworkPreset.topFeatherLength {
+            if y >= profile.frame.minY + featherLength {
                 XCTAssertEqual(alphas[row], 255)
             }
         }
@@ -126,14 +133,14 @@ final class ImmersiveArtworkLayersTests: XCTestCase {
         let backgroundOnly = profile.backgroundOnly(viewportHeight: 650)
         XCTAssertNil(ImmersiveVariableBlurMask.makeTopFeatherMask(
             profile: backgroundOnly,
-            topFeatherLength: ImmersiveArtworkPreset.topFeatherLength,
+            topFeatherLength: featherLength,
             clearThroughY: 0,
             includeRadiusRamp: false
         ))
 
         let statusBarProtected = try XCTUnwrap(ImmersiveVariableBlurMask.makeTopFeatherMask(
             profile: backgroundOnly,
-            topFeatherLength: ImmersiveArtworkPreset.topFeatherLength,
+            topFeatherLength: featherLength,
             clearThroughY: 62,
             includeRadiusRamp: false
         ))
@@ -196,7 +203,7 @@ final class ImmersiveArtworkLayersTests: XCTestCase {
                 video: portraitLayout.cover,
                 viewport: viewport
             )
-            XCTAssertEqual(squareProfile.fullStrengthY, squareLayout.cover.maxY, accuracy: 0.001)
+            XCTAssertEqual(squareProfile.fullStrengthY, squareLayout.cover.maxY + ImmersiveArtworkPreset.transitionYOffset, accuracy: 0.001)
             XCTAssertEqual(
                 squareProfile.fullStrengthY - squareProfile.frame.minY,
                 portraitProfile.fullStrengthY - portraitProfile.frame.minY,

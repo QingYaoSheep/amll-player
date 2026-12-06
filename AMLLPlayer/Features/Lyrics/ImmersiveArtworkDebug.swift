@@ -57,6 +57,17 @@ struct ImmersiveArtworkDebugConfiguration: Codable, Equatable, Sendable {
     /// upgrading cannot reinterpret an existing partial calibration.
     static var calibratedDefault: Self {
         productPreset(
+            blur: 16,
+            feather: 0,
+            dimming: 0.18,
+            bottomFade: .init(enabled: false, y: -224, height: 0.17),
+            reflection: .init(y: -30, height: 0.78, opacity: 1),
+            transition: .init(y: 184, height: 1.6)
+        )
+    }
+
+    fileprivate static var previousDecoupledPreset: Self {
+        productPreset(
             blur: 10,
             feather: 80,
             dimming: 0.12,
@@ -198,7 +209,9 @@ final class ImmersiveArtworkDebugStore {
         let stored = defaults.data(forKey: Self.key)
             .flatMap { try? JSONDecoder().decode(ImmersiveArtworkDebugConfiguration.self, from: $0) } ?? .calibratedDefault
         let enabled = stored.enablingReflection()
-        configuration = (enabled == .previousProductPreset || enabled == .legacyCoupledOffsetPreset)
+        configuration = (enabled == .previousProductPreset
+            || enabled == .legacyCoupledOffsetPreset
+            || enabled == .previousDecoupledPreset)
             ? .calibratedDefault : enabled
         if configuration != stored, let data = try? JSONEncoder().encode(configuration) {
             defaults.set(data, forKey: Self.key)

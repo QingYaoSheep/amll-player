@@ -24,7 +24,7 @@ import XCTest
     }
 
     func testApprovedDefaultMatchesTheProvidedCalibration() throws {
-        let expected = Data(#"{"blurRadius":10,"layers":{"background":{"enabled":true,"height":1,"opacity":1,"width":1,"x":0,"y":0},"bottomFade":{"enabled":false,"height":0.17,"opacity":1,"width":1,"x":0,"y":-224},"dimming":{"enabled":true,"height":1,"opacity":0.12,"width":1,"x":0,"y":0},"reflection":{"enabled":true,"height":0.41000000000000003,"opacity":0.9400000000000001,"width":1,"x":0,"y":-78},"transition":{"enabled":true,"height":0.88,"opacity":1,"width":1,"x":0,"y":0},"video":{"enabled":true,"height":1,"opacity":1,"width":1,"x":0,"y":0}},"order":["transition","reflection","bottomFade","video","dimming","background"],"topFeatherLength":80}"#.utf8)
+        let expected = Data(#"{"blurRadius":16,"layers":{"background":{"enabled":true,"height":1,"opacity":1,"width":1,"x":0,"y":0},"bottomFade":{"enabled":false,"height":0.17,"opacity":1,"width":1,"x":0,"y":-224},"dimming":{"enabled":true,"height":1,"opacity":0.18,"width":1,"x":0,"y":0},"reflection":{"enabled":true,"height":0.78,"opacity":1,"width":1,"x":0,"y":-30},"transition":{"enabled":true,"height":1.6,"opacity":1,"width":1,"x":0,"y":184},"video":{"enabled":true,"height":1,"opacity":1,"width":1,"x":0,"y":0}},"order":["transition","reflection","bottomFade","video","dimming","background"],"topFeatherLength":0}"#.utf8)
         XCTAssertEqual(
             ImmersiveArtworkDebugConfiguration.calibratedDefault,
             try JSONDecoder().decode(ImmersiveArtworkDebugConfiguration.self, from: expected)
@@ -46,7 +46,17 @@ import XCTest
         defaults.set(try JSONEncoder().encode(old), forKey: key)
         XCTAssertEqual(ImmersiveArtworkDebugStore(defaults: defaults).configuration, .calibratedDefault)
 
-        var legacyCoupled = ImmersiveArtworkDebugConfiguration.calibratedDefault
+        var previousDecoupled = ImmersiveArtworkDebugConfiguration.calibratedDefault
+        previousDecoupled.blurRadius = 10
+        previousDecoupled.topFeatherLength = 80
+        previousDecoupled[.dimming].opacity = 0.12
+        previousDecoupled[.bottomFade] = .init(enabled: false, y: -224, height: 0.17)
+        previousDecoupled[.reflection] = .init(y: -78, height: 0.41000000000000003, opacity: 0.9400000000000001)
+        previousDecoupled[.transition] = .init(y: 0, height: 0.88)
+        defaults.set(try JSONEncoder().encode(previousDecoupled), forKey: key)
+        XCTAssertEqual(ImmersiveArtworkDebugStore(defaults: defaults).configuration, .calibratedDefault)
+
+        var legacyCoupled = previousDecoupled
         legacyCoupled[.transition] = .init(y: 174, height: 2)
         defaults.set(try JSONEncoder().encode(legacyCoupled), forKey: key)
         XCTAssertEqual(ImmersiveArtworkDebugStore(defaults: defaults).configuration, .calibratedDefault)

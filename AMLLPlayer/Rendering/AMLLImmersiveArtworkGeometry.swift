@@ -95,14 +95,14 @@ enum AMLLImmersiveArtworkGeometry {
 
 /// Calibrated product constants for the immersive lyrics artwork composition.
 enum ImmersiveArtworkPreset {
-    static let dimmingOpacity: Double = 0.12
-    static let reflectionYOffset: CGFloat = -78
-    static let reflectionHeightScale: CGFloat = 0.41
-    static let reflectionOpacity: Float = 0.94
-    static let blurRadius: CGFloat = 10
-    static let topFeatherLength: CGFloat = 80
-    static let transitionYOffset: CGFloat = 0
-    static let transitionHeightScale: CGFloat = 0.88
+    static let dimmingOpacity: Double = 0.18
+    static let reflectionYOffset: CGFloat = -30
+    static let reflectionHeightScale: CGFloat = 0.78
+    static let reflectionOpacity: Float = 1.0
+    static let blurRadius: CGFloat = 16
+    static let topFeatherLength: CGFloat = 0
+    static let transitionYOffset: CGFloat = 184
+    static let transitionHeightScale: CGFloat = 1.6
     static let transitionOpacity: Double = 1.0
 
     static func reflectionFrame(cover: CGRect, viewportHeight: CGFloat) -> CGRect {

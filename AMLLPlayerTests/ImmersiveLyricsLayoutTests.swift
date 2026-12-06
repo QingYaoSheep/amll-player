@@ -84,7 +84,8 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
         XCTAssertLessThan(square.lyrics.minY, tall.lyrics.minY)
         for layout in [square, tall] {
             XCTAssertEqual(ArtworkReflectionGeometry.frame(cover: layout.cover, viewportHeight: viewport.height).minY, layout.cover.maxY)
-            XCTAssertEqual(ImmersiveBackgroundBlurProfile.extendingBackground(video: layout.cover, viewport: viewport).fullStrengthY, layout.cover.maxY)
+            XCTAssertEqual(ImmersiveBackgroundBlurProfile.extendingBackground(video: layout.cover, viewport: viewport).fullStrengthY,
+                           layout.cover.maxY + ImmersiveArtworkPreset.transitionYOffset, accuracy: 0.001)
         }
     }
 
@@ -213,14 +214,14 @@ final class ImmersiveLyricsLayoutTests: XCTestCase {
     }
 
     func testImmersiveArtworkPresetRetainsCalibratedGeometryAndDefaults() {
-        XCTAssertEqual(ImmersiveArtworkPreset.dimmingOpacity, 0.12, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.reflectionYOffset, -78, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.reflectionHeightScale, 0.41, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.reflectionOpacity, 0.94, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.blurRadius, 10, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.topFeatherLength, 80, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.transitionYOffset, 0, accuracy: 0.0001)
-        XCTAssertEqual(ImmersiveArtworkPreset.transitionHeightScale, 0.88, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.dimmingOpacity, 0.18, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.reflectionYOffset, -30, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.reflectionHeightScale, 0.78, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.reflectionOpacity, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.blurRadius, 16, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.topFeatherLength, 0, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.transitionYOffset, 184, accuracy: 0.0001)
+        XCTAssertEqual(ImmersiveArtworkPreset.transitionHeightScale, 1.6, accuracy: 0.0001)
         XCTAssertEqual(ImmersiveArtworkPreset.transitionOpacity, 1.0, accuracy: 0.0001)
     }
 }

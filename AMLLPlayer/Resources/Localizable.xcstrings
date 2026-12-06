@@ -4489,6 +4489,70 @@
         }
       }
     },
+    "quickSettings.tile.autoLyrics": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动匹配"
+          }
+        }
+      }
+    },
+    "quickSettings.tile.findLyrics": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Find"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索歌词"
+          }
+        }
+      }
+    },
+    "quickSettings.tile.listeningRoom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Listen"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一起听"
+          }
+        }
+      }
+    },
+    "quickSettings.tile.refreshLyrics": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refresh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新歌词"
+          }
+        }
+      }
+    },
     "quickSettings.title": {
       "localizations": {
         "en": {

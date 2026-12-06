@@ -711,14 +711,14 @@ final class AppModel {
         }
     }
 
-    func setShuffle(_ enabled: Bool) async {
-        await perform(feedback: playbackSnapshot?.shuffleEnabled != enabled ? .selection : nil) {
+    func setShuffle(_ enabled: Bool, feedback: AppHaptics.Event? = .selection) async {
+        await perform(feedback: playbackSnapshot?.shuffleEnabled != enabled ? feedback : nil) {
             try await currentPlayback.setShuffle(enabled)
         }
     }
 
-    func setRepeat(_ mode: MusicRepeatMode) async {
-        await perform(feedback: playbackSnapshot?.repeatMode != mode ? .selection : nil) {
+    func setRepeat(_ mode: MusicRepeatMode, feedback: AppHaptics.Event? = .selection) async {
+        await perform(feedback: playbackSnapshot?.repeatMode != mode ? feedback : nil) {
             try await currentPlayback.setRepeat(mode)
         }
     }

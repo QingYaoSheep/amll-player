@@ -19,8 +19,9 @@ import XCTest
         haptics.play(.roomActivity)
         active = true
         haptics.play(.roomActivity)
+        haptics.play(.controlTap)
 
-        XCTAssertEqual(events, [.success, .roomActivity])
+        XCTAssertEqual(events, [.success, .roomActivity, .controlTap])
     }
 
     func testSwitchOnlyPulsesForChangedWritesAndFollowsTheNewPreference() throws {
@@ -39,5 +40,26 @@ import XCTest
         toggle.wrappedValue = true
         XCTAssertTrue(haptics.isEnabled)
         XCTAssertEqual(events, [.selection])
+    }
+
+    func testControlTapBindingPulsesLightImpactOnChangedWritesOnly() {
+        let defaults = UserDefaults.standard
+        let original = defaults.object(forKey: AppHaptics.preferenceKey)
+        defaults.set(true, forKey: AppHaptics.preferenceKey)
+        defer {
+            if let original { defaults.set(original, forKey: AppHaptics.preferenceKey) }
+            else { defaults.removeObject(forKey: AppHaptics.preferenceKey) }
+        }
+
+        var value = false
+        var events: [AppHaptics.Event] = []
+        let haptics = AppHaptics(defaults: defaults, isActive: { true }, emit: { events.append($0) })
+        let binding = Binding(get: { value }, set: { value = $0 }).hapticControlTap(using: haptics)
+
+        binding.wrappedValue = false
+        XCTAssertTrue(events.isEmpty)
+        binding.wrappedValue = true
+        binding.wrappedValue = false
+        XCTAssertEqual(events, [.controlTap, .controlTap])
     }
 }

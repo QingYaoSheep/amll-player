@@ -221,7 +221,7 @@ struct LyricsBlossomSelectionSchedule {
             // A newly attached canvas can already be in the middle of a
             // duet. Restore simultaneous voices from the playback snapshot.
             // A confirmed relocation instead uses one visual anchor.
-            let ongoing = opening.map { rule in
+            let ongoing: [Record] = opening.map { rule in
                 let overlapping = records.filter { $0.start <= now && now < $0.end }
                 return rule.family == 2 ? overlapping : Array(overlapping.suffix(rule.capacity))
             } ?? []

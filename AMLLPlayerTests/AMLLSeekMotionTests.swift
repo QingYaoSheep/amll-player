@@ -57,6 +57,29 @@ final class AMLLSeekMotionTests: XCTestCase {
             }
         }
     }
+
+    func testAppleMusicConfirmedRelocationCanPrepareNextRowButTapKeepsItsIdentity() {
+        for family in [0, 2, 3] {
+            var relocated = engine(appleSelection: family)
+            var clicked = engine(appleSelection: family)
+            for dt in [1.0 / 60, 1.0 / 120, 0.041] {
+                _ = relocated.render(.init(position: 12.1, playing: true), delta: dt)
+                _ = clicked.render(.init(position: 12.1, playing: true), delta: dt)
+                let request = AMLLPlayerInput(position: 7.95, playing: false,
+                    seekRevision: relocated.timeAnchorRevision + 1, seekPosition: 7.95)
+                var tap = request
+                tap.lyricSeekLineID = "1"
+                let rebased = relocated.render(request, delta: dt)
+                let tapped = clicked.render(tap, delta: dt)
+                XCTAssertEqual(rebased.focusGroup, 2, "family \(family)")
+                XCTAssertEqual(tapped.focusGroup, 1, "family \(family)")
+                XCTAssertEqual(rebased.lyricTime, 7.95, accuracy: 0.000_001)
+                XCTAssertEqual(tapped.lyricTime, rebased.lyricTime)
+                XCTAssertFalse(rebased.rows[2].active)
+                XCTAssertFalse(rebased.rows[2].fillComplete)
+            }
+        }
+    }
     func testConfirmedSeekAnimatesFromPresentedBrowsePositionAndSettlesAtRealTarget() {
         for step in [1.0 / 60, 1.0 / 120, 0.037] {
             for advance in [0.0, 0.3, 1.0] {

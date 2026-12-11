@@ -417,6 +417,7 @@ struct AMLLFrameEngine {
     private var blossomHardPosition = false
     private var blossomProgressDragging = false
     private var previousBlossomFamily: Int?
+    private var blossomReturnsFromBrowsing = false
     private var usesBlossomRowCommands: Bool {
         environment.animationStyle == .appleMusic164
             && LyricsBlossomSelectionSchedule.supported((environment.appleMusicAnimation ?? .init()).selectionFamily)
@@ -649,6 +650,7 @@ struct AMLLFrameEngine {
             resumeAtLineStart = document.groups.map { document.actualLineStarts[$0.main] }
                 .filter { $0 > releasedTime }.min()
         case .resumeFollowing:
+            blossomReturnsFromBrowsing = usesBlossomRowCommands && browsing
             touching = false; browsing = false; scrollOffset = 0; scrollVelocity = 0
             resumeAtLineStart = nil
             pendingVisualFocus = nil
@@ -1426,6 +1428,7 @@ struct AMLLFrameEngine {
         let entering = schedule?.enterIndex
         let anchor = selected.last ?? timeline.focus
         let sourceRows = usesBlossomRowCommands && !browsing
+        let sourcePositionCommands = sourceRows && !blossomReturnsFromBrowsing
         let selectedEvent = schedule.map { $0.kind != .none || !$0.left.isEmpty } ?? false
         let inViewAppend = schedule?.kind == .append && entering.map { index in
             motions.indices.contains(index) && motions[index].y.position >= 0
@@ -1548,7 +1551,7 @@ struct AMLLFrameEngine {
             let scaleDelay: Double = if let blossom, !seeking, !browsing, !hasIndependentExit, !blossomProgressDragging,
                 !LyricsBlossomLineSchedule.clearsDelay(wordVersion: blossom.word, paused: !playing,
                     hidden: false, advanceSatisfied: takeover) {
-                rankedDelay
+                sourceRows ? rowDelay : rankedDelay
             } else { 0 }
             if environment.animationStyle == .appleMusic164 {
                 let parameters = LyricsAnimationMotion(style: .appleMusic164, options: blossom).mainScale(focused: focused)
@@ -1624,7 +1627,7 @@ struct AMLLFrameEngine {
                     usesTabletBlurCurve: usesSourceBlur, targetThreshold: blurThreshold)
             } else {
                 if !immediatePosition {
-                    if sourceRows && !seeking {
+                    if sourcePositionCommands && !seeking {
                         if takeover || hasIndependentExit { motions[index].y.clearPendingDelay(at: frameStart) }
                         let forcePosition = familyThree && entering == index && selectedEvent && schedule?.kind != .append
                         if let generation = motions[index].y.installBlossom(.init(target: rowY, wait: rowDelay,
@@ -1735,5 +1738,6 @@ struct AMLLFrameEngine {
         }
         scrollMaximum = max(scrollMinimum, y + scrollOffset - environment.height / 2)
         positionReset = false
+        blossomReturnsFromBrowsing = false
     }
 }

@@ -1,5 +1,20 @@
 # 歌词动画风格
 
+## 2026-12-11 · 四档选句与行过渡
+
+依据 [LyricsBlossom 四档选句与行切换](E:/REA/.analysis/reports/SELECTION-PRESETS-FULL.md)。
+
+| 预设 | 选句 | 行切换 |
+| --- | --- | --- |
+| 16.4 | family 3。按约 30 Hz 检查，用 Y 命令与媒体截止时间控制替换及追赶 | 在原生视口内按排版扫描计算错峰。旧行离场后可继续推进已开始的 run 补间 |
+| 16.4 advance | family 0。追赶预览和实际选句分别求值，保留容量淘汰与末行清理 | 普通接管限于合格行和严格的 .9 秒窗口。清除适用的位置、缩放及文字通道等待 |
+| 26.4 | family 2。按真实重叠决定活动行，可单独退出一行 | 清除对应缩放通道的错峰。退出时先关闭前景，底字和游标各自继续 |
+| 27 | 和 26.4 共用 family 2 | 对应缩放通道使用算得的错峰。底字和前景按各自的通道推进 |
+
+行位置使用现有 iOS 排版和焦点。独立命令记录等待、弹簧或限时终点与代号。进度条草稿只用于预览；确认跳转按真实时间恢复逐词状态，点句保留行身份。源码的 Windows 窗口、背景附加标志及未映射的终端样式使用现有 iOS 兼容逻辑。
+
+原版四份轨迹和包的校验来源为 `SELECTION-PRESETS-FULL.zip`，SHA-256 `e044311126baa26eec215563d8108d1aeb3cb57e8df46f576494de753651c573`。Swift 测试复用原版精简夹具 `blossom-catchup-trace.json`（`69a50967163ca38b8d7f60963d8730545a8dcb6e67eae38fb063253b62816848`）与 `blossom-family2-trace.json`（`a3fb1e14d3a3d385db206edca7762b50dfbbcd4b4559d0a5a6b0dd0bf66588d4`）。原版采样门、参考模拟、Swift 渲染及真机像素分别验收。
+
 ## 2026-12-06：产品风格更名与全量强调机制收口
 
 依据 [WORD-EMPHASIS-FULL.md](E:/REA/.analysis/reports/WORD-EMPHASIS-FULL.md)、`animation.mjs` 与 `playback.mjs`，补齐剩余长音/强调状态机并将面向用户的风格名称统一为 **Apple Music**（持久化键 `appleMusic164` 保持向后兼容，内部预设子项 `"16.4"` 不变）：

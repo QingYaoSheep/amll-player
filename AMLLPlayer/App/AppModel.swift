@@ -858,8 +858,11 @@ final class AppModel {
             // The provider published a new clock anchor. Passing its sampled
             // position as a request would make the interpolated display clock
             // wait to cross the sample in the wrong direction.
+            let lineID = confirmedLyricSeekLine?.revision == lyricsSeekRevision
+                && lyricsSeekPosition.map { abs(snapshot.position - $0) <= 0.25 } == true ? confirmedLyricSeekLine?.id : nil
             lyricsSeekPosition = nil
             lyricsSeekRevision &+= 1
+            confirmedLyricSeekLine = lineID.map { (lyricsSeekRevision, $0) }
         }
         playbackSnapshot = snapshot
         clock = PlayerClock(anchor: snapshot)

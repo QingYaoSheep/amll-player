@@ -78,6 +78,7 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
             options.apply(capture.preset == "26.4" ? .appleMusic264 : .appleMusic27)
             XCTAssertEqual(options.selectionFamily, 2)
             XCTAssertEqual(options.word, capture.wordVersion)
+            XCTAssertEqual(capture.points.count, capture.preset == "26.4" ? 506 : 500)
             for point in capture.points {
                 let result = Schedule.dispatch(family: 2, now: point.now, records: capture.records,
                     selected: point.selected, pending: point.pending >= 0 ? point.pending : nil,
@@ -169,6 +170,55 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
         let rest = LyricsBlossomRunFill(bright: 0.2, dark: 0.2)
         XCTAssertEqual(rest.overlay, 0)
         XCTAssertEqual(rest.base, 0.2, accuracy: 0.000001)
+    }
+
+    func testSharedTTMLExercisesFourRowChannelsAcrossAllPresetsAndCadences() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "blossom-family2", withExtension: "ttml"))
+        let lines = try TTMLLyricsParser.parse(String(contentsOf: url, encoding: .utf8), duration: 26)
+        for preset in [LyricsBlossomAnimationOptions.Preset.appleMusic164, .advance, .appleMusic264, .appleMusic27] {
+            var options = LyricsBlossomAnimationOptions()
+            options.apply(preset)
+            for cadence in [[1.0 / 60], [1.0 / 120], [0.013, 0.041, 0.009]] {
+                var environment = AMLLRenderEnvironment(width: 402, height: 874, screenWidth: 402, fontSize: 32)
+                environment.animationStyle = .appleMusic164
+                environment.appleMusicAnimation = options
+                var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,
+                                             heights: Array(repeating: 80, count: lines.count))
+                let first = engine.render(.init(position: 1.0, playing: true), delta: 0)
+                let tail = lines[1].words
+                var offset = 0
+                let pieces: [LyricsBlossomRunLayout.Piece] = tail.map { word in
+                    defer { offset += word.text.utf16.count }
+                    return .init(range: .init(location: offset, length: word.text.utf16.count),
+                                 width: Double(word.text.utf16.count * 10), start: word.start, end: word.end, group: 0)
+                }
+                let run = LyricsBlossomRunLayout(text: tail.map(\.text).joined(), pieces: pieces, pixelsPerPoint: 1)
+                _ = engine.runStore.sample(key: "common-tail", row: 1, layout: run)
+                var time = 1.0, frameIndex = 0
+                var movingY = false, movingScale = false, movingBase = false, movingFront = false
+                var armedWhileSelected = false, leftWhileArmed = false
+                var prior = first.rows[1]
+                while time < 9.0 {
+                    let dt = cadence[frameIndex % cadence.count]
+                    frameIndex += 1; time += dt
+                    let frame = engine.render(.init(position: time, playing: true), delta: dt)
+                    let current = frame.rows[1]
+                    let ink = try XCTUnwrap(current.blossomInk)
+                    let oldInk = try XCTUnwrap(prior.blossomInk)
+                    movingY = movingY || abs(current.y - prior.y) > 0.01
+                    movingScale = movingScale || abs(current.scale - prior.scale) > 0.0001
+                    movingBase = movingBase || abs(ink.base - oldInk.base) > 0.0001
+                    movingFront = movingFront || abs(ink.front - oldInk.front) > 0.0001
+                    let schedule = try XCTUnwrap(engine.blossomSchedule)
+                    let cursor = try XCTUnwrap(engine.runStore.cursorStates(key: "common-tail").first)
+                    if cursor.suppressed, schedule.selected.contains(1) { armedWhileSelected = true }
+                    if schedule.left.contains(1), cursor.suppressed { leftWhileArmed = true }
+                    prior = current
+                }
+                XCTAssertTrue(movingY && movingScale && movingBase && movingFront, preset.title)
+                XCTAssertTrue(armedWhileSelected && leftWhileArmed, preset.title)
+            }
+        }
     }
 
     func testProductionFamilyTwoTailAndIndependentExitAcrossFrameRates() throws {

@@ -452,16 +452,28 @@ struct AMLLFrameEngine {
                 records.append(.init(index: document.groups.count + index,
                     start: Double(Float(previousEnd + 0.5)), end: start, lastWordEnd: start, interlude: true))
             }
-            let associatedStart = group.background.map {
-                min(document.sourceLineStarts[$0], document.lines[$0].words.map(\.start).min() ?? start)
-            } ?? start
-            records.append(.init(index: index, start: associatedStarts ? Double(Float(min(start, associatedStart))) : start,
+            var effectiveStart = start
+            if associatedStarts {
+                for background in selectionSourceRows(after: main, in: document) {
+                    let line = document.lines[background]
+                    let firstTimed = line.precision == .word ? line.words.lazy.map(\.start).filter(\.isFinite).min() : nil
+                    let paragraphStart = document.sourceLineStarts[background]
+                    effectiveStart = min(effectiveStart, paragraphStart.isFinite ? paragraphStart : start, firstTimed ?? start)
+                }
+            }
+            records.append(.init(index: index, start: Double(Float(effectiveStart)),
                 end: end, lastWordEnd: Double(Float(document.lines[main].words.last?.end ?? end)), sourceStart: start))
             if !document.lines[main].words.isEmpty || !document.lines[main].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 previousEnd = end
             }
         }
         return records
+    }
+
+    private static func selectionSourceRows(after main: Int, in document: AMLLDisplayDocument) -> Range<Int> {
+        var after = main + 1
+        while document.sourceBackgroundFlags.indices.contains(after), document.sourceBackgroundFlags[after] { after += 1 }
+        return (main + 1)..<after
     }
 
     private func blossomGroup(for key: Int) -> Int {
@@ -472,7 +484,7 @@ struct AMLLFrameEngine {
         Set(keys.flatMap { key -> [Int] in
             guard document.groups.indices.contains(key) else { return [] }
             let group = document.groups[key]
-            return [group.main] + (group.background.map { [$0] } ?? [])
+            return [group.main] + Array(Self.selectionSourceRows(after: group.main, in: document))
         })
     }
 
@@ -484,8 +496,8 @@ struct AMLLFrameEngine {
                 let running = switch channel {
                 case .position: environment.enableSpring && motion.y.commandGeneration == generation && !motion.y.arrived
                 case .scale: motion.blossomScale.commandGeneration == generation && !motion.blossomScale.arrived
-                case .light: motion.blossomBase.commandGeneration == generation && !motion.blossomBase.arrived
-                case .opacity: motion.blossomFront.commandGeneration == generation && !motion.blossomFront.arrived
+                case .baseAlpha: motion.blossomBase.commandGeneration == generation && !motion.blossomBase.arrived
+                case .foregroundAlpha: motion.blossomFront.commandGeneration == generation && !motion.blossomFront.arrived
                 }
                 if running { pending.insert(.init(row: index, channel: channel, generation: generation)) }
             }
@@ -1681,13 +1693,13 @@ struct AMLLFrameEngine {
                         }
                         if let generation = motions[index].blossomBase.installBlossom(.init(target: base, wait: rowDelay,
                             parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.0002) {
-                            installed.append((.light, generation))
+                            installed.append((.baseAlpha, generation))
                         }
                         if blossom.cutsForegroundOnDeparture, !blossomProgressDragging, schedule.left.contains(index) {
                             motions[index].blossomFront.setPosition(0, at: frameStart)
                         } else if let generation = motions[index].blossomFront.installBlossom(.init(target: front, wait: rowDelay,
                             parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.0002) {
-                            installed.append((.opacity, generation))
+                            installed.append((.foregroundAlpha, generation))
                         }
                     }
                 }

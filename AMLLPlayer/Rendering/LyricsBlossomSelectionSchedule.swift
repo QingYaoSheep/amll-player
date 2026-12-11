@@ -18,7 +18,7 @@ struct LyricsBlossomSelectionSchedule {
     }
 
     enum Kind: Int { case none, initial, append, replace }
-    enum Channel: Int, Hashable { case position, scale, light, opacity }
+    enum Channel: Int, Hashable { case position, scale, baseAlpha, foregroundAlpha }
     struct Ticket: Hashable {
         let row: Int
         let channel: Channel

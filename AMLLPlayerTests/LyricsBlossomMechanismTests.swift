@@ -425,6 +425,7 @@ final class LyricsBlossomMechanismTests: XCTestCase {
             let records = try JSONDecoder().decode([Schedule.Record].self,
                 from: JSONSerialization.data(withJSONObject: try XCTUnwrap(capture["records"])))
             let points = try XCTUnwrap(capture["points"] as? [[Any]])
+            XCTAssertEqual(points.count, family == 3 ? 711 : 5_726)
             for (index, point) in points.enumerated() {
                 let now = try XCTUnwrap(point[0] as? Double)
                 let output = Schedule.dispatch(family: family, now: now, records: records,

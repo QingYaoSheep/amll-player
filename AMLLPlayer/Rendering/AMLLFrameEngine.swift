@@ -791,6 +791,10 @@ struct AMLLFrameEngine {
                 for index in motions.indices {
                     motions[index].y.clearPendingDelay(at: frameStart)
                     motions[index].slide.clearPendingDelay(at: frameStart)
+                    motions[index].blossomScale.clearPendingDelay(at: frameStart)
+                    motions[index].blossomBackgroundScale.clearPendingDelay(at: frameStart)
+                    motions[index].blossomBase.clearPendingDelay(at: frameStart)
+                    motions[index].blossomFront.clearPendingDelay(at: frameStart)
                 }
             }
             advanceAppearance(delta: elapsed, forceAlpha: false, endingAt: animationTime)
@@ -811,7 +815,9 @@ struct AMLLFrameEngine {
                     document.groups.firstIndex { document.lines[$0.main].id == id || $0.background.map { document.lines[$0].id == id } == true }
                 } : nil
                 blossomSelector.rebase(records: records, now: lyricTime, bypassClock: seeking && !firstFrame,
-                    target: clicked, preserveSelection: !clockRebased && positionReset && previousBlossomFamily == family)
+                    target: clicked, preserveSelection: !clockRebased && positionReset && previousBlossomFamily == family,
+                    opening: firstFrame && input.progressDraft == nil && !input.awaitingSeekConfirmation
+                        ? (family, capacity) : nil)
                 let target = blossomSelector.state.anchor.map(blossomGroup(for:)) ?? timeline.focus
                 let visible = motions.indices.contains(target) && motions[target].y.position < environment.height
                     && motions[target].y.position + height(document.groups[target].main) > 0

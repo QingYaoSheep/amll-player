@@ -212,19 +212,28 @@ struct LyricsBlossomSelectionSchedule {
     }
 
     mutating func rebase(records: [Record], now: Double, bypassClock: Bool, target: Int? = nil,
-                         preserveSelection: Bool = false) {
+                         preserveSelection: Bool = false, opening: (family: Int, capacity: Int)? = nil) {
         let now = Double(Float(now))
         if preserveSelection {
             state = Output(selected: state.selected, active: state.active, pending: state.pending,
                            ended: state.ended, anchor: state.anchor)
         } else if !records.isEmpty {
+            // A newly attached canvas can already be in the middle of a
+            // duet. Restore simultaneous voices from the playback snapshot.
+            // A confirmed relocation instead uses one visual anchor.
+            let ongoing = opening.map { rule in
+                let overlapping = records.filter { $0.start <= now && now < $0.end }
+                return rule.family == 2 ? overlapping : Array(overlapping.suffix(rule.capacity))
+            } ?? []
             let clicked = target.flatMap { key in records.firstIndex { $0.index == key } }
-            let i = clicked ?? Self.row(at: now + 0.1, in: records, family: 2) ?? records.startIndex
+            let restored = ongoing.last.flatMap { last in records.firstIndex { $0.index == last.index } }
+            let i = clicked ?? restored ?? Self.row(at: now + 0.1, in: records, family: 2) ?? records.startIndex
             let record = records[i]
             let activates = clicked != nil || record.start < now || abs(record.start - now) <= 0.1
-            let selected = activates ? [record.index] : []
+            let selected = ongoing.isEmpty ? (activates ? [record.index] : []) : ongoing.map(\.index)
             let pending = activates ? (records.indices.contains(i + 1) ? records[i + 1].index : nil) : record.index
-            state = Output(selected: selected, active: selected, pending: pending, anchor: record.index)
+            let anchor = opening?.family == 2 ? selected.first ?? record.index : record.index
+            state = Output(selected: selected, active: selected, pending: pending, anchor: anchor)
         } else {
             state = Output()
         }

@@ -125,7 +125,7 @@ final class LyricsBlossomLineEndTests: XCTestCase {
     }
 
     func testAppleRetiresOnSelectionBeforePositionWaitAndPauseDoesNotRestartIt() throws {
-        let lines: [LyricLine] = (0 ..< 5).map { index in
+        let lines: [LyricLine] = (0 ..< 6).map { index in
             let start = Double(index) * 2
             let end = start + 1.8
             return LyricLine(id: String(index), text: "Row", start: start, end: end,
@@ -133,14 +133,14 @@ final class LyricsBlossomLineEndTests: XCTestCase {
         }
         for interval in [1.0 / 60, 1.0 / 120, 0.037] {
             var environment = AMLLRenderEnvironment(width: 400, height: 900, screenWidth: 400, fontSize: 32)
-            environment.alignPosition = 0.5 // Both the outgoing and incoming row have queued waits.
+            environment.alignPosition = 0.5 // Keep preceding rows visible in the family-3 sweep.
             environment.animationStyle = .appleMusic164
             var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,
                                          heights: Array(repeating: 50, count: lines.count))
-            _ = engine.render(.init(position: 2.1, playing: true), delta: 0)
-            let queued = engine.render(.init(position: 3.71, playing: true), delta: 0.01)
-            let outgoingBefore = try XCTUnwrap(queued.rows.first { $0.lineIndex == 1 })
-            let incomingBefore = try XCTUnwrap(queued.rows.first { $0.lineIndex == 2 })
+            _ = engine.render(.init(position: 4.1, playing: true), delta: 0)
+            let queued = engine.render(.init(position: 5.71, playing: true), delta: 0.01)
+            let outgoingBefore = try XCTUnwrap(queued.rows.first { $0.lineIndex == 2 })
+            let incomingBefore = try XCTUnwrap(queued.rows.first { $0.lineIndex == 3 })
             let selectionExit = try XCTUnwrap(outgoingBefore.retirement)
             XCTAssertEqual(selectionExit.progress, 0)
             XCTAssertNil(outgoingBefore.positionMotion?.startedAt)
@@ -148,9 +148,9 @@ final class LyricsBlossomLineEndTests: XCTestCase {
             XCTAssertNil(incomingBefore.positionMotion?.startedAt)
             XCTAssertEqual(incomingBefore.visualFocus, .preparing)
 
-            let paused = engine.render(.init(position: 3.71, playing: false), delta: interval)
-            let outgoing = try XCTUnwrap(paused.rows.first { $0.lineIndex == 1 })
-            let incoming = try XCTUnwrap(paused.rows.first { $0.lineIndex == 2 })
+            let paused = engine.render(.init(position: 5.71, playing: false), delta: interval)
+            let outgoing = try XCTUnwrap(paused.rows.first { $0.lineIndex == 2 })
+            let incoming = try XCTUnwrap(paused.rows.first { $0.lineIndex == 3 })
             let exit = try XCTUnwrap(outgoing.retirement)
             XCTAssertEqual(exit.startedAt, selectionExit.startedAt)
             XCTAssertEqual(try XCTUnwrap(outgoing.positionMotion?.startedAt), 0.01, accuracy: 1e-10)
@@ -165,8 +165,8 @@ final class LyricsBlossomLineEndTests: XCTestCase {
             XCTAssertGreaterThan(outgoing.blur, 0)
             XCTAssertLessThan(exit.hdrWeight, 1)
 
-            let next = engine.render(.init(position: 3.71, playing: false), delta: interval)
-            let continued = try XCTUnwrap(next.rows.first { $0.lineIndex == 1 }?.retirement)
+            let next = engine.render(.init(position: 5.71, playing: false), delta: interval)
+            let continued = try XCTUnwrap(next.rows.first { $0.lineIndex == 2 }?.retirement)
             XCTAssertEqual(continued.startedAt, exit.startedAt) // No second activation on the next frame.
             XCTAssertGreaterThan(continued.progress, exit.progress)
             XCTAssertEqual(next.lyricTime, paused.lyricTime) // Appearance finishes without advancing song time.

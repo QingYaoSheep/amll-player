@@ -77,7 +77,10 @@ struct AMLLLyricsDisplay: View {
             let target = LyricsTimeline.seekTarget(line: line, offset: model.lyrics.effectiveOffset,
                                                    duration: snapshot.duration)
             let track = snapshot.item?.uri, offset = model.lyrics.effectiveOffset
-            Task { await model.seek(to: target, entry: .lyric, trackURI: track, lyricTime: line.start, offset: offset) }
+            Task {
+                await model.seek(to: target, entry: .lyric, trackURI: track, lyricTime: line.start,
+                                 offset: offset, lyricLineID: lineID)
+            }
         case .resumeFollowing:
             browsing(false)
         default:

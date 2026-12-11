@@ -623,6 +623,7 @@ final class AMLLNativeCanvas: UIView {
             || input.awaitingSeekConfirmation != (frame.pending != nil) { needsFrame = true }
         if input.progressDraft != frame.progressDraft { needsFrame = true }
         input.progressDraft = frame.progressDraft
+        input.lyricSeekLineID = frame.lyricSeekLineID
         input.position = frame.position; input.playing = frame.playing
         input.seekRevision = frame.seekRevision; input.seekPosition = frame.legacySeekPosition
         input.awaitingSeekConfirmation = frame.pending != nil; input.playbackSnapshot = frame.snapshot
@@ -2137,7 +2138,7 @@ private final class AMLLNativeRow: UIView {
                          configuration: LyricsRenderConfiguration, cutsOverlay: Bool = false) -> LyricsBlossomRunFill? {
         guard appliesSourceRunFill,
               let blossomSample, blossomLayout.edge(for: range, sample: blossomSample) != nil else { return nil }
-        return .init(bright: row.brightAlpha, dark: row.darkAlpha, cutsOverlay: cutsOverlay)
+        return row.blossomFill(cutsOverlay: cutsOverlay)
     }
 
     private func sourcePaint(range: NSRange, front: Double, back: Double, brightness: Double,
@@ -2286,7 +2287,7 @@ private final class AMLLNativeRow: UIView {
             let anchorOffset = unit.rtl ? bounds.maxX - anchor.fragment.rect.maxX : anchor.fragment.rect.minX - bounds.minX
             let front = fill?.overlay ?? bright
             let back = fill == nil ? dark : 0
-            let effectivePaintAlpha = max(fill?.base ?? 0, max(front, back)) * row.opacity
+            let effectivePaintAlpha = max(fill?.base ?? 0, max(front, back)) * (row.blossomInk == nil ? row.opacity : 1)
             let glow = LyricsBlossomEmphasisPaint.glowOpacity(motion.glowOpacity, paintAlpha: effectivePaintAlpha)
             let paint = LyricsBlossomEmphasisPaint(bounds: bounds, edge: edge + anchorOffset, feather: max(0.0001, feather),
                 rtl: unit.rtl, front: front, back: back, base: fill?.base ?? 0,
@@ -2313,8 +2314,8 @@ private final class AMLLNativeRow: UIView {
             accessibilityLabel = layoutLineAccessibilityText()
         }
         let uniform = uniformWordBrightness(row, configuration: configuration)
-        let dark = uniform ?? row.darkAlpha
-        let bright = flatDeparture ? dark : uniform ?? row.brightAlpha
+        let dark = uniform ?? row.blossomInk?.base ?? row.darkAlpha
+        let bright = flatDeparture ? dark : uniform ?? row.blossomInk.map { max($0.base, $0.front) } ?? row.brightAlpha
         let effectClock = row.blossomWordExit?.clock ?? row.wordClock
         let effectWeight = row.blossomWordExit?.weight ?? 1
         for base in runFillBases.values { base.opacity = 0 }
@@ -2335,15 +2336,17 @@ private final class AMLLNativeRow: UIView {
         // brightness instead of displaying its white pixels at full alpha.
         let lineBrightness = row.retirement != nil ? bright
             : (row.active || row.visualFocus == .holding ? (blossom == nil ? 1.0 : bright) : dark)
-        let blurredAlpha = Float(sourceFill ? LyricsBlossomRunFill(bright: row.brightAlpha, dark: dark, cutsOverlay: flatDeparture).base
+        let blurredAlpha = Float(sourceFill ? row.blossomFill(dark: dark, cutsOverlay: flatDeparture).base
             : (row.retirement != nil ? bright : (words.isEmpty || !wordHighlight ? lineBrightness : dark)))
         nearBlur.opacity = weights.near * blurredAlpha
         farBlur.opacity = weights.far * blurredAlpha
         // Remove the native focus normalization before the source's two passes.
         // The parent still owns visibility, including Hide Played Lines.
-        let bodyOpacity = sourceFill ? min(1, row.opacity / 0.85) : row.opacity
+        let bodyOpacity = wordHighlight && row.blossomInk != nil ? 1
+            : (sourceFill ? min(1, row.opacity / 0.85) : row.opacity)
         alpha = bodyOpacity * (line.isBackground && blossom == nil ? 0.4 : 1)
-        let annotationWeight = Float(sourceFill ? row.opacity / max(0.0001, bodyOpacity) : 1)
+        let annotationWeight = Float(sourceFill || (wordHighlight && row.blossomInk != nil)
+            ? row.opacity / max(0.0001, bodyOpacity) : 1)
         ruby.opacity = sharpWeight * annotationWeight
         for entry in rubyPieces {
             entry.layer.opacity = sharpWeight * annotationWeight
@@ -2522,6 +2525,8 @@ private final class AMLLNativeRow: UIView {
         guard let hdrRow else { return false }
         var pieces: [LyricsHDRRow.Piece] = []
         let uniform = uniformWordBrightness(row, configuration: configuration)
+        let foreground = uniform ?? row.blossomInk.map { max($0.base, $0.front) } ?? row.brightAlpha
+        let background = uniform ?? row.blossomInk?.base ?? row.darkAlpha
         if !base.isHidden {
             let activeOpacity = configuration.animationStyle == .appleMusic164 ? row.brightAlpha : 1.0
             let opacity = words.isEmpty ? (row.retirement != nil ? row.brightAlpha
@@ -2538,8 +2543,8 @@ private final class AMLLNativeRow: UIView {
                         rtl: entry.fragment.rtl, edge: entry.fragment.rect.width, feather: 0,
                         dark: fill.base, bright: fill.base, receivesHighlight: false))
                 }
-                let back = fill == nil ? (uniform ?? row.darkAlpha) : 0
-                let front = fill?.overlay ?? uniform ?? row.brightAlpha
+                let back = fill == nil ? background : 0
+                let front = fill?.overlay ?? foreground
                 let paint = sourcePaint(range: entry.fragment.range, front: front, back: back,
                                         brightness: gain, forced: fill != nil)
                 pieces.append(.init(rect: entry.fragment.rect, transform: entry.layer.affineTransform(),
@@ -2556,8 +2561,8 @@ private final class AMLLNativeRow: UIView {
                         rtl: entry.fragment.rtl, edge: entry.fragment.rect.width, feather: 0,
                         dark: fill.base, bright: fill.base, receivesHighlight: false))
                 }
-                let back = fill == nil ? (uniform ?? row.darkAlpha) : 0
-                let front = fill?.overlay ?? uniform ?? row.brightAlpha
+                let back = fill == nil ? background : 0
+                let front = fill?.overlay ?? foreground
                 let paint = sourcePaint(range: entry.fragment.range, front: front, back: back,
                                         brightness: gain, forced: fill != nil)
                 pieces.append(.init(rect: entry.fragment.rect, transform: entry.layer.affineTransform(),

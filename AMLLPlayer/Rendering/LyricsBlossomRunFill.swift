@@ -38,6 +38,11 @@ struct LyricsBlossomRunFill {
     let base: Double
     let overlay: Double
 
+    init(base: Double, front: Double, cutsOverlay: Bool = false) {
+        self.base = min(1, max(0, base))
+        overlay = cutsOverlay ? 0 : min(1, max(0, front))
+    }
+
     init(bright: Double, dark: Double, cutsOverlay: Bool = false) {
         // Resolve the existing normalized focus channels into the two passes.
         // At rest bright == dark, so there is only the uniform native text.
@@ -46,4 +51,13 @@ struct LyricsBlossomRunFill {
         overlay = cutsOverlay ? 0 : 0.85 * focus
     }
 
+}
+
+extension AMLLFrameState.Row {
+    func blossomFill(dark: Double? = nil, cutsOverlay: Bool = false) -> LyricsBlossomRunFill {
+        if let blossomInk {
+            return .init(base: blossomInk.base, front: blossomInk.front, cutsOverlay: cutsOverlay)
+        }
+        return .init(bright: brightAlpha, dark: dark ?? darkAlpha, cutsOverlay: cutsOverlay)
+    }
 }

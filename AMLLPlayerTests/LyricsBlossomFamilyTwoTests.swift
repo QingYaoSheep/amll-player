@@ -137,7 +137,9 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
             .init(index: 2, start: 16, end: 22, lastWordEnd: 22)
         ]
         var scheduler = Schedule()
-        scheduler.rebase(records: records, now: 9.8, capacity: 1, bypassClock: false, family: 2)
+        scheduler.rebase(records: records, now: 9.1, bypassClock: false)
+        _ = scheduler.update(family: 2, now: 9.8, wall: 0.9, records: records, capacity: 1,
+            running: true, rebased: false, browsing: false, adaptive: true, isPending: { _ in false })
         XCTAssertEqual(scheduler.state.selected, [0, 1])
         let exit = scheduler.update(family: 2, now: 10.45, wall: 1, records: records, capacity: 1,
             running: true, rebased: false, browsing: false, adaptive: true, isPending: { _ in false })
@@ -269,8 +271,8 @@ final class LyricsBlossomFamilyTwoTests: XCTestCase {
                 XCTAssertLessThan(replay.value, before[0].value)
                 let overlapSeek = engine.render(.init(position: 9.6, playing: false, seekRevision: 2), delta: 0)
                 XCTAssertEqual(overlapSeek.lyricTime, 9.6, accuracy: 0.0001)
-                XCTAssertEqual(engine.blossomSchedule?.selected, [3, 4])
-                XCTAssertEqual(overlapSeek.focusGroup, 3)
+                XCTAssertEqual(engine.blossomSchedule?.selected, [4])
+                XCTAssertEqual(overlapSeek.focusGroup, 4)
                 XCTAssertTrue(overlapSeek.rows[3].active)
                 XCTAssertTrue(overlapSeek.rows[4].active)
             }

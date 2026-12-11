@@ -13,6 +13,7 @@ struct PlaybackSeekRequest: Equatable, Sendable {
     let requestedAt: Double
     var lyricTime: Double?
     var offset: Double?
+    var lyricLineID: String? = nil
 }
 
 struct PlaybackSeekConfirmation: Equatable, Sendable {
@@ -40,6 +41,7 @@ struct LyricsPlaybackFrame: Sendable {
     var confirmation: PlaybackSeekConfirmation?
     var legacySeekPosition: Double?
     var progressDraft: Double? = nil
+    var lyricSeekLineID: String? = nil
 }
 
 enum PlaybackSeekError: Error, LocalizedError {

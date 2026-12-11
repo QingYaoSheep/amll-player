@@ -58,6 +58,7 @@ final class AppModel {
     private(set) var lyricsSeekRevision = 0
     /// Requested Spotify position, kept separate from the asynchronously reported progress.
     private(set) var lyricsSeekPosition: TimeInterval?
+    @ObservationIgnored private var confirmedLyricSeekLine: (revision: Int, id: String)?
     private(set) var pendingLyricsSeek: PlaybackSeekRequest?
     @ObservationIgnored private var frozenSeekPosition: Double?
     @ObservationIgnored private var seekActionID: UUID?
@@ -525,19 +526,28 @@ final class AppModel {
     }
 
     func seek(to position: TimeInterval, entry: PlaybackSeekEntry = .unspecified, trackURI: String? = nil,
-              lyricTime: Double? = nil, offset: Double? = nil) async {
+              lyricTime: Double? = nil, offset: Double? = nil, lyricLineID: String? = nil) async {
         guard position.isFinite, position >= 0, !isPerformingAction || seekActionID != nil,
               let uri = playbackSnapshot?.item?.uri, trackURI == nil || trackURI == uri else { return }
         let epoch = sourceGeneration
         let request = PlaybackSeekRequest(id: UUID(), service: selectedMusicService, sourceGeneration: epoch,
                                           trackURI: uri, target: position, entry: entry,
-                                          requestedAt: ProcessInfo.processInfo.systemUptime, lyricTime: lyricTime, offset: offset)
+                                          requestedAt: ProcessInfo.processInfo.systemUptime, lyricTime: lyricTime, offset: offset,
+                                          lyricLineID: lyricLineID)
         PlaybackSeekDiagnostics.shared.begin(request)
         if selectedMusicService != .netease {
             lyricsSeekPosition = position; lyricsSeekRevision &+= 1
+            let revision = lyricsSeekRevision
+            confirmedLyricSeekLine = lyricLineID.map { (revision, $0) }
             await perform {
                 do { try await currentPlayback.seek(to: position) }
-                catch { if epoch == sourceGeneration { lyricsSeekPosition = nil }; throw error }
+                catch {
+                    if epoch == sourceGeneration, revision == lyricsSeekRevision {
+                        lyricsSeekPosition = nil
+                        confirmedLyricSeekLine = nil
+                    }
+                    throw error
+                }
             }
             return
         }
@@ -655,7 +665,8 @@ final class AppModel {
                             playing: pendingLyricsSeek == nil && playbackSnapshot?.isPlaying == true,
                             seekRevision: lyricsSeekRevision, pending: pendingLyricsSeek ?? playbackSnapshot?.seekRequest,
                             confirmation: pendingLyricsSeek == nil ? lastLyricsSeekConfirmation : nil, legacySeekPosition: lyricsSeekPosition,
-                            progressDraft: lyricsProgressDraft?.track == playbackSnapshot?.item?.uri ? lyricsProgressDraft?.time : nil)
+                            progressDraft: lyricsProgressDraft?.track == playbackSnapshot?.item?.uri ? lyricsProgressDraft?.time : nil,
+                            lyricSeekLineID: confirmedLyricSeekLine?.revision == lyricsSeekRevision ? confirmedLyricSeekLine?.id : nil)
     }
 
     func selectMusicService(_ service: MusicServiceID) {
@@ -816,6 +827,7 @@ final class AppModel {
         syncIdleTimer()
         lyricsSeekPosition = nil
         pendingLyricsSeek = nil; frozenSeekPosition = nil; lastLyricsSeekConfirmation = nil
+        confirmedLyricSeekLine = nil
         if seekActionID != nil { seekActionID = nil; isPerformingAction = false }
         lyricsSeekRevision &+= 1
         devicesState = .idle
@@ -829,6 +841,7 @@ final class AppModel {
         let previousURI = playbackSnapshot?.item?.uri
         if playbackSnapshot?.item?.uri != snapshot.item?.uri {
             lyricsSeekPosition = nil; lastLyricsSeekConfirmation = nil
+            confirmedLyricSeekLine = nil
             if pendingLyricsSeek?.trackURI != snapshot.item?.uri { pendingLyricsSeek = nil; frozenSeekPosition = nil }
         } else if let confirmation = snapshot.seekConfirmation {
             if let pending = pendingLyricsSeek,
@@ -836,6 +849,7 @@ final class AppModel {
             if confirmation.requestID != lastLyricsSeekConfirmation?.requestID {
                 lastLyricsSeekConfirmation = confirmation
                 lyricsSeekPosition = nil; lyricsSeekRevision &+= 1
+                confirmedLyricSeekLine = pendingLyricsSeek?.lyricLineID.map { (lyricsSeekRevision, $0) }
                 pendingLyricsSeek = nil; frozenSeekPosition = nil
                 PlaybackSeekDiagnostics.shared.record("model-confirmed", actual: snapshot.position,
                                                       resource: confirmation.resourceGeneration, revision: snapshot.positionRevision)

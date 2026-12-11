@@ -2,6 +2,62 @@
 import XCTest
 
 final class LyricsBlossomMechanismTests: XCTestCase {
+    func testBlossomRowCommandConsumesTheOldCurveUntilTheNewWaitExpires() throws {
+        let parameters = AMLLSpringParameters(mass: 1, damping: 18, stiffness: 100)
+        var channel = AMLLScheduledSpring(0)
+        channel.selectStyle(.appleMusic164)
+        let first = try XCTUnwrap(channel.installBlossom(.init(target: 100, parameters: parameters),
+            at: 0, revision: 1, tolerance: 0.1))
+        channel.advance(to: 0.08)
+        let secondCommand = AMLLBlossomRowCommand(target: -20, wait: 0.12, parameters: parameters, duration: 0.25)
+        let second = try XCTUnwrap(channel.installBlossom(secondCommand, at: 0.08, revision: 2, tolerance: 0.1))
+        XCTAssertGreaterThan(second, first)
+        XCTAssertNil(channel.installBlossom(secondCommand, at: 0.09, revision: 3, tolerance: 0.1))
+        channel.advance(to: 0.15)
+        XCTAssertFalse(channel.arrived)
+        XCTAssertNil(channel.schedule.startedAt)
+        XCTAssertEqual(channel.position, LyricsBlossomSpring.sample(from: 0, to: 100, velocity: 0,
+            time: 0.15, parameters: parameters).position, accuracy: 0.000_001)
+        channel.advance(to: 0.24)
+        let boundary = LyricsBlossomSpring.sample(from: 0, to: 100, velocity: 0, time: 0.2, parameters: parameters).position
+        XCTAssertEqual(try XCTUnwrap(channel.schedule.startedAt), 0.2, accuracy: 0.000_001)
+        XCTAssertEqual(channel.position, LyricsBlossomSpring.sample(from: boundary, to: -20, velocity: 0,
+            time: 0.04, parameters: secondCommand.resolvedParameters).position, accuracy: 0.000_001)
+        channel.advance(to: 0.451)
+        XCTAssertTrue(channel.arrived)
+        XCTAssertEqual(channel.position, -20)
+    }
+
+    func testSelectionRelocationAndDragUseStableOrderAndDoNotReseedEndedOrdinarySelection() {
+        typealias Schedule = LyricsBlossomSelectionSchedule
+        let records: [Schedule.Record] = [
+            .init(index: 0, start: 1, end: 2, lastWordEnd: 2),
+            .init(index: 60, start: 2.5, end: 10, lastWordEnd: 10, interlude: true),
+            .init(index: 1, start: 10, end: 12, lastWordEnd: 12)
+        ]
+        var scheduler = Schedule()
+        scheduler.rebase(records: records, now: 9.95, bypassClock: true)
+        XCTAssertEqual(scheduler.state.anchor, 1)
+        XCTAssertEqual(scheduler.state.selected, [1])
+        scheduler.rebase(records: records, now: 9.95, bypassClock: true, target: 0)
+        XCTAssertEqual(scheduler.state.selected, [0])
+        XCTAssertEqual(scheduler.state.pending, 60)
+        let preview = scheduler.drag(records: records, now: 5, family: 0)
+        XCTAssertEqual(preview.left, [0])
+        XCTAssertEqual(preview.entered, [60])
+        XCTAssertEqual(preview.pending, 1)
+        XCTAssertTrue(scheduler.drag(records: records, now: 9, family: 0).entered.isEmpty)
+        scheduler.rebase(records: records, now: 11, bypassClock: false)
+        let end = scheduler.update(family: 0, now: 12, wall: 1, records: records, capacity: 2, running: true,
+            rebased: false, browsing: false, isPending: { _ in false })
+        XCTAssertTrue(end.ended)
+        XCTAssertEqual(end.left, [1])
+        let stillEnded = scheduler.update(family: 0, now: 13, wall: 2, records: records, capacity: 2, running: true,
+            rebased: false, browsing: false, isPending: { _ in false })
+        XCTAssertTrue(stillEnded.ended)
+        XCTAssertTrue(stillEnded.selected.isEmpty)
+        XCTAssertTrue(stillEnded.entered.isEmpty)
+    }
     func testCutoffClearsSingleRowClockOnlyWhenSamplingAndAtHalfSecond() {
         for family in [0, 2, 3] {
             let store = LyricsBlossomRunStore(), model = layout()
@@ -58,7 +114,7 @@ final class LyricsBlossomMechanismTests: XCTestCase {
         ]
         for family in [0, 2, 3] {
             var selector = LyricsBlossomSelectionSchedule()
-            selector.rebase(records: records, now: 4, capacity: 2, bypassClock: false, family: family)
+            selector.rebase(records: records, now: 4, bypassClock: false)
             let before = selector.update(family: family, now: 4.999, wall: 0, records: records,
                                          capacity: 2, running: true, rebased: false, browsing: false) { _ in false }
             XCTAssertEqual(before.selected, [0])
@@ -341,7 +397,7 @@ final class LyricsBlossomMechanismTests: XCTestCase {
             .init(index: 2, start: 2.5, end: 3, lastWordEnd: 3),
         ]
         var scheduler = Schedule()
-        scheduler.rebase(records: records, now: -1, capacity: 2, bypassClock: true)
+        scheduler.rebase(records: records, now: -1, bypassClock: true)
         let entering = scheduler.update(family: 3, now: -0.8, wall: 0, records: records, capacity: 2,
             running: true, rebased: false, browsing: false, isPending: { _ in false })
         XCTAssertEqual(entering.entered, [0])
@@ -354,7 +410,7 @@ final class LyricsBlossomMechanismTests: XCTestCase {
             running: true, rebased: false, browsing: false, isPending: { $0.generation == 2 })
         XCTAssertEqual(afterReplacement.selected, [0, 1])
         XCTAssertEqual(afterReplacement.deadline, -1)
-        scheduler.rebase(records: records, now: 2.7, capacity: 2, bypassClock: true)
+        scheduler.rebase(records: records, now: 2.7, bypassClock: true)
         XCTAssertEqual(scheduler.state.selected, [2])
         XCTAssertEqual(scheduler.state.deadline, -1)
     }

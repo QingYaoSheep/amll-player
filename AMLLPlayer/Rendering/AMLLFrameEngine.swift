@@ -59,6 +59,7 @@ struct AMLLPlayerInput: Sendable {
     /// The requested position can precede the authoritative Spotify clock update.
     var seekPosition: Double?
     var progressDraft: Double? = nil
+    var lyricSeekLineID: String? = nil
     var seeking = false
     var awaitingSeekConfirmation = false
     var document: LyricsDocument?
@@ -103,6 +104,10 @@ enum AMLLInteraction: Sendable {
 
 struct AMLLFrameState: Codable, Sendable {
     struct Row: Codable, Equatable, Sendable {
+        struct BlossomInk: Codable, Equatable, Sendable {
+            var base: Double
+            var front: Double
+        }
         enum VisualFocus: String, Codable, Equatable, Sendable {
             case waiting, preparing, current, holding, passed
         }
@@ -136,10 +141,11 @@ struct AMLLFrameState: Codable, Sendable {
         var blossomWordExit: WordExit?
         var retirement: Retirement?
         var positionMotion: AMLLScheduledSpring.Schedule?
+        var blossomInk: BlossomInk? = nil
 
         private enum CodingKeys: String, CodingKey {
             case lineIndex, groupIndex, y, scale, brightAlpha, darkAlpha, wordClock, opacity, blur, active, hidden
-            case visualFocus, fillComplete, hdrHold, retirement, positionMotion, blossomWordExit
+            case visualFocus, fillComplete, hdrHold, retirement, positionMotion, blossomWordExit, blossomInk
         }
 
         init(lineIndex: Int, groupIndex: Int, y: Double, scale: Double, brightAlpha: Double, darkAlpha: Double,
@@ -147,7 +153,7 @@ struct AMLLFrameState: Codable, Sendable {
              active: Bool = false, hidden: Bool = false, visualFocus: VisualFocus = .waiting,
              fillComplete: Bool = false, hdrHold: Bool = false,
              positionMotion: AMLLScheduledSpring.Schedule? = nil, retirement: Retirement? = nil,
-             blossomWordExit: WordExit? = nil)
+             blossomWordExit: WordExit? = nil, blossomInk: BlossomInk? = nil)
         {
             self.lineIndex = lineIndex; self.groupIndex = groupIndex; self.y = y; self.scale = scale
             self.brightAlpha = brightAlpha; self.darkAlpha = darkAlpha; self.wordClock = wordClock
@@ -155,6 +161,7 @@ struct AMLLFrameState: Codable, Sendable {
             self.visualFocus = visualFocus; self.fillComplete = fillComplete; self.hdrHold = hdrHold
             self.positionMotion = positionMotion; self.retirement = retirement
             self.blossomWordExit = blossomWordExit
+            self.blossomInk = blossomInk
         }
 
         init(from decoder: Decoder) throws {
@@ -176,6 +183,7 @@ struct AMLLFrameState: Codable, Sendable {
             retirement = try values.decodeIfPresent(Retirement.self, forKey: .retirement)
             positionMotion = try values.decodeIfPresent(AMLLScheduledSpring.Schedule.self, forKey: .positionMotion)
             blossomWordExit = try values.decodeIfPresent(WordExit.self, forKey: .blossomWordExit)
+            blossomInk = try values.decodeIfPresent(BlossomInk.self, forKey: .blossomInk)
         }
     }
 
@@ -336,6 +344,10 @@ struct AMLLFrameEngine {
         var mainRetirement: AMLLFocusRetirement?
         var backgroundRetirement: AMLLFocusRetirement?
         var blossomCommands: [LyricsBlossomSelectionSchedule.Channel: Int] = [:]
+        var blossomScale = AMLLScheduledSpring(100)
+        var blossomBackgroundScale = AMLLScheduledSpring(100)
+        var blossomBase = AMLLScheduledSpring(0.175)
+        var blossomFront = AMLLScheduledSpring(0.175)
 
         mutating func configureSelectionCompletion(_ enabled: Bool) {
             y.requireAccelerationAtRest = enabled
@@ -404,6 +416,11 @@ struct AMLLFrameEngine {
     private var positionReset = false
     private var blossomHardPosition = false
     private var blossomProgressDragging = false
+    private var previousBlossomFamily: Int?
+    private var usesBlossomRowCommands: Bool {
+        environment.animationStyle == .appleMusic164
+            && LyricsBlossomSelectionSchedule.supported((environment.appleMusicAnimation ?? .init()).selectionFamily)
+    }
     private var blossomBlurBypass = 0.0
     private var usesSpringGeometry: Bool { environment.enableSpring && !blossomProgressDragging && !environment.reduceMotion }
     private var releasedForInterlude = false
@@ -428,18 +445,20 @@ struct AMLLFrameEngine {
         for (index, group) in document.groups.enumerated() {
             let main = group.main
             guard !document.sourceBackgroundFlags[main] else { continue }
-            let start = document.sourceLineStarts[main], end = document.sourceLineEnds[main]
+            let start = Double(Float(document.sourceLineStarts[main])), end = Double(Float(document.sourceLineEnds[main]))
             guard start.isFinite, end.isFinite else { continue }
-            if Float(start - previousEnd) > 7 {
+            if Float(start) - Float(previousEnd) > 7 {
                 records.append(.init(index: document.groups.count + index,
                     start: Double(Float(previousEnd + 0.5)), end: start, lastWordEnd: start, interlude: true))
             }
             let associatedStart = group.background.map {
                 min(document.sourceLineStarts[$0], document.lines[$0].words.map(\.start).min() ?? start)
             } ?? start
-            records.append(.init(index: index, start: associatedStarts ? min(start, associatedStart) : start,
-                end: end, lastWordEnd: document.lines[main].words.last?.end ?? end, sourceStart: start))
-            previousEnd = end
+            records.append(.init(index: index, start: associatedStarts ? Double(Float(min(start, associatedStart))) : start,
+                end: end, lastWordEnd: Double(Float(document.lines[main].words.last?.end ?? end)), sourceStart: start))
+            if !document.lines[main].words.isEmpty || !document.lines[main].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                previousEnd = end
+            }
         }
         return records
     }
@@ -462,14 +481,10 @@ struct AMLLFrameEngine {
         for (index, motion) in motions.enumerated() {
             for (channel, generation) in motion.blossomCommands {
                 let running = switch channel {
-                case .position: environment.enableSpring ? !motion.y.arrived : !motion.yTransition.arrived
-                case .scale: environment.enableSpring
-                    ? motion.mainScaleWait != nil || motion.backgroundScaleWait != nil
-                        || !motion.mainScale.arrived || !motion.backgroundScale.arrived
-                    : !motion.mainScaleTransition.arrived || !motion.backgroundScaleTransition.arrived
-                case .light: !motion.mainLightUp.arrived || !motion.backgroundLightUp.arrived
-                case .opacity: !motion.opacityTransition.arrived
-                        || motion.mainRetirement?.arrived == false || motion.backgroundRetirement?.arrived == false
+                case .position: environment.enableSpring && motion.y.commandGeneration == generation && !motion.y.arrived
+                case .scale: motion.blossomScale.commandGeneration == generation && !motion.blossomScale.arrived
+                case .light: motion.blossomBase.commandGeneration == generation && !motion.blossomBase.arrived
+                case .opacity: motion.blossomFront.commandGeneration == generation && !motion.blossomFront.arrived
                 }
                 if running { pending.insert(.init(row: index, channel: channel, generation: generation)) }
             }
@@ -484,7 +499,7 @@ struct AMLLFrameEngine {
         blossomTimedRows = Set(document.lines.indices.filter { index in
             let line = document.lines[index]
             guard line.precision == .word, let first = line.words.first else { return false }
-            return !first.text.isEmpty && first.start.isFinite && first.end.isFinite
+            return !first.text.isEmpty && first.start.isFinite && first.end.isFinite && first.end > first.start
         })
         // Source renderer +0x474 is song-wide. The selector pre-roll and
         // selection spring both read it, including in the older families.
@@ -538,6 +553,10 @@ struct AMLLFrameEngine {
         if self.environment.enableSpring != environment.enableSpring,
            !self.environment.reduceMotion, !environment.reduceMotion {
             for index in motions.indices {
+                if environment.enableSpring && !self.environment.enableSpring {
+                    motions[index].blossomScale.setPosition(motions[index].mainScaleTransition.value, at: animationTime)
+                    motions[index].blossomBackgroundScale.setPosition(motions[index].backgroundScaleTransition.value, at: animationTime)
+                }
                 if environment.enableSpring {
                     let y = motions[index].yTransition, slide = motions[index].slideTransition
                     let main = motions[index].mainScaleTransition, background = motions[index].backgroundScaleTransition
@@ -553,9 +572,9 @@ struct AMLLFrameEngine {
                     motions[index].yTransition.setTarget(y.target, initialVelocity: y.velocity)
                     motions[index].slideTransition.setPosition(slide.position)
                     motions[index].slideTransition.setTarget(slide.target, initialVelocity: slide.velocity)
-                    motions[index].mainScaleTransition.setPosition(main.position)
+                    motions[index].mainScaleTransition.setPosition(usesBlossomRowCommands ? motions[index].blossomScale.position : main.position)
                     motions[index].mainScaleTransition.setTarget(main.target, initialVelocity: main.velocity)
-                    motions[index].backgroundScaleTransition.setPosition(background.position)
+                    motions[index].backgroundScaleTransition.setPosition(usesBlossomRowCommands ? motions[index].blossomBackgroundScale.position : background.position)
                     motions[index].backgroundScaleTransition.setTarget(background.target, initialVelocity: background.velocity)
                 }
             }
@@ -579,9 +598,16 @@ struct AMLLFrameEngine {
                     motions[index].slide.setPosition(slide, at: animationTime)
                     motions[index].slideTransition.setPosition(slide)
                     if style == .appleMusic164 {
+                        motions[index].blossomScale.setPosition(motions[index].mainScale.position, at: animationTime)
+                        motions[index].blossomBackgroundScale.setPosition(motions[index].backgroundScale.position, at: animationTime)
                         motions[index].mainLightUp.resume(bright: motions[index].mainAlpha.bright, dark: motions[index].mainAlpha.dark)
                         motions[index].backgroundLightUp.resume(bright: motions[index].backgroundAlpha.bright, dark: motions[index].backgroundAlpha.dark)
                     } else {
+                        let mainScale = motions[index].blossomScale.position, bgScale = motions[index].blossomBackgroundScale.position
+                        if usesBlossomRowCommands {
+                            motions[index].mainScale.setPosition(mainScale)
+                            motions[index].backgroundScale.setPosition(bgScale)
+                        }
                         let main = motions[index].mainLightUp.value, background = motions[index].backgroundLightUp.value
                         motions[index].mainAlpha.resume(bright: main.bright, dark: main.dark)
                         motions[index].backgroundAlpha.resume(bright: background.bright, dark: background.dark)
@@ -720,7 +746,16 @@ struct AMLLFrameEngine {
         let progressDragging = appleStyle && input.progressDraft != nil
         if blossomProgressDragging != progressDragging {
             if appleStyle, environment.enableSpring, !environment.reduceMotion {
-                for index in motions.indices { motions[index].switchProgressDrag(progressDragging, at: frameStart) }
+                for index in motions.indices {
+                    motions[index].switchProgressDrag(progressDragging, at: frameStart)
+                    if progressDragging, usesBlossomSelector {
+                        motions[index].mainScaleTransition.setPosition(motions[index].blossomScale.position)
+                        motions[index].backgroundScaleTransition.setPosition(motions[index].blossomBackgroundScale.position)
+                    } else if usesBlossomSelector {
+                        motions[index].blossomScale.setPosition(motions[index].mainScaleTransition.value, at: frameStart)
+                        motions[index].blossomBackgroundScale.setPosition(motions[index].backgroundScaleTransition.value, at: frameStart)
+                    }
+                }
             }
             blossomProgressDragging = progressDragging
             dirty = true
@@ -750,7 +785,7 @@ struct AMLLFrameEngine {
                 motions[index].slide.advance(to: animationTime)
             }
             frameStart = animationTime
-            let lyricTime = time / 1000
+            let lyricTime = rawTime / 1000
             let clockRebased = seeking || previousInput?.offset != input.offset
                 || (previousInput?.progressDraft != nil && input.progressDraft == nil)
             let rebased = clockRebased || blossomNeedsRebase
@@ -758,7 +793,12 @@ struct AMLLFrameEngine {
             let records = family == 2 || family == 3 ? blossomRecords : blossomOrdinaryRecords
             let capacity = options.maximumLines
             if rebased {
-                let target = timeline.focus
+                let clicked = (revisionChanged || seekArrived) && seeking ? input.lyricSeekLineID.flatMap { id in
+                    document.groups.firstIndex { document.lines[$0.main].id == id || $0.background.map { document.lines[$0].id == id } == true }
+                } : nil
+                blossomSelector.rebase(records: records, now: lyricTime, bypassClock: seeking && !firstFrame,
+                    target: clicked, preserveSelection: !clockRebased && positionReset && previousBlossomFamily == family)
+                let target = blossomSelector.state.anchor.map(blossomGroup(for:)) ?? timeline.focus
                 let visible = motions.indices.contains(target) && motions[target].y.position < environment.height
                     && motions[target].y.position + height(document.groups[target].main) > 0
                 // A confirmed relocation outside the renderable viewport has
@@ -770,8 +810,6 @@ struct AMLLFrameEngine {
                         motions[index].backgroundWordRelease = nil
                     }
                 }
-                blossomSelector.rebase(records: records, now: lyricTime, capacity: capacity,
-                    bypassClock: !seeking || firstFrame || !visible || input.progressDraft != nil, family: family)
                 pendingVisualFocus = nil
                 for index in motions.indices { motions[index].completedReleaseAt = nil }
                 for key in blossomSelector.state.selected where document.groups.indices.contains(key) {
@@ -787,6 +825,9 @@ struct AMLLFrameEngine {
                 (family != 2 && family != 3) || (rebased && family != 3)
                 || blossomSelector.willPulse(family: family, wall: animationTime, running: running,
                                              rebased: rebased, hasRecords: !records.isEmpty))
+            let dragSelection = input.progressDraft.map {
+                blossomSelector.drag(records: records, now: $0 - input.offset, family: family)
+            }
             runStore.beginFrame(.init(time: lyricTime, delta: elapsed,
                 playing: input.playing && !input.awaitingSeekConfirmation,
                 revision: timeAnchorRevision, family: family, offset: input.offset,
@@ -796,22 +837,24 @@ struct AMLLFrameEngine {
             // Snapshot pending commands before mutating the scheduler so the
             // completion query cannot overlap an inout access to this engine.
             let pendingTickets = pendingBlossomTickets()
-            let schedule = blossomSelector.update(family: family, now: lyricTime, wall: animationTime,
+            let schedule = dragSelection ?? blossomSelector.update(family: family, now: lyricTime, wall: animationTime,
                 records: records, capacity: capacity, running: running,
                 rebased: rebased, browsing: browsing, adaptive: blossomHasTimedLyrics, isPending: pendingTickets.contains)
             if schedule.takeover != blossomSchedule?.takeover || schedule.kind != .none
                 || !schedule.left.isEmpty || !schedule.entered.isEmpty { dirty = true }
             blossomSchedule = schedule
+            previousBlossomFamily = family
             let catchUp = Set(schedule.catchUp.compactMap { key in
                 document.groups.indices.contains(key) ? document.groups[key].main : nil
             }).intersection(blossomTimedRows)
             runStore.applySelection(entered: blossomRows(schedule.entered), left: blossomRows(schedule.left), catchUp: catchUp)
-            if let key = family == 2 ? schedule.selected.first : schedule.selected.last {
+            if let key = schedule.anchor {
                 let focus = blossomGroup(for: key)
                 layout = timeline.selectFocus(focus) || layout
             }
         } else {
             blossomSchedule = nil
+            previousBlossomFamily = nil
         }
         let singingLayout = singingTimeline.update(time: time, groups: document.singingTimings,
                                                    seeking: seeking, hasBottomContent: false)
@@ -898,7 +941,7 @@ struct AMLLFrameEngine {
         if changedInterlude {
             interlude = candidate
         }
-        if usesBlossomSelector, !browsing, let schedule = blossomSchedule {
+        if usesBlossomSelector, !browsing, !blossomProgressDragging, let schedule = blossomSchedule {
             for key in schedule.left where document.groups.indices.contains(key) {
                 // The departing words have already consumed this frame.
                 // The first release delta belongs to the next display frame.
@@ -926,7 +969,7 @@ struct AMLLFrameEngine {
             }
         } else if usesBlossomSelector && !browsing {
             if let schedule = blossomSchedule {
-                for key in schedule.left where document.groups.indices.contains(key) {
+                for key in schedule.left where !blossomProgressDragging && document.groups.indices.contains(key) {
                     releaseVisualFocus(in: key, at: frameStart, selectionExit: true)
                 }
                 for key in schedule.entered where document.groups.indices.contains(key) {
@@ -968,21 +1011,13 @@ struct AMLLFrameEngine {
         if dirty || layout || singingLayout || changedInterlude || previousInput?.playing != input.playing || pendingScale {
             let blossomSelectionChanged = usesBlossomSelector
                 && (blossomSchedule.map { !$0.entered.isEmpty || !$0.left.isEmpty } ?? false)
-            if oldFocus != timeline.focus || changedInterlude || blossomSelectionChanged {
+            if (!usesBlossomSelector || seeking || browsing),
+               oldFocus != timeline.focus || changedInterlude || blossomSelectionChanged {
                 let interval = timeline.focus > 0 && timeline.focus < document.timings.count
                     ? (document.timings[timeline.focus].startTime - document.timings[timeline.focus - 1].startTime) / 1000 : nil
                 if seeking || interlude != nil || interval != nil || blossomSelectionChanged {
-                    let p: AMLLSpringParameters
-                    if usesBlossomSelector, let schedule = blossomSchedule, !seeking, interlude == nil {
-                        let key = schedule.enterIndex ?? visualFocus ?? timeline.focus
-                        let inViewAppend = schedule.kind == .append && motions.indices.contains(key)
-                            && (0...environment.height).contains(motions[key].y.position)
-                        p = LyricsAnimationMotion.selectionSpring(gap: blossomHasTimedLyrics ? sourceGap(at: key) : nil, kind: schedule.kind,
-                            inViewAppend: inViewAppend, exitOnly: schedule.removed != nil && schedule.enterIndex == nil)
-                    } else {
-                        p = LyricsAnimationMotion(style: environment.animationStyle ?? .amll)
-                            .vertical(lineInterval: interval, gap: sourceGap(at: timeline.focus), seeking: seeking, interlude: interlude != nil)
-                    }
+                    let p = LyricsAnimationMotion(style: environment.animationStyle ?? .amll)
+                        .vertical(lineInterval: interval, gap: sourceGap(at: timeline.focus), seeking: seeking, interlude: interlude != nil)
                     for index in motions.indices {
                         motions[index].y.updateParameters(.init(mass: p.mass, damping: p.damping, stiffness: p.stiffness))
                         motions[index].slide.updateParameters(.init(mass: p.mass, damping: p.damping, stiffness: p.stiffness))
@@ -990,7 +1025,7 @@ struct AMLLFrameEngine {
                 }
             }
             layoutGroups(playing: input.playing, seeking: seeking, frameStart: frameStart,
-                         sourcePosition: input.position, lyricTime: time / 1000)
+                         sourcePosition: input.position, lyricTime: appleStyle ? rawTime / 1000 : time / 1000)
             dirty = false
         }
         let forceAlpha = seeking || firstFrame || environment.reduceMotion || environment.snapLinePresentation == true
@@ -1033,9 +1068,11 @@ struct AMLLFrameEngine {
             let slidePosition = usesSpringGeometry
                 ? motions[index].slide.position : motions[index].slideTransition.value
             let mainScalePosition = usesSpringGeometry
-                ? motions[index].mainScale.position : motions[index].mainScaleTransition.value
+                ? (usesBlossomSelector ? motions[index].blossomScale.position : motions[index].mainScale.position)
+                : motions[index].mainScaleTransition.value
             let backgroundScalePosition = usesSpringGeometry
-                ? motions[index].backgroundScale.position : motions[index].backgroundScaleTransition.value
+                ? (usesBlossomSelector ? motions[index].blossomBackgroundScale.position : motions[index].backgroundScale.position)
+                : motions[index].backgroundScaleTransition.value
             let motion = motions[index]
             let blurMaximum = environment.lyricBlurMaximum ?? (appleStyle ? 6 : 5)
             let mainExit = motion.mainRetirement?.presentation(opacity: motion.opacityTransition.value, blurMaximum: blurMaximum)
@@ -1057,6 +1094,11 @@ struct AMLLFrameEngine {
             }
             let holdHDR = visualState == .holding && !songEnded && interlude == nil
             let mainAlpha = environment.animationStyle == .appleMusic164 ? motion.mainLightUp.value : (motion.mainAlpha.bright, motion.mainAlpha.dark)
+            let ink: AMLLFrameState.Row.BlossomInk? = if usesBlossomSelector, !browsing, options.word != 2,
+                blossomTimedRows.contains(group.main) {
+                .init(base: min(1, max(0, motion.blossomBase.position)),
+                      front: min(1, max(0, motion.blossomFront.position)))
+            } else { nil }
             let backgroundAlpha = environment.animationStyle == .appleMusic164 ? motion.backgroundLightUp.value : (motion.backgroundAlpha.bright, motion.backgroundAlpha.dark)
             let padding = environment.fontSize * 0.4
             let progress = min(1, max(0, 1 - abs(slidePosition) / 80))
@@ -1078,7 +1120,8 @@ struct AMLLFrameEngine {
                               visualFocus: visualState, fillComplete: motion.mainCompleted, hdrHold: holdHDR,
                               positionMotion: motion.y.schedule, retirement: mainExit?.state,
                               blossomWordExit: usesBlossomSelector ? motion.mainWordRelease?.presentation(
-                                at: animationTime, easesOut: options.emphasis != 0 && !environment.reduceMotion) : nil))
+                                at: animationTime, easesOut: options.emphasis != 0 && !environment.reduceMotion) : nil,
+                              blossomInk: ink))
             if let background = group.background {
                 let backgroundState: AMLLFrameState.Row.VisualFocus = motion.backgroundRetirement != nil ? .passed
                     : motion.backgroundSinging ? .current
@@ -1111,6 +1154,10 @@ struct AMLLFrameEngine {
                 allSettled = allSettled && motion.mainLightUp.arrived && motion.backgroundLightUp.arrived
                     && motion.blossomBackgroundAlpha.arrived && motion.blossomBackgroundBlur.arrived
                     && motion.mainScaleWait == nil && motion.backgroundScaleWait == nil
+                if usesBlossomSelector {
+                    allSettled = allSettled && motion.blossomScale.arrived && motion.blossomBackgroundScale.arrived
+                        && motion.blossomBase.arrived && motion.blossomFront.arrived
+                }
             }
             if usesBlossomSelector, !environment.reduceMotion,
                let release = motion.mainWordRelease ?? motion.backgroundWordRelease,
@@ -1204,6 +1251,12 @@ struct AMLLFrameEngine {
     private mutating func advanceAppearance(delta elapsed: Double, forceAlpha: Bool, endingAt end: Double) {
         guard elapsed > 0 || forceAlpha else { return }
         for index in motions.indices {
+            if usesBlossomRowCommands {
+                motions[index].blossomScale.advance(to: end)
+                motions[index].blossomBackgroundScale.advance(to: end)
+                motions[index].blossomBase.advance(to: end)
+                motions[index].blossomFront.advance(to: end)
+            }
             if usesSpringGeometry {
                 motions[index].advanceScales(delta: elapsed, endingAt: end)
             } else if !environment.reduceMotion {
@@ -1358,24 +1411,56 @@ struct AMLLFrameEngine {
         if hardPosition { blossomSelector.invalidateTickets() }
         var delay = 0.0
         var baseDelay = touching || clearsPositionDelay || hasIndependentExit ? 0 : LyricsBlossomLineSchedule.step
-        // Native selected voices supply real row-end times. The predicate only
-        // clears the scale wait; it cannot seek or force a word to be filled.
         let selected = blossomSchedule?.selected.filter { document.groups.indices.contains($0) }
             ?? motions.indices.filter { motions[$0].mainSinging && selectedSinging?.contains($0) != false }
         let eligibleScaleRows = blossom.map { _ in
-            LyricsBlossomLineSchedule(rows: document.groups.map { .init(time18: document.actualLineEnds[$0.main]) })
+            LyricsBlossomLineSchedule(rows: document.groups.map {
+                .init(time18: document.sourceLineEnds[$0.main], flag1B2: document.sourceBackgroundFlags[$0.main])
+            })
         }
         let sourceFocus = selected.isEmpty ? [timeline.focus] : selected
         let firstSelected = selected.first
-        let advanceClearsScale = blossomSchedule?.takeover ?? false
+        let schedule = blossomSchedule
+        let takeover = schedule?.takeover == true
+        let familyThree = blossom?.selectionFamily == 3
+        let entering = schedule?.enterIndex
+        let anchor = selected.last ?? timeline.focus
+        let sourceRows = usesBlossomRowCommands && !browsing
+        let selectedEvent = schedule.map { $0.kind != .none || !$0.left.isEmpty } ?? false
+        let inViewAppend = schedule?.kind == .append && entering.map { index in
+            motions.indices.contains(index) && motions[index].y.position >= 0
+                && motions[index].y.position + height(document.groups[index].main) * motions[index].blossomScale.position / 100 <= environment.height
+        } == true
+        let descriptor = LyricsAnimationMotion.selectionSpring(gap: blossomHasTimedLyrics ? schedule?.leadGap : nil,
+            kind: schedule?.kind ?? .none, inViewAppend: inViewAppend, exitOnly: hasIndependentExit)
+        let eventKey = entering ?? schedule?.active.last
+        let eventEnd = eventKey.flatMap { document.groups.indices.contains($0) ? document.sourceLineEnds[document.groups[$0].main] : nil }
+        let horizon = eventEnd.flatMap {
+            AMLLBlossomRowCommand.limitedDuration(parameters: descriptor, remaining: Double(Float($0)) - 0.5 - Double(Float(lyricTime)))
+        }
+        var visibleRanks: [Int: Int] = [:]
+        if sourceRows, familyThree, groupHeights.indices.contains(anchor), !seeking, !blossomProgressDragging {
+            var candidateY = y
+            let positions = groupHeights.enumerated().map { index, advance in
+                if interlude?.anchor == index - 1 { candidateY += environment.dotHeight + environment.fontSize * 0.8 }
+                defer { candidateY += advance }
+                return candidateY + backgroundInsets[index]
+            }
+            let offset = motions[anchor].y.target - positions[anchor]
+            let top = min(offset, 0), bottom = environment.height + max(offset, 0)
+            let before = stride(from: anchor - 1, through: 0, by: -1).prefix {
+                positions[$0] < bottom && positions[$0] + groupHeights[$0] > top
+            }
+            let after = (anchor..<positions.count).prefix {
+                positions[$0] < bottom && positions[$0] + groupHeights[$0] > top
+            }
+            for (rank, key) in (Array(before.reversed()) + Array(after)).enumerated() { visibleRanks[key] = rank }
+        }
         let nonDynamic = !document.lines.contains { $0.precision == .word }
         var revisedPositions = false
         for index in motions.indices {
             let oldVisual = motions[index].visualActive
-            let oldY = motions[index].y.target
-            let oldScale = motions[index].mainScaleWait?.target ?? motions[index].mainScale.target
-            let oldBackgroundScale = motions[index].backgroundScaleWait?.target ?? motions[index].backgroundScale.target
-            let oldOpacity = motions[index].opacityTransition.target
+            var installed: [(LyricsBlossomSelectionSchedule.Channel, Int)] = []
             if clearsPositionDelay {
                 if motions[index].y.clearPendingDelay(at: frameStart) {
                     if pendingVisualFocus?.index == index { pendingVisualFocus?.startTime = frameStart }
@@ -1456,12 +1541,14 @@ struct AMLLFrameEngine {
             // follows the same spring as Return to Current. Only initial layout
             // and the existing accessibility variant position immediately.
             let immediate = firstFrame || environment.reduceMotion || environment.snapLinePresentation == true
+            let rankedDelay = visibleRanks[index].map(LyricsBlossomLineSchedule.multiLineDelay(rank:))
+                ?? eligibleScaleRows?.delay(after: anchor, through: index) ?? 0
+            let rowDelay = sourceRows && playing && !seeking && !touching && !hasIndependentExit && !takeover
+                && !(blossom?.selectionFamily == 0 && selectedEvent) ? rankedDelay : 0
             let scaleDelay: Double = if let blossom, !seeking, !browsing, !hasIndependentExit, !blossomProgressDragging,
                 !LyricsBlossomLineSchedule.clearsDelay(wordVersion: blossom.word, paused: !playing,
-                    hidden: false, advanceSatisfied: advanceClearsScale) {
-                blossom.selectionFamily == 3
-                    ? LyricsBlossomLineSchedule.multiLineDelay(rank: selected.firstIndex(of: index) ?? 0)
-                    : (eligibleScaleRows?.delay(after: selected.last ?? timeline.focus, through: index) ?? 0)
+                    hidden: false, advanceSatisfied: takeover) {
+                rankedDelay
             } else { 0 }
             if environment.animationStyle == .appleMusic164 {
                 let parameters = LyricsAnimationMotion(style: .appleMusic164, options: blossom).mainScale(focused: focused)
@@ -1504,6 +1591,10 @@ struct AMLLFrameEngine {
                 }
             }
             if immediate || hardPosition {
+                if usesBlossomRowCommands {
+                    motions[index].blossomScale.setPosition(mainScale, at: frameStart)
+                    motions[index].blossomBackgroundScale.setPosition(bgScale, at: frameStart)
+                }
                 motions[index].mainScaleWait = nil
                 motions[index].backgroundScaleWait = nil
                 motions[index].mainScale.setPosition(mainScale)
@@ -1533,20 +1624,30 @@ struct AMLLFrameEngine {
                     usesTabletBlurCurve: usesSourceBlur, targetThreshold: blurThreshold)
             } else {
                 if !immediatePosition {
-                    if hasIndependentExit {
-                        let exitParameters = AMLLSourceSpring.Parameters(mass: 1, damping: 18, stiffness: 100)
-                        motions[index].y.updateParameters(exitParameters)
-                        motions[index].slide.updateParameters(exitParameters)
-                        motions[index].y.clearPendingDelay(at: frameStart)
-                        motions[index].slide.clearPendingDelay(at: frameStart)
+                    if sourceRows && !seeking {
+                        if takeover || hasIndependentExit { motions[index].y.clearPendingDelay(at: frameStart) }
+                        let forcePosition = familyThree && entering == index && selectedEvent && schedule?.kind != .append
+                        if let generation = motions[index].y.installBlossom(.init(target: rowY, wait: rowDelay,
+                            parameters: descriptor, duration: horizon, force: forcePosition),
+                            at: frameStart, revision: positionRevision, tolerance: 0.1) {
+                            installed.append((.position, generation))
+                        }
+                    } else {
+                        motions[index].y.setTarget(rowY, startTime: frameStart + delay, at: frameStart, revision: positionRevision)
                     }
-                    motions[index].y.setTarget(rowY, startTime: frameStart + delay, at: frameStart, revision: positionRevision)
-                    // The local background reveal shares the focus event; do not queue a second stagger.
                     motions[index].slide.setTarget(slide, startTime: frameStart, at: frameStart, revision: positionRevision)
                 }
-                // AMLL still uses zero scale delay. Blossom's 50ms scheduler
-                // belongs to this transform channel, independently of native Y.
-                motions[index].targetScales(main: mainScale, background: bgScale, at: frameStart, delay: scaleDelay)
+                if usesBlossomRowCommands {
+                    if takeover { motions[index].blossomScale.clearPendingDelay(at: frameStart) }
+                    if let generation = motions[index].blossomScale.installBlossom(.init(target: mainScale, wait: scaleDelay,
+                        parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.01) {
+                        installed.append((.scale, generation))
+                    }
+                    motions[index].blossomBackgroundScale.installBlossom(.init(target: bgScale, wait: rowDelay,
+                        parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.01)
+                } else {
+                    motions[index].targetScales(main: mainScale, background: bgScale, at: frameStart, delay: scaleDelay)
+                }
                 motions[index].yTransition.setPosition(rowY)
                 motions[index].slideTransition.setPosition(slide)
                 motions[index].mainScaleTransition.setPosition(mainScale)
@@ -1558,24 +1659,41 @@ struct AMLLFrameEngine {
             if browsing {
                 motions[index].blurTransition.setPosition(0)
             }
-            if let blossom, let schedule = blossomSchedule {
-                var changed: [LyricsBlossomSelectionSchedule.Channel] = []
-                if oldY != rowY { changed.append(.position) }
-                if oldScale != mainScale || oldBackgroundScale != bgScale { changed.append(.scale) }
+            if let blossom, let schedule {
                 if oldVisual != focused {
                     motions[index].mainLightUp.setFocused(focused, immediately: immediate || hardPosition,
                         variant: blossom.scale, timed: blossomTimedRows.contains(group.main))
-                    changed.append(.light)
                 }
-                if oldOpacity != motions[index].opacityTransition.target { changed.append(.opacity) }
-                for channel in changed {
-                    motions[index].blossomCommands[channel, default: 0] &+= 1
-                    // The command producer arms only target-list rows. A
-                    // direct layout has no transition to hold.
-                    if !immediatePosition, !seeking, schedule.selected.contains(index),
-                       (blossom.selectionFamily != 3 || schedule.entered.contains(index)),
-                       channel != .position || positionTargetChanged,
-                       let generation = motions[index].blossomCommands[channel] {
+                if sourceRows, blossomTimedRows.contains(group.main) {
+                    let visible = motions[index].opacity > 0.001
+                    let base = !visible ? 0 : (focused ? 0.30 : 0.175)
+                    let front = !visible ? 0 : (focused ? 0.85 : (blossom.cutsForegroundOnDeparture ? 0 : 0.175))
+                    if immediate || hardPosition || seeking {
+                        motions[index].blossomBase.setPosition(base, at: frameStart)
+                        motions[index].blossomFront.setPosition(front, at: frameStart)
+                    } else {
+                        if takeover {
+                            motions[index].blossomBase.clearPendingDelay(at: frameStart)
+                            motions[index].blossomFront.clearPendingDelay(at: frameStart)
+                        }
+                        if let generation = motions[index].blossomBase.installBlossom(.init(target: base, wait: rowDelay,
+                            parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.0002) {
+                            installed.append((.light, generation))
+                        }
+                        if blossom.cutsForegroundOnDeparture, !blossomProgressDragging, schedule.left.contains(index) {
+                            motions[index].blossomFront.setPosition(0, at: frameStart)
+                        } else if let generation = motions[index].blossomFront.installBlossom(.init(target: front, wait: rowDelay,
+                            parameters: descriptor, duration: horizon), at: frameStart, revision: positionRevision, tolerance: 0.0002) {
+                            installed.append((.opacity, generation))
+                        }
+                    }
+                }
+                let ticketRow = familyThree ? entering == index && schedule.kind != .append
+                    : selectedEvent && (schedule.selected.contains(index) || (hasIndependentExit && schedule.left.contains(index)))
+                if ticketRow, !immediatePosition, !seeking, !blossomProgressDragging, playing,
+                   !document.sourceBackgroundFlags[group.main] {
+                    for (channel, generation) in installed {
+                        motions[index].blossomCommands[channel] = generation
                         blossomSelector.installed(.init(row: index, channel: channel, generation: generation),
                             family: blossom.selectionFamily, kind: schedule.kind)
                     }

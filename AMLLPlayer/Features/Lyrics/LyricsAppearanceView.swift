@@ -2,22 +2,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 struct LyricsAppearanceView: View {
-    private func flowingAdjustment(_ title: LocalizedStringKey, key: WritableKeyPath<FlowingBackgroundConfiguration, Double>,
-                                   range: ClosedRange<Double>, step: Double, unit: String) -> some View {
-        let binding = Binding(get: { (preferences.configuration.flowingBackground ?? .init())[keyPath: key] }, set: { value in
-            var settings = preferences.configuration.flowingBackground ?? .init()
-            settings[keyPath: key] = value
-            preferences.configuration.flowingBackground = settings.validated()
-        })
-        return SettingsSliderRow(
-            title,
-            valueText: String(format: "%.2g %@", binding.wrappedValue, unit),
-            value: binding,
-            in: range,
-            step: step
-        )
-    }
-
     private func backgroundColorBinding(_ key: WritableKeyPath<LyricsRenderConfiguration, LyricsRenderConfiguration.BackgroundColor?>) -> Binding<Color> {
         Binding(get: { (preferences.configuration[keyPath: key] ?? .sourceDefault).swiftUIColor }, set: { color in
             var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
@@ -28,6 +12,7 @@ struct LyricsAppearanceView: View {
 
     @Bindable var preferences: LyricsRenderPreferences
     var coordinator: LyricsCoordinator? = nil
+    let model: AppModel
     @State private var confirmReset = false
     @State private var confirmClearArtwork = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -239,7 +224,7 @@ struct LyricsAppearanceView: View {
                         Text("Mesh 网格").tag(LyricsRenderConfiguration.BackgroundMode.mesh)
                         Text("Mesh网格（取色模式2）").tag(LyricsRenderConfiguration.BackgroundMode.meshColorMode2)
                         Text("Pixi 流动封面").tag(LyricsRenderConfiguration.BackgroundMode.pixi)
-                        Text("流动背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
+                        Text("Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
                         Text("纯色").tag(LyricsRenderConfiguration.BackgroundMode.solid)
                         Text("双色渐变").tag(LyricsRenderConfiguration.BackgroundMode.gradient)
                     }
@@ -261,15 +246,14 @@ struct LyricsAppearanceView: View {
                         )
                     } else if preferences.configuration.backgroundMode == .flowing {
                         SettingsDivider(inset: 16)
-                        flowingAdjustment("旋转速度", key: \.rotationSpeed, range: 0 ... 6, step: 0.25, unit: String(localized: "°/秒"))
-                        SettingsDivider(inset: 16)
-                        flowingAdjustment("扭曲强度", key: \.distortion, range: 0 ... 8, step: 0.5, unit: "%")
-                        SettingsDivider(inset: 16)
-                        flowingAdjustment("高斯模糊程度", key: \.blur, range: 0 ... 80, step: 5, unit: "pt")
-                        SettingsDivider()
-                        SettingsTextButton(title: "恢复流动背景默认值", icon: "arrow.counterclockwise", iconColor: MusicProductStyle.accent, inGroup: true) {
-                            preferences.configuration.flowingBackground = .init()
+                        NavigationLink {
+                            AppleBackgroundSettings(model: model)
+                                .toolbar(.visible, for: .navigationBar)
+                        } label: {
+                            SettingsRowLabel(title: "调节 Apple Music 背景", icon: "slider.horizontal.3",
+                                             iconColor: MusicProductStyle.accent, navigates: true)
                         }
+                        .buttonStyle(SettingsRowButtonStyle())
                     } else if preferences.configuration.backgroundMode != .pixi {
                         SettingsDivider(inset: 16)
                         ColorPicker("背景颜色", selection: backgroundColorBinding(\.backgroundColor), supportsOpacity: false)

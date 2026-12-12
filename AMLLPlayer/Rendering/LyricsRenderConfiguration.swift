@@ -126,6 +126,11 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
     var backgroundBlur: Double = 40
     var backgroundMode: BackgroundMode?
     var flowingBackground: FlowingBackgroundConfiguration?
+    var appleMusicBackground: AppleMusicBackgroundConfiguration?
+    var appleBackdrop: AppleMusicBackgroundConfiguration {
+        get { appleMusicBackground ?? .init() }
+        set { appleMusicBackground = newValue.validated() }
+    }
     var backgroundColor: BackgroundColor?
     var backgroundGradientEnd: BackgroundColor?
     // Optional additions retain decoding compatibility with installed v2 preferences.
@@ -236,6 +241,7 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
         }
         copy.backgroundBlur = backgroundBlur.isFinite ? min(80, max(0, backgroundBlur)) : 40
         copy.flowingBackground = flowingBackground?.validated()
+        copy.appleMusicBackground = appleMusicBackground?.validated()
         copy.horizontalPadding = horizontalPadding.map { $0.isFinite ? min(60, max(12, $0)) : 20 }
         copy.paragraphSpacing = paragraphSpacing.map { $0.isFinite ? min(60, max(0, $0)) : 0 }
         copy.auxiliaryScale = auxiliaryScale.map { $0.isFinite ? min(1, max(0.3, $0)) : 0.5 }

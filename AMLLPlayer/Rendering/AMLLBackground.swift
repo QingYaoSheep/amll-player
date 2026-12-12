@@ -9,6 +9,10 @@ struct AMLLBackground: View {
     var color: LyricsRenderConfiguration.BackgroundColor = .sourceDefault
     var gradientEnd: LyricsRenderConfiguration.BackgroundColor = .sourceDefault
     var flowing: FlowingBackgroundConfiguration = .init()
+    var apple: AppleMusicBackgroundConfiguration = .init()
+    var lyricsVisible = true
+    var playing = false
+    var netEase = false
     var dimming: Double = 0
     /// Allow ordinary lyric Plus Lighter to include the Mesh surface. Pixel
     /// output remains opaque; immersive backgrounds retain their existing path.
@@ -23,6 +27,12 @@ struct AMLLBackground: View {
         var value = flowing
         if suppressBlur { value.blur = 0 }
         return value
+    }
+
+    private var effectiveApple: AppleMusicBackgroundConfiguration {
+        var result = apple
+        if suppressBlur { result.blur = 0 }
+        return result
     }
 
     var body: some View {
@@ -45,9 +55,8 @@ struct AMLLBackground: View {
                                    preferredFramesPerSecond: preferredFramesPerSecond)
             }
             if mode == .flowing {
-                AMLLFlowingBackground(artworkURL: artworkURL, active: active && mode == .flowing,
-                    configuration: effectiveFlowingConfiguration, suppressBlur: suppressBlur,
-                    preferredFramesPerSecond: preferredFramesPerSecond)
+                AppleMusicBackground(url: artworkURL, active: active, settings: effectiveApple,
+                                     lyrics: lyricsVisible, playing: playing, netEase: netEase)
             }
         }
         .overlay { Color.black.opacity(dimming) }

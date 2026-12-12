@@ -569,7 +569,8 @@ struct AMLLLyricsPlayer: View {
             blur: configuration.backgroundBlur, mode: configuration.backgroundMode ?? .mesh,
             color: configuration.backgroundColor ?? .sourceDefault,
             gradientEnd: configuration.backgroundGradientEnd ?? .sourceDefault,
-            flowing: configuration.flowingBackground ?? .init(), dimming: 0,
+            apple: configuration.appleBackdrop, lyricsVisible: configuration.showLyrics,
+            playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease, dimming: 0,
             meshForegroundBlending: meshForegroundBlending,
             preferredFramesPerSecond: preferredFramesPerSecond)
     }

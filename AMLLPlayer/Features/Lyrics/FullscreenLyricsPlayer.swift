@@ -89,9 +89,20 @@ struct FullscreenLyricsPlayer: View {
                         informationTextBottom: immersiveInformationTextBottom,
                         artworkAdjustment: artworkDebug.configuration[.video]) : nil
                 ZStack {
-                    AlbumArtworkBackground(url: model.playbackSnapshot?.item?.artworkURL,
-                                           blur: configuration.backgroundBlur)
-                        .opacity(layout == nil ? 1 : 0)
+                    if configuration.backgroundMode == .flowing {
+                        if layout == nil {
+                            AppleMusicBackground(url: model.playbackSnapshot?.item?.artworkURL,
+                                active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
+                                settings: configuration.appleBackdrop, lyrics: configuration.showLyrics,
+                                playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease)
+                                .overlay(Color.black.opacity(configuration.backgroundDimming ?? 0.16))
+                                .allowsHitTesting(false)
+                        }
+                    } else {
+                        AlbumArtworkBackground(url: model.playbackSnapshot?.item?.artworkURL,
+                                               blur: configuration.backgroundBlur)
+                            .opacity(layout == nil ? 1 : 0)
+                    }
                     if let item = model.playbackSnapshot?.item {
                         ImmersiveLyricsArtworkBackdrop(model: model, item: item, layout: layout, viewport: geometry.size,
                             active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,

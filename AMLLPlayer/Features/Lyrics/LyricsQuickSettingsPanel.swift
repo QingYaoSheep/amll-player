@@ -7,7 +7,7 @@ import UIKit
 final class LyricsQuickSettingsPresentation {
     static let motionAnimation = Animation.spring(response: 0.28, dampingFraction: 0.92)
     enum Destination: String, Identifiable {
-        case devices, queue, listeningRoom, lyricsSearch, appearance, lyricsSources
+        case devices, queue, listeningRoom, lyricsSearch, appearance, lyricsSources, appleBackground
         var id: String { rawValue }
     }
 
@@ -19,7 +19,7 @@ final class LyricsQuickSettingsPresentation {
     @ObservationIgnored private var revision = 0
 
     var suspendsPage: Bool {
-        isPresented && (destination == .devices || destination == .lyricsSearch)
+        isPresented && (destination == .devices || destination == .lyricsSearch || destination == .appleBackground)
     }
 
     func open(reduceMotion: Bool) {
@@ -325,8 +325,11 @@ struct LyricsQuickSettingsPanel: View {
             LyricsSearchView(coordinator: model.lyrics)
         case .appearance:
             NavigationStack {
-                LyricsAppearanceView(preferences: model.renderPreferences, coordinator: model.lyrics)
+                LyricsAppearanceView(preferences: model.renderPreferences, coordinator: model.lyrics, model: model)
             }
+        case .appleBackground:
+            AppleBackgroundSettings(model: model, embedded: true)
+                .lyricsQuickSettingsDestination("Apple Music 背景")
         case .lyricsSources:
             NavigationStack { LyricsSettingsView(coordinator: model.lyrics) }
         }
@@ -474,15 +477,46 @@ struct LyricsQuickSettingsPanel: View {
                     Text("Mesh 网格").tag(LyricsRenderConfiguration.BackgroundMode.mesh)
                     Text("Mesh网格（取色模式2）").tag(LyricsRenderConfiguration.BackgroundMode.meshColorMode2)
                     Text("Pixi 流动封面").tag(LyricsRenderConfiguration.BackgroundMode.pixi)
-                    Text("流动背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
+                    Text("Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
                     Text("纯色").tag(LyricsRenderConfiguration.BackgroundMode.solid)
                     Text("双色渐变").tag(LyricsRenderConfiguration.BackgroundMode.gradient)
                 }
                 .modifier(QuickSettingsCardPickerRow(title: "quickSettings.background", symbol: "paintbrush", accent: MusicProductStyle.accent))
                 .accessibilityIdentifier("quickSettingsBackground")
                 .accessibilityValue(Text(backgroundTitle))
+                if configuration.backgroundMode == .flowing {
+                    quickBackground
+                }
             }
         }
+    }
+
+    private var quickBackground: some View {
+        let settings = Binding<AppleMusicBackgroundConfiguration>(
+            get: { model.renderPreferences.configuration.appleBackdrop },
+            set: { model.renderPreferences.configuration.appleBackdrop = $0 })
+        return VStack(spacing: 10) {
+            QuickSettingsDivider(inset: 58)
+            Toggle("跟随音乐律动", isOn: settings.enabled.hapticSelection())
+                .padding(.horizontal, 16)
+                .foregroundStyle(.white)
+            quickSlider("律动强度", settings.strength, 1).disabled(!settings.wrappedValue.enabled)
+            quickSlider("背景流速", settings.speed, 3)
+            quickSlider("模糊程度", settings.blur, 2)
+            Button {
+                AppHaptics.shared.play(.controlTap)
+                presentation.show(.appleBackground, reduceMotion: reduceMotion)
+            } label: {
+                QuickSettingsCardRow(title: "更多背景设置", symbol: "slider.horizontal.3")
+            }
+            .buttonStyle(QuickSettingsRowButtonStyle())
+        }
+    }
+
+    private func quickSlider(_ title: LocalizedStringKey, _ value: Binding<Double>, _ upper: Double) -> some View {
+        QuickSettingsControlSlider(value: value, range: 0...upper, step: 0.05, label: title,
+                                   formattedValue: String(format: "%.0f%%", value.wrappedValue * 100))
+            .padding(.horizontal, 16)
     }
 
     private var playback: some View {
@@ -911,7 +945,7 @@ struct LyricsQuickSettingsPanel: View {
         case .mesh: String(localized: "Mesh 网格")
         case .meshColorMode2: String(localized: "Mesh网格（取色模式2）")
         case .pixi: String(localized: "Pixi 流动封面")
-        case .flowing: String(localized: "流动背景")
+        case .flowing: String(localized: "Apple Music 背景")
         case .solid: String(localized: "纯色")
         case .gradient: String(localized: "双色渐变")
         }

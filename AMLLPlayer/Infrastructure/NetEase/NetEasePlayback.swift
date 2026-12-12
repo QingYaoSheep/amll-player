@@ -170,7 +170,7 @@ struct NetEaseQueueState: Codable, Sendable {
         player.pause(); save(); removeCommands(); MusicAudioSession.releasePlayback()
         timer?.cancel(); timer = nil; itemObservation?.invalidate(); itemObservation = nil
         observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
-        player.replaceCurrentItem(with: nil); lastSeekConfirmation = nil; resourceGeneration = UUID()
+        ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil); lastSeekConfirmation = nil; resourceGeneration = UUID()
         artworkTask?.cancel(); artworkTask = nil; artworkURL = nil; nowArtwork = nil
         publish()
     }
@@ -239,6 +239,7 @@ struct NetEaseQueueState: Codable, Sendable {
         guard request.target.isFinite, request.target >= 0, let entry = currentEntry,
               entry.item.uri == request.trackURI, let item = player.currentItem else { throw MusicServiceError.noPlayback }
         cancelSeek()
+        ArtworkAudio.shared.reset()
         let epoch = generation, resource = resourceGeneration
         let value = duration > 0 ? min(request.target, duration) : request.target
         let waiter = NativeSeekAwaiter()
@@ -378,7 +379,7 @@ struct NetEaseQueueState: Codable, Sendable {
         let currentIndex = queue.entries.firstIndex { $0.id == queue.currentID }
         let removesCurrent = currentIndex.map { removing.contains($0) } ?? false
         if removesCurrent {
-            generation = UUID(); cancelSeek(); intentPlaying = false; player.pause(); player.replaceCurrentItem(with: nil)
+            generation = UUID(); cancelSeek(); intentPlaying = false; player.pause(); ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil)
             itemObservation?.invalidate(); itemObservation = nil; queue.position = 0
             lastSeekConfirmation = nil; resourceGeneration = UUID()
             removeCommands(); MusicAudioSession.releasePlayback()
@@ -462,7 +463,7 @@ struct NetEaseQueueState: Codable, Sendable {
     func exitPersonalFM() {
         guard let record = radio else { cancelRadioWork(); return }
         cancelRadioWork(); generation = UUID(); cancelSeek(); intentPlaying = false; player.pause()
-        player.replaceCurrentItem(with: nil); itemObservation?.invalidate(); itemObservation = nil
+        ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil); itemObservation?.invalidate(); itemObservation = nil
         removeCommands(); MusicAudioSession.releasePlayback()
         queue = record.ordinary; radio = nil; radioFailure = nil; failure = nil; actualQuality = ""
         lastSeekConfirmation = nil; resourceGeneration = UUID(); revision &+= 1
@@ -558,7 +559,7 @@ struct NetEaseQueueState: Codable, Sendable {
                              autoplay: Bool = true) async throws {
         guard selected, let entry = currentEntry else { throw MusicServiceError.noPlayback }
         generation = UUID(); cancelSeek(); let epoch = generation; let context = session.currentState.contextID
-        intentPlaying = false; player.pause(); player.replaceCurrentItem(with: nil)
+        intentPlaying = false; player.pause(); ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil)
         if resetRetries { reloads = 0 }
         queue.position = requested; actualQuality = ""; failure = nil; stallSeconds = 0; publish()
         do {
@@ -575,6 +576,7 @@ struct NetEaseQueueState: Codable, Sendable {
                                                     ? source.url.pathExtension.lowercased() : "unknown")
             itemObservation?.invalidate()
             player.replaceCurrentItem(with: item)
+            ArtworkAudio.shared.bind(item)
             itemObservation = item.observe(\.status, options: [.new]) { @Sendable [weak self, weak item] _, _ in
                 Task { @MainActor in
                     guard let self, let item, self.selected, self.intentPlaying, self.player.currentItem === item else { return }
@@ -1037,7 +1039,7 @@ extension NetEasePlayback {
         cancelSeek()
         intentPlaying = false
         player.pause()
-        player.replaceCurrentItem(with: nil)
+        ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil)
         itemObservation?.invalidate()
         itemObservation = nil
         lastSeekConfirmation = nil

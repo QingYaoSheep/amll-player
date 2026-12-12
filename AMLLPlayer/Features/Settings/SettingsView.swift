@@ -46,7 +46,7 @@ struct SettingsView: View {
                     SettingsDivider()
 
                     NavigationLink {
-                        LyricsAppearanceView(preferences: model.renderPreferences, coordinator: model.lyrics)
+                        LyricsAppearanceView(preferences: model.renderPreferences, coordinator: model.lyrics, model: model)
                     } label: {
                         SettingsRowLabel(
                             title: "歌词与外观",

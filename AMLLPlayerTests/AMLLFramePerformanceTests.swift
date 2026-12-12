@@ -3,12 +3,18 @@ import XCTest
 @testable import AMLLPlayer
 
 final class AMLLFramePerformanceTests: XCTestCase {
+    private func spacedLines() -> [LyricLine] {
+        var result: [LyricLine] = []
+        for index in 0..<500 {
+            let start = Double(index) * 10.0
+            result.append(LyricLine(id: String(index), text: "A", start: start, end: start + 2.0))
+        }
+        return result
+    }
+
     @MainActor
     func testDocumentIndexPreservesBothClocksAcrossInterludes() throws {
-        let lines = (0..<500).map { i in
-            LyricLine(id: String(i), text: "A", start: Double(i * 10), end: Double(i * 10 + 2),
-                      words: [], precision: .word)
-        }
+        let lines = spacedLines()
         let index = BlossomDocumentIndex(AMLLDisplayDocument(lines: lines, blossom: true))
         XCTAssertEqual(index.ordinary.count, 999)
         for records in [index.ordinary, index.associated] {
@@ -47,10 +53,7 @@ final class AMLLFramePerformanceTests: XCTestCase {
 
     @MainActor
     func testLayoutLookupMatchesRepeatedScan() {
-        let lines = (0..<500).map { i in
-            LyricLine(id: String(i), text: "A", start: Double(i * 10), end: Double(i * 10 + 2),
-                      words: [], precision: .word)
-        }
+        let lines = spacedLines()
         let document = AMLLDisplayDocument(lines: lines, blossom: true)
         let index = BlossomDocumentIndex(document)
         let records = index.associated

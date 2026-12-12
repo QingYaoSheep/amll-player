@@ -73,7 +73,8 @@ final class AppleBackgroundTests: XCTestCase {
     @MainActor func testMetalEdgeCoverageAndGreyscale() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
         let renderer = try XCTUnwrap(AppleBackgroundRenderer())
-        let cover = Array(repeating: [UInt8(212),100,65,255],count: 128*128).flatMap { $0 }
+        let pixel: [UInt8] = [212, 100, 65, 255]
+        let cover = Array(repeating: pixel, count: 128 * 128).flatMap { $0 }
         renderer.install(cover,black: 0.35)
         var settings = AppleMusicBackgroundConfiguration()
         settings.saturation = 0

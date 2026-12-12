@@ -125,7 +125,8 @@ final class LyricsCoordinator {
             // App Remote may omit ISRC after a Web API sample. Preserve known metadata.
             let enriched = track?.isrc == nil && next?.isrc != nil
             if var next {
-                next.isrc = next.isrc ?? track?.isrc; track = next
+                next.isrc = next.isrc ?? track?.isrc
+                if track != next { track = next }
             }
             if enriched, selection.candidate == nil, isLoading {
                 reload(force: true)

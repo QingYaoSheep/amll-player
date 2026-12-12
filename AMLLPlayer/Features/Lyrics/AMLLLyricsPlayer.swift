@@ -59,11 +59,11 @@ struct AMLLLyricsPlayer: View {
             let drag = dismissalTransform(height: geometry.size.height)
             let lyricLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom)
             let canvasLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom, retainingHidden: true)
-            let immersive = lyricLayout != nil || (model.playbackSnapshot?.item.map { mountsImmersiveArtwork($0, size: geometry.size) } ?? false)
+            let immersive = lyricLayout != nil || (model.playbackItem.map { mountsImmersiveArtwork($0, size: geometry.size) } ?? false)
             ZStack {
                 ZStack {
                     Color(white: 0.08)
-                    if let item = model.playbackSnapshot?.item {
+                    if let item = model.playbackItem {
                         mediaBackdrop(item, layout: lyricLayout, immersive: immersive, size: geometry.size, metrics: metrics, tabletCover: tabletLayout?.cover)
                     }
                 }
@@ -116,10 +116,10 @@ struct AMLLLyricsPlayer: View {
         .modifier(LyricsQuickSettingsPresenter(model: model, presentation: quickSettings))
         .sheet(isPresented: $search) { LyricsSearchView(coordinator: model.lyrics) }
         .sheet(isPresented: $devices) { DevicePickerView(model: model) }
-        .onChange(of: model.playbackSnapshot?.item?.uri) { browsing = false }
+        .onChange(of: model.playbackItem?.uri) { browsing = false }
         .task(id: artworkRequestKey) { await loadAnimatedArtwork() }
         .task(id: stillArtworkRequestKey) {
-            await stillArtwork.load(stillArtworkRequestKey == nil ? nil : model.playbackSnapshot?.item?.artworkURL)
+            await stillArtwork.load(stillArtworkRequestKey == nil ? nil : model.playbackItem?.artworkURL)
         }
         .alert("error.title", isPresented: Binding(get: { model.presentedError != nil }, set: {
             if !$0 {
@@ -425,12 +425,12 @@ struct AMLLLyricsPlayer: View {
     }
 
     private var stillArtworkRequestKey: String? {
-        guard let item = model.playbackSnapshot?.item else { return nil }
+        guard let item = model.playbackItem else { return nil }
         return item.uri + "|" + (item.artworkURL?.absoluteString ?? "")
     }
 
     private var currentStillFrame: ImmersiveStillFrame? {
-        stillArtwork.frame(for: model.playbackSnapshot?.item?.artworkURL)
+        stillArtwork.frame(for: model.playbackItem?.artworkURL)
     }
 
     private func immersiveLyricsLayout(size: CGSize, bottomInset: CGFloat, retainingHidden: Bool = false) -> ImmersiveLyricsLayout? {
@@ -451,7 +451,7 @@ struct AMLLLyricsPlayer: View {
     private var immersiveLyricsHasVideo: Bool {
         configuration.animatedArtwork?.enabled == true && !reduceMotion
             && artworkNetwork.permits(allowCellular: configuration.animatedArtwork?.allowCellular ?? false)
-            && artworkLoader.trackID == model.playbackSnapshot?.item?.uri && artworkLoader.playbackURL != nil
+            && artworkLoader.trackID == model.playbackItem?.uri && artworkLoader.playbackURL != nil
     }
 
     private func mountsImmersiveArtwork(_ item: PlaybackItem, size: CGSize) -> Bool {
@@ -479,7 +479,7 @@ struct AMLLLyricsPlayer: View {
     private var showsInlineVideo: Bool {
         AMLLArtworkDisplayPolicy.mountsSquare(enabled: configuration.animatedArtwork?.enabled == true,
             reduceMotion: reduceMotion, staticLyricsCover: phoneLyricsUsesStaticArtwork, kind: artworkLoader.kind,
-            currentTrack: artworkLoader.trackID == model.playbackSnapshot?.item?.uri, hasURL: artworkLoader.playbackURL != nil)
+            currentTrack: artworkLoader.trackID == model.playbackItem?.uri, hasURL: artworkLoader.playbackURL != nil)
     }
 
     private func pageMetrics(size: CGSize, roomIsActive: Bool, roomSafeTop: CGFloat) -> AppleMusicLyricsLayoutMetrics {
@@ -537,7 +537,7 @@ struct AMLLLyricsPlayer: View {
         let url = artworkLoader.playbackURL!
         let token = artworkLoader.requestToken
         return AnimatedArtwork(url: url,
-                               active: scenePhase == .active && !search && !devices && !quickSettings.suspendsPage && model.playbackSnapshot?.isPlaying == true,
+                               active: scenePhase == .active && !search && !devices && !quickSettings.suspendsPage && model.playbackActive,
                                allowCellular: configuration.animatedArtwork?.allowCellular ?? false,
                                onFailure: { url, error in artworkLoader.playbackFailed(trackID: item.uri, url: url, error: error, token: token) },
                                onState: { url, state in artworkLoader.playbackChanged(token: token, url: url, state: state) },
@@ -547,13 +547,13 @@ struct AMLLLyricsPlayer: View {
     }
 
     private func artworkBackground(meshForegroundBlending: Bool = false, preferredFramesPerSecond: Int? = nil) -> AMLLBackground {
-        AMLLBackground(artworkURL: model.playbackSnapshot?.item?.artworkURL,
+        AMLLBackground(artworkURL: model.playbackItem?.artworkURL,
             active: scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
             blur: configuration.backgroundBlur, mode: configuration.backgroundMode ?? .mesh,
             color: configuration.backgroundColor ?? .sourceDefault,
             gradientEnd: configuration.backgroundGradientEnd ?? .sourceDefault,
             apple: configuration.appleBackdrop, lyricsVisible: configuration.showLyrics,
-            playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease, dimming: 0,
+            playing: model.playbackActive, netEase: model.selectedMusicService == .netease, dimming: 0,
             meshForegroundBlending: meshForegroundBlending,
             preferredFramesPerSecond: preferredFramesPerSecond)
     }
@@ -569,7 +569,7 @@ struct AMLLLyricsPlayer: View {
 
     private var artworkRequestKey: String {
         let settings = configuration.animatedArtwork ?? .init()
-        return [model.playbackSnapshot?.item?.uri ?? "", String(settings.enabled), String(settings.allowCellular),
+        return [model.playbackItem?.uri ?? "", String(settings.enabled), String(settings.allowCellular),
                 (settings.presentation ?? .square).rawValue, String(artworkPortraitViewport), String(reduceMotion),
                 String(usesImmersiveLyrics),
                 String(artworkNetwork.permits(allowCellular: settings.allowCellular)),
@@ -581,7 +581,7 @@ struct AMLLLyricsPlayer: View {
         let settings = configuration.animatedArtwork ?? .init()
         guard settings.enabled, !reduceMotion,
               artworkNetwork.permits(allowCellular: settings.allowCellular),
-              let item = model.playbackSnapshot?.item else { artworkLoader.reset(); return }
+              let item = model.playbackItem else { artworkLoader.reset(); return }
         await artworkLoader.loadForLyrics(item: item, coordinator: model.lyrics, settings: settings,
             prefersPortrait: (settings.presentation == .immersive || usesImmersiveLyrics) && artworkPortraitViewport)
     }

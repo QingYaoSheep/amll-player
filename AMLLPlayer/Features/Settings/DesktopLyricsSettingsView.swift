@@ -11,7 +11,7 @@ struct DesktopLyricsSettingsView: View {
         return SettingsPage {
             SettingsSection("desktopLyrics.preview") {
                 DesktopLyricsPreview(configuration: model.renderPreferences.configuration, settings: settings,
-                                     artworkURL: model.playbackSnapshot?.item?.artworkURL)
+                                     artworkURL: model.playbackItem?.artworkURL)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                     .accessibilityLabel(Text("desktopLyrics.preview"))
                     .accessibilityIdentifier("desktopLyricsPreview")

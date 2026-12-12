@@ -44,7 +44,15 @@ final class AppModel {
     }
 
     private(set) var sessionState: SpotifySessionState
-    private(set) var playbackSnapshot: PlaybackSnapshot?
+    private(set) var playbackSnapshot: PlaybackSnapshot? {
+        didSet {
+            if playbackItem != playbackSnapshot?.item { playbackItem = playbackSnapshot?.item }
+            let playing = playbackSnapshot?.isPlaying == true
+            if playbackActive != playing { playbackActive = playing }
+        }
+    }
+    private(set) var playbackItem: PlaybackItem?
+    private(set) var playbackActive = false
     /// Monotonic lyric-time anchor revision. Renderer input uses this instead
     /// of guessing a seek from a normal playback snapshot correction.
     @ObservationIgnored private var lyricsProgressDraft: (track: String, time: Double)?

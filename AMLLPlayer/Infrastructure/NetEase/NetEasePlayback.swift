@@ -6,6 +6,13 @@ import SwiftUI
 struct NetEaseQueueEntry: Identifiable, Codable, Equatable, Sendable {
     var id = UUID()
     var item: MusicCatalogItem
+
+    var snapshotItem: PlaybackItem {
+        PlaybackItem(id: item.spotifyID, uri: item.uri ?? "", title: item.name,
+                     artists: item.track?.artists.map(\.name) ?? [], albumTitle: item.track?.album?.name,
+                     artworkURL: item.artworkURL, duration: Double(item.track?.durationMS ?? 0) / 1000,
+                     isEpisode: false, isAdvertisement: false, service: .netease, catalogID: item.spotifyID)
+    }
 }
 struct NetEaseQueueState: Codable, Sendable {
     var entries: [NetEaseQueueEntry] = []
@@ -63,6 +70,9 @@ struct NetEaseQueueState: Codable, Sendable {
     @ObservationIgnored private var player: AVPlayer
     @ObservationIgnored private let makeItem: (URL) -> AVPlayerItem
     @ObservationIgnored private var timer: Task<Void, Never>?
+    @ObservationIgnored private var restoreTask: Task<Void, Never>?
+    @ObservationIgnored private var deferredModes: (Bool, MusicRepeatMode)?
+    @ObservationIgnored private var restoreRevision = UUID()
     @ObservationIgnored private var queueSaveTask: Task<Void, Never>?
     @ObservationIgnored private var itemObservation: NSKeyValueObservation?
     @ObservationIgnored nonisolated(unsafe) private var observers: [NSObjectProtocol] = []
@@ -86,7 +96,16 @@ struct NetEaseQueueState: Codable, Sendable {
     @ObservationIgnored private var lastPosition = 0.0
     @ObservationIgnored private var stallSeconds = 0
     @ObservationIgnored private var resumeAfterInterruption = false
-    var currentEntry: NetEaseQueueEntry? { queue.entries.first { $0.id == queue.currentID } }
+    @ObservationIgnored private var currentIndexHint = 0
+    var currentEntry: NetEaseQueueEntry? {
+        guard let id = queue.currentID else { return nil }
+        if queue.entries.indices.contains(currentIndexHint), queue.entries[currentIndexHint].id == id {
+            return queue.entries[currentIndexHint]
+        }
+        guard let index = queue.entries.firstIndex(where: { $0.id == id }) else { return nil }
+        currentIndexHint = index
+        return queue.entries[index]
+    }
     var displayedEntries: [NetEaseQueueEntry] {
         guard queue.shuffle, let order = queue.shuffleOrder else { return queue.entries }
         let entries = Dictionary(queue.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
@@ -102,7 +121,7 @@ struct NetEaseQueueState: Codable, Sendable {
         playbackSnapshots = s.stream; continuation = s.continuation
     }
     deinit {
-        timer?.cancel(); queueSaveTask?.cancel(); radioTask?.cancel(); artworkTask?.cancel(); itemObservation?.invalidate()
+        timer?.cancel(); restoreTask?.cancel(); queueSaveTask?.cancel(); radioTask?.cancel(); artworkTask?.cancel(); itemObservation?.invalidate()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         roomPolling?.cancel(); roomSync?.cancel(); roomMessageRead?.cancel(); continuation.finish()
     }
@@ -110,25 +129,49 @@ struct NetEaseQueueState: Codable, Sendable {
         let next = session.profile?.id
         guard account != next else { return }
         deselect(); queue = .init(); radio = nil; account = next; failure = nil; actualQuality = ""
-        if let next, defaults === UserDefaults.standard,
-           let url = Self.queueFileURL(account: next),
-           let data = try? Data(contentsOf: url),
-           let saved = try? JSONDecoder().decode(NetEaseQueueState.self, from: data), saved.entries.count <= 10000 {
-            queue = saved
-        } else if let next, let data = defaults.data(forKey: "netease.queue.v1." + next),
-                  let saved = try? JSONDecoder().decode(NetEaseQueueState.self, from: data), saved.entries.count <= 10000 {
-            queue = saved
+        cancelRestore()
+        guard let next else { return }
+        guard defaults === UserDefaults.standard else {
+            let saved = NetEaseQueueStore.read(next, defaults: defaults, includeFile: false)
+            radio = saved.radio
+            queue = saved.queue
+            return
         }
-        if let next, let data = defaults.data(forKey: "netease.radio.v1." + next),
-           let saved = try? JSONDecoder().decode(NetEaseRadioState.self, from: data), saved.isValid {
-            radio = saved; queue = saved.radio
+        let revision = restoreRevision
+        restoreTask = Task { [weak self] in
+            let saved = await Task.detached(priority: .userInitiated) {
+                NetEaseQueueStore.read(next, defaults: .standard, includeFile: true)
+            }.value
+            guard !Task.isCancelled, let self, account == next, restoreRevision == revision else { return }
+            restoreTask = nil
+            guard queue.entries.isEmpty, radio == nil, !isListeningTogether else { return }
+            radio = saved.radio
+            queue = saved.queue
+            if let modes = deferredModes {
+                deferredModes = nil
+                restorePlaybackModes(shuffle: modes.0, repeatMode: modes.1)
+            }
+            if selected { publish(); resumeStoredRoom() }
         }
+    }
+    private func cancelRestore() {
+        deferredModes = nil
+        restoreRevision = UUID()
+        restoreTask?.cancel()
+        restoreTask = nil
+    }
+    private func awaitQueue() async throws {
+        guard let task = restoreTask else { return }
+        let revision = restoreRevision
+        let epoch = generation
+        await task.value
+        guard revision == restoreRevision, epoch == generation, !Task.isCancelled else { throw CancellationError() }
     }
     func start() {
         accountChanged(); selected = true
         guard timer == nil else { return }
         installNotifications()
-        resumeStoredRoom()
+        if restoreTask == nil { resumeStoredRoom() }
         timer = Task { [weak self] in
             var lastPublishedState: (Bool, UUID?, Double)?
             while !Task.isCancelled {
@@ -182,8 +225,9 @@ struct NetEaseQueueState: Codable, Sendable {
         }
     }
     func enterBackground() { save() } // Audio continues; snapshots also serve lock-screen metadata.
-    func refresh() async throws { publish() }
+    func refresh() async throws { try await awaitQueue(); publish() }
     func play() async throws {
+        try await awaitQueue()
         if let room = listeningRoom {
             if room.kind == .duet {
                 try await sendRoomControl { room in
@@ -200,6 +244,7 @@ struct NetEaseQueueState: Codable, Sendable {
         else { try activate(); intentPlaying = true; player.play(); publish(); scheduleRadioRefill() }
     }
     func pause() async throws {
+        try await awaitQueue()
         if let room = listeningRoom {
             if room.kind == .duet {
                 try await sendRoomControl { room in
@@ -217,12 +262,14 @@ struct NetEaseQueueState: Codable, Sendable {
         return AVPlayerItem(asset: asset)
     }
     func seek(to target: TimeInterval) async throws {
+        try await awaitQueue()
         let request = PlaybackSeekRequest(id: UUID(), service: .netease, sourceGeneration: generation,
                                           trackURI: currentEntry?.item.uri ?? "", target: target, entry: .remote,
                                           requestedAt: ProcessInfo.processInfo.systemUptime)
         _ = try await seek(request)
     }
     func seek(_ request: PlaybackSeekRequest) async throws -> PlaybackSeekResult {
+        try await awaitQueue()
         if listeningRoom != nil {
             guard roomRestrictions.canSeek, request.trackURI == currentEntry?.item.uri,
                   request.target.isFinite, request.target >= 0 else { throw NetEaseRoomError.controlsUnavailable }
@@ -291,14 +338,17 @@ struct NetEaseQueueState: Codable, Sendable {
         player.currentItem?.cancelPendingSeeks()
     }
     func skipNext() async throws {
+        try await awaitQueue()
         if isListeningTogether { try await skipRoom(forward: true) }
         else { try await advance(forward: true, automatic: false) }
     }
     func skipPrevious() async throws {
+        try await awaitQueue()
         if isListeningTogether { try await skipRoom(forward: false); return }
         if position > 3 { try await seek(to: 0) } else { try await advance(forward: false, automatic: false) }
     }
     func play(item: MusicCatalogItem, context: MusicResourceID?, position: Int?) async throws {
+        try await awaitQueue()
         if isListeningTogether { try await recommendRoomSong(item); return }
         guard selected, item.service == .netease, let resource = context ?? item.resource else { throw CancellationError() }
         let epoch = generation, accountToken = session.currentState.contextID
@@ -313,6 +363,7 @@ struct NetEaseQueueState: Codable, Sendable {
         try await loadCurrent(position: 0, resetRetries: true)
     }
     func playShuffled(_ item: MusicCatalogItem) async throws {
+        try await awaitQueue()
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
         guard selected, item.service == .netease, let resource = item.resource else { throw CancellationError() }
         let epoch = generation, context = session.currentState.contextID
@@ -326,17 +377,23 @@ struct NetEaseQueueState: Codable, Sendable {
         try await loadCurrent(position: 0, resetRetries: true)
     }
     func setShuffle(_ enabled: Bool) async throws {
+        try await awaitQueue()
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
         guard !isPersonalFM else { throw NetEaseRadioError.modesUnavailable }
         queue.shuffle = enabled; rebuildShuffleOrder(); save(); publish()
     }
     func setRepeat(_ mode: MusicRepeatMode) async throws {
+        try await awaitQueue()
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
         guard !isPersonalFM else { throw NetEaseRadioError.modesUnavailable }
         queue.repeatMode = mode; save(); publish()
     }
 
     func restorePlaybackModes(shuffle: Bool, repeatMode: MusicRepeatMode) {
+        if restoreTask != nil {
+            deferredModes = (shuffle, repeatMode)
+            return
+        }
         if var ordinary = ordinaryBeforeRoom {
             ordinary.shuffle = shuffle
             ordinary.repeatMode = repeatMode
@@ -358,6 +415,7 @@ struct NetEaseQueueState: Codable, Sendable {
         publish()
     }
     func enqueue(_ item: MusicCatalogItem, next: Bool) async throws {
+        try await awaitQueue()
         if isListeningTogether { try await recommendRoomSong(item); return }
         guard !isPersonalFM else { throw NetEaseRadioError.modesUnavailable }
         guard item.service == .netease, item.kind == .track else { throw MusicServiceError.unsupportedOperation }
@@ -401,6 +459,7 @@ struct NetEaseQueueState: Codable, Sendable {
         save(); publish()
     }
     func selectEntry(_ id: UUID) async throws {
+        try await awaitQueue()
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
         guard queue.entries.contains(where: { $0.id == id }), selected else { throw CancellationError() }
         queue.currentID = id
@@ -408,11 +467,11 @@ struct NetEaseQueueState: Codable, Sendable {
         try await loadCurrent(position: 0, resetRetries: true)
     }
     func clearAccount() {
-        let old = account; deselect(); queue = .init(); radio = nil; account = nil
+        let old = account; deselect(); cancelRestore(); queueSaveTask?.cancel(); queue = .init(); radio = nil; account = nil
         if let old { defaults.removeObject(forKey: "netease.queue.v1." + old) }
         if let old { defaults.removeObject(forKey: "netease.radio.v1." + old) }
         if let old { defaults.removeObject(forKey: "netease.room.v1." + old) }
-        if let old, defaults === UserDefaults.standard, let url = Self.queueFileURL(account: old) {
+        if let old, defaults === UserDefaults.standard, let url = NetEaseQueueStore.queueFileURL(account: old) {
             try? FileManager.default.removeItem(at: url)
         }
     }
@@ -425,6 +484,7 @@ struct NetEaseQueueState: Codable, Sendable {
         try MusicAudioSession.acquirePlayback(); installCommands()
     }
     func startPersonalFM() async throws {
+        try await awaitQueue()
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
         guard selected, session.currentState.connected else { throw NetEaseError.expired }
         if isPersonalFM { try await play(); return }
@@ -662,7 +722,7 @@ struct NetEaseQueueState: Codable, Sendable {
         intentPlaying = false; player.pause(); failure = error.localizedDescription; save(); publish()
     }
     private func save() {
-        guard let account else { return }
+        guard restoreTask == nil, let account else { return }
         var state = ordinaryBeforeRoom ?? queue
         if ordinaryBeforeRoom == nil { state.position = position }
         if var radio {
@@ -671,19 +731,14 @@ struct NetEaseQueueState: Codable, Sendable {
             if let data = try? JSONEncoder().encode(radio) { defaults.set(data, forKey: "netease.radio.v1." + account) }
             return
         }
-        if defaults === UserDefaults.standard, let url = Self.queueFileURL(account: account) {
+        if defaults === UserDefaults.standard, let url = NetEaseQueueStore.queueFileURL(account: account) {
             let legacyKey = "netease.queue.v1." + account
             let snapshotState = state
             queueSaveTask?.cancel()
             queueSaveTask = Task.detached(priority: .utility) { [weak self] in
                 try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, let data = try? JSONEncoder().encode(snapshotState) else { return }
-                var dir = url.deletingLastPathComponent()
-                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try? dir.setResourceValues(values)
-                try? data.write(to: url, options: .atomic)
+                guard !Task.isCancelled, NetEaseQueueStore.write(data, to: url) else { return }
                 await MainActor.run { [weak self] in
                     self?.defaults.removeObject(forKey: legacyKey)
                 }
@@ -693,25 +748,15 @@ struct NetEaseQueueState: Codable, Sendable {
         if let data = try? JSONEncoder().encode(state) { defaults.set(data, forKey: "netease.queue.v1." + account) }
     }
 
-    private nonisolated static func queueFileURL(account: String) -> URL? {
-        guard let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
-            return nil
-        }
-        let sanitized = account.replacingOccurrences(of: "/", with: "_")
-        return base.appendingPathComponent("NetEaseQueue", isDirectory: true)
-            .appendingPathComponent("\(sanitized).json")
-    }
     @discardableResult
     private func publish(seekAnchor: Double? = nil, confirmation: PlaybackSeekConfirmation? = nil) -> PlaybackSnapshot? {
+        guard restoreTask == nil else { return nil }
         // The 250ms sampler can run while AVFoundation is still seeking.
         // Never expose its temporary times as ordinary playback corrections.
         guard seekOperation == nil || seekAnchor != nil else { return nil }
         let position = confirmation?.position ?? seekAnchor ?? self.position
-        let e = currentEntry?.item
-        let item = e.map { v in PlaybackItem(id: v.spotifyID, uri: v.uri ?? "", title: v.name,
-                                            artists: v.track?.artists.map(\.name) ?? [], albumTitle: v.track?.album?.name,
-                                            artworkURL: v.artworkURL, duration: duration, isEpisode: false, isAdvertisement: false,
-                                            service: .netease, catalogID: v.spotifyID) }
+        let item = currentEntry?.snapshotItem
+        let duration = item?.duration ?? 0
         let playing = seekOperation == nil && intentPlaying && player.timeControlStatus == .playing
         var snapshot = PlaybackSnapshot(item: item, isPlaying: playing, position: position, duration: duration,
                                         device: nil, restrictions: roomRestrictions, source: .nativeAudio,
@@ -900,6 +945,7 @@ extension NetEasePlayback {
     }
 
     func createRoom(_ kind: NetEaseRoomKind) async throws {
+        try await awaitQueue()
         try await withRoomOperation {
             if try await self.recoverRoom() { return }
             try await self.startNewRoom(kind)
@@ -933,6 +979,7 @@ extension NetEasePlayback {
     }
 
     func listenWithFriend(_ peer: NetEaseRoomMember, replacing expected: NetEaseListeningRoom? = nil) async throws -> FriendRoomAction {
+        try await awaitQueue()
         let result: FriendRoomAction = try await withRoomOperation {
             guard let viewer = session.profile?.id, NetEaseRoomInvite.numericID(peer.id) != nil, peer.id != viewer else {
                 throw NetEaseMessageError.invalidRecipient
@@ -963,6 +1010,7 @@ extension NetEasePlayback {
     }
 
     func joinRoom(_ invite: NetEaseRoomInvite, replacing: Bool) async throws {
+        try await awaitQueue()
         try await withRoomOperation {
             _ = try await self.recoverRoom()
             if let room = self.listeningRoom {
@@ -981,6 +1029,7 @@ extension NetEasePlayback {
     }
 
     func refreshListeningRoom() async throws {
+        try await awaitQueue()
         if listeningRoom == nil { _ = try await withRoomOperation { try await self.recoverRoom() } }
         await synchronizeRoom()
     }
@@ -1119,6 +1168,7 @@ extension NetEasePlayback {
     }
 
     private func synchronizeRoom() async {
+        guard restoreTask == nil else { return }
         guard !roomBusy, let room = listeningRoom else { return }
         if let roomSync { await roomSync.value; return }
         let token = UUID()

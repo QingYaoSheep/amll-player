@@ -79,7 +79,7 @@ struct FullscreenLyricsPlayer: View {
                     ? max(NetEaseRoomCapsule.safeAreaSpacing,
                           max(56, roomSafeTop) + NetEaseRoomCapsule.safeAreaSpacing - geometry.frame(in: .global).minY)
                     : 0
-                let source = immersiveArtworkSource.forTrack(model.playbackSnapshot?.item?.uri)
+                let source = immersiveArtworkSource.forTrack(model.playbackItem?.uri)
                 let layout = ImmersiveLyricsLayout.isEnabled(configuration, isPhone: UIDevice.current.userInterfaceIdiom == .phone,
                     viewport: geometry.size) ? ImmersiveLyricsLayout.resolve(viewport: geometry.size,
                         artwork: source.size, informationHeight: immersiveInformationHeight,
@@ -89,23 +89,23 @@ struct FullscreenLyricsPlayer: View {
                 ZStack {
                     if configuration.backgroundMode == .flowing {
                         if layout == nil {
-                            AppleMusicBackground(url: model.playbackSnapshot?.item?.artworkURL,
+                            AppleMusicBackground(url: model.playbackItem?.artworkURL,
                                 active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
                                 settings: configuration.appleBackdrop, lyrics: configuration.showLyrics,
-                                playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease,
+                                playing: model.playbackActive, netEase: model.selectedMusicService == .netease,
                                 allowsForegroundBlending: configuration.showLyrics)
                                 .allowsHitTesting(false)
                         }
                     } else {
-                        AlbumArtworkBackground(url: model.playbackSnapshot?.item?.artworkURL,
+                        AlbumArtworkBackground(url: model.playbackItem?.artworkURL,
                                                blur: configuration.backgroundBlur)
                             .opacity(layout == nil ? 1 : 0)
                     }
-                    if let item = model.playbackSnapshot?.item {
+                    if let item = model.playbackItem {
                         ImmersiveLyricsArtworkBackdrop(model: model, item: item, layout: layout, viewport: geometry.size,
                             active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
                             artworkSource: { source in
-                                if source.trackID == model.playbackSnapshot?.item?.uri { immersiveArtworkSource = source }
+                                if source.trackID == model.playbackItem?.uri { immersiveArtworkSource = source }
                             })
                     }
                     if let snapshot = model.playbackSnapshot, let item = snapshot.item,
@@ -226,7 +226,7 @@ struct FullscreenLyricsPlayer: View {
         }
         .preferredColorScheme(.dark)
         .modifier(LyricsQuickSettingsPresenter(model: model, presentation: quickSettings))
-        .onChange(of: model.playbackSnapshot?.item?.uri) { browsing = false }
+        .onChange(of: model.playbackItem?.uri) { browsing = false }
         .alert("error.title", isPresented: Binding(get: { model.presentedError != nil }, set: {
             if !$0 {
                 model.presentedError = nil

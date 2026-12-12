@@ -4,6 +4,27 @@ import XCTest
 
 final class AMLLFramePerformanceTests: XCTestCase {
     @MainActor
+    func testDocumentIndexPreservesBothClocksAcrossInterludes() throws {
+        let lines = (0..<500).map { i in
+            LyricLine(id: String(i), text: "A", start: Double(i * 10), end: Double(i * 10 + 2),
+                      words: [], precision: .word)
+        }
+        let index = BlossomDocumentIndex(AMLLDisplayDocument(lines: lines, blossom: true))
+        XCTAssertEqual(index.ordinary.count, 999)
+        for records in [index.ordinary, index.associated] {
+            var previous: Double?
+            for record in records where !record.interlude {
+                let entry = try XCTUnwrap(index.metadata[record.index])
+                XCTAssertEqual(entry.end, record.end)
+                let gap = previous.map { Double(Float(record.start - $0)) } ?? 0
+                XCTAssertEqual(entry.ordinaryGap, gap)
+                XCTAssertEqual(entry.associatedGap, gap)
+                previous = record.end
+            }
+        }
+    }
+
+    @MainActor
     func testBoundedSamplesAndNearestRankPercentiles() {
         let recorder = AMLLFramePerformanceRecorder(capacity: 4)
         for value in 1 ... 5 {

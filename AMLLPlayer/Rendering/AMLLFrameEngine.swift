@@ -285,8 +285,7 @@ struct AMLLFrameState: Codable, Sendable {
 /// It owns one spring per group/transform, independent of visibility and view recycling.
 struct AMLLFrameEngine {
     let runStore = LyricsBlossomRunStore()
-    private let blossomRecords: [LyricsBlossomSelectionSchedule.Record]
-    private let blossomOrdinaryRecords: [LyricsBlossomSelectionSchedule.Record]
+    private let selectionIndex: BlossomDocumentIndex
     private let blossomTimedRows: Set<Int>
     private let blossomHasTimedLyrics: Bool
     private struct BackgroundVoice {
@@ -448,42 +447,6 @@ struct AMLLFrameEngine {
         return hash
     }
 
-    private static func selectionRecords(_ document: AMLLDisplayDocument, associatedStarts: Bool)
-        -> [LyricsBlossomSelectionSchedule.Record] {
-        var records: [LyricsBlossomSelectionSchedule.Record] = []
-        var previousEnd = 0.0
-        let ordered = document.groups.indices.sorted {
-            let a = document.groups[$0].main
-            let b = document.groups[$1].main
-            return (document.lines[a].ttmlParagraph ?? a) < (document.lines[b].ttmlParagraph ?? b)
-        }
-        for index in ordered {
-            let main = document.groups[index].main
-            guard !document.sourceBackgroundFlags[main] else { continue }
-            let start = Double(Float(min(document.sourceLineStarts[main], document.actualLineStarts[main]))), end = Double(Float(document.sourceLineEnds[main]))
-            guard start.isFinite, end.isFinite else { continue }
-            if Float(start) - Float(previousEnd) > 7 {
-                records.append(.init(index: document.groups.count + index,
-                    start: Double(Float(previousEnd + 0.5)), end: start, lastWordEnd: start, interlude: true))
-            }
-            var effectiveStart = start
-            if associatedStarts {
-                for background in document.voices[index] {
-                    let line = document.lines[background]
-                    let firstTimed = line.precision == .word ? line.words.lazy.map(\.start).filter(\.isFinite).min() : nil
-                    let paragraphStart = document.sourceLineStarts[background]
-                    effectiveStart = min(effectiveStart, paragraphStart.isFinite ? paragraphStart : start, firstTimed ?? start)
-                }
-            }
-            records.append(.init(index: index, start: Double(Float(effectiveStart)),
-                end: end, lastWordEnd: Double(Float(document.lines[main].words.last?.end ?? end)), sourceStart: start))
-            if !document.lines[main].words.isEmpty || !document.lines[main].text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                previousEnd = end
-            }
-        }
-        return records
-    }
-
     private func blossomGroup(for key: Int) -> Int {
         document.groups.indices.contains(key) ? key : max(0, key - document.groups.count - 1)
     }
@@ -517,8 +480,7 @@ struct AMLLFrameEngine {
         let document = environment.animationStyle == .appleMusic164 && !document.blossomGrouping
             && document.sourceBackgroundFlags.contains(true) ? AMLLDisplayDocument(lines: document.source, blossom: true) : document
         self.document = document
-        blossomRecords = Self.selectionRecords(document, associatedStarts: true)
-        blossomOrdinaryRecords = Self.selectionRecords(document, associatedStarts: false)
+        selectionIndex = BlossomDocumentIndex(document)
         blossomTimedRows = Set(document.lines.indices.filter { index in
             let line = document.lines[index]
             guard line.precision == .word, let first = line.words.first else { return false }
@@ -819,7 +781,7 @@ struct AMLLFrameEngine {
                 || (previousInput?.progressDraft != nil && input.progressDraft == nil)
             let rebased = clockRebased || blossomNeedsRebase
             let running = input.playing && !songEnded && !input.awaitingSeekConfirmation && !blossomProgressDragging
-            let records = family == 2 || family == 3 ? blossomRecords : blossomOrdinaryRecords
+            let records = family == 2 || family == 3 ? selectionIndex.associated : selectionIndex.ordinary
             let capacity = options.maximumLines
             if rebased {
                 let clicked = (revisionChanged || seekArrived) && seeking ? input.lyricSeekLineID.flatMap { id in
@@ -1529,11 +1491,7 @@ struct AMLLFrameEngine {
         var baseDelay = touching || clearsPositionDelay || hasIndependentExit ? 0 : LyricsBlossomLineSchedule.step
         let selected = blossomSchedule?.selected.filter { document.groups.indices.contains($0) }
             ?? motions.indices.filter { motions[$0].mainSinging && selectedSinging?.contains($0) != false }
-        let eligibleScaleRows = blossom.map { _ in
-            LyricsBlossomLineSchedule(rows: document.groups.map {
-                .init(time18: document.sourceLineEnds[$0.main], flag1B2: document.sourceBackgroundFlags[$0.main])
-            })
-        }
+        let eligibleScaleRows = blossom == nil ? nil : selectionIndex.scaleRows
         let sourceFocus = selected.isEmpty ? [timeline.focus] : selected
         let firstSelected = selected.first
         let schedule = blossomSchedule
@@ -1550,14 +1508,10 @@ struct AMLLFrameEngine {
         } == true
         let family = blossom?.selectionFamily ?? 0
         let timed = family != 0
-        let records = family == 0 ? blossomOrdinaryRecords : blossomRecords
-        let reference = records.firstIndex { $0.index == descriptorKey }
-        let eventEnd = reference.map { records[$0].end } ?? lyricTime
+        let reference = selectionIndex.metadata[descriptorKey]
+        let eventEnd = reference?.end ?? lyricTime
         let remaining = eventEnd - 0.5 - Double(Float(lyricTime))
-        let defaultGap = reference.map { i in
-            guard let previous = records[..<i].last(where: { !$0.interlude }) else { return 0.0 }
-            return Double(Float(records[i].start - previous.end))
-        } ?? 0
+        let defaultGap = reference.map { family == 0 ? $0.ordinaryGap : $0.associatedGap } ?? 0
         let fixed = hasIndependentExit || (schedule?.kind == .append && (familyThree || (family == 2 && inViewAppend)))
         let overrideGap = familyThree ? schedule?.leadGap : schedule?.replacementGap
         let motionGap = timed && entering != nil ? (overrideGap ?? 0) : defaultGap

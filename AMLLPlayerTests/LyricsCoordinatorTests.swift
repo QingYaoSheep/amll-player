@@ -17,6 +17,22 @@ final class LyricsCoordinatorTests: XCTestCase {
         XCTFail("Timed out waiting for coordinator")
     }
 
+    func testMatchingInflightReloadReusesProviderSearch() async {
+        let provider = TestLyricsProvider(.qq)
+        provider.searchSuspended = true
+        let coordinator = LyricsCoordinator(providers: [provider], cache: MemoryLyricsCache(), settingsStore: store())
+        coordinator.update(track: track)
+        await waitUntil { !provider.searchWaiters.isEmpty }
+        provider.searchSuspended = false
+        coordinator.reload()
+        for waiter in provider.searchWaiters { waiter?.resume(returning: [provider.candidate]) }
+        await waitUntil { !coordinator.isLoading }
+        XCTAssertEqual(provider.searchCalls, 1)
+        coordinator.reload(force: true)
+        await waitUntil { !coordinator.isLoading }
+        XCTAssertEqual(provider.searchCalls, 2)
+    }
+
     func testGlobalDelayPersistsAcrossTracksWithoutReloadingOrChangingSongOffsets() async throws {
         let provider = TestLyricsProvider(.qq), cache = MemoryLyricsCache(), settings = store()
         let coordinator = LyricsCoordinator(providers: [provider], cache: cache, settingsStore: settings)

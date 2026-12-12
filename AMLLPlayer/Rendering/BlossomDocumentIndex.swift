@@ -35,13 +35,11 @@ struct BlossomDocumentIndex {
                 associated.append(marker)
             }
             var effectiveStart = start
-            do {
-                for background in document.voices[index] {
-                    let line = document.lines[background]
-                    let firstTimed = line.precision == .word ? line.words.lazy.map(\.start).filter(\.isFinite).min() : nil
-                    let paragraphStart = document.sourceLineStarts[background]
-                    effectiveStart = min(effectiveStart, paragraphStart.isFinite ? paragraphStart : start, firstTimed ?? start)
-                }
+            for background in document.voices[index] {
+                let line = document.lines[background]
+                let firstTimed = line.precision == .word ? line.words.lazy.map(\.start).filter(\.isFinite).min() : nil
+                let paragraphStart = document.sourceLineStarts[background]
+                effectiveStart = min(effectiveStart, paragraphStart.isFinite ? paragraphStart : start, firstTimed ?? start)
             }
             var record = LyricsBlossomSelectionSchedule.Record(index: index, start: start,
                 end: end, lastWordEnd: Double(Float(document.lines[main].words.last?.end ?? end)), sourceStart: start)

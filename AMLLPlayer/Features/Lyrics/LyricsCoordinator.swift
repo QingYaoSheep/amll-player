@@ -58,6 +58,12 @@ final class LyricsCoordinator {
     @ObservationIgnored private let aiTranslationEngine: LyricsAITranslationEngine
     @ObservationIgnored private var baseDocument: LyricsDocument?
     @ObservationIgnored private var romanizationTrack: RomanizationTTMLTrack?
+    private struct LoadKey: Equatable {
+        let track: TrackIdentity
+        let settings: LyricsSettings
+        let candidate: LyricCandidate?
+    }
+    @ObservationIgnored private var loadingKey: LoadKey?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var romanizationTask: Task<Void, Never>?
     @ObservationIgnored private var romanizationEpoch = UUID()
@@ -193,7 +199,7 @@ final class LyricsCoordinator {
     }
 
     private func cancelLoad() {
-        epoch = UUID(); loadTask?.cancel(); loadTask = nil; isLoading = false
+        epoch = UUID(); loadTask?.cancel(); loadTask = nil; loadingKey = nil; isLoading = false
         romanizationEpoch = UUID(); romanizationTask?.cancel(); romanizationTask = nil
         romanizationStatus = ""
         aiTranslationEpoch = UUID(); aiTranslationTask?.cancel(); aiTranslationTask = nil
@@ -202,6 +208,8 @@ final class LyricsCoordinator {
     }
 
     func reload(force: Bool = false) {
+        if !force, isLoading, let track,
+           loadingKey == LoadKey(track: track, settings: settings, candidate: selection.candidate) { return }
         cancelLoad()
         guard let track else { return }
         guard settings.enabled else { status = .disabled; baseDocument = nil; romanizationTrack = nil; document = nil; return }
@@ -232,6 +240,7 @@ final class LyricsCoordinator {
             }
         }
         guard canLoadLyrics else { return }
+        loadingKey = LoadKey(track: track, settings: config, candidate: manual)
         isLoading = true; errors = [:]
         if document == nil {
             status = .loading
@@ -240,6 +249,8 @@ final class LyricsCoordinator {
             guard let self else { return }
             defer {
                 if epoch == ticket {
+                    loadingKey = nil
+                    loadTask = nil
                     isLoading = false
                 }
             }

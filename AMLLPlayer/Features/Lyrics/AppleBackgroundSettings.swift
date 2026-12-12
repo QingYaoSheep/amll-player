@@ -17,11 +17,11 @@ struct AppleBackgroundSettings: View {
 
     private func preview(expanded: Bool) -> some View {
         let config = model.renderPreferences.configuration
-        let artwork = model.playbackSnapshot?.item?.artworkURL
+        let artwork = model.playbackItem?.artworkURL
         return ZStack {
             AppleMusicBackground(url: artwork, active: scene == .active && (expanded || (visible && !full)),
                 settings: values.wrappedValue, lyrics: config.showLyrics,
-                playing: model.playbackSnapshot?.isPlaying == true,
+                playing: model.playbackActive,
                 netEase: model.selectedMusicService == .netease,
                 status: { status = $0 })
             if artwork == nil {

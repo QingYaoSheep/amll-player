@@ -26,6 +26,7 @@ final class AppModel {
     @ObservationIgnored private var appleSessionTask: Task<Void, Never>?
     @ObservationIgnored private var applePlaybackTask: Task<Void, Never>?
     @ObservationIgnored private var sourceGeneration = UUID()
+    @ObservationIgnored private var sourceRefresh: Task<Void, Never>?
 
     var currentServiceConnected: Bool {
         switch selectedMusicService {
@@ -225,6 +226,7 @@ final class AppModel {
     }
 
     deinit {
+        sourceRefresh?.cancel()
         sessionTask?.cancel()
         playbackTask?.cancel()
         appleSessionTask?.cancel()
@@ -680,17 +682,7 @@ final class AppModel {
     func selectMusicService(_ service: MusicServiceID) {
         guard service != selectedMusicService else { return }
         AppHaptics.shared.play(.selection)
-        desktopLyrics.stop()
-        setDesktopLyricsRunning(false)
-        lockScreenKeepAlive.stop()
-        sourceGeneration = UUID()
-        currentPlayback.enterBackground()
-        if selectedMusicService == .netease { netEasePlayback.deselect() }
-        if selectedMusicService == .appleMusic {
-            applePlayback.stop()
-        }
-        catalog.reset()
-        clearPlayback()
+        retirePlaybackSource()
         selectedMusicService = service
         musicPreferences.selected = service
         switch service {
@@ -706,10 +698,24 @@ final class AppModel {
         if isForeground {
             currentPlayback.enterForeground()
         }
-        Task { [weak self] in
-            guard let self, currentServiceConnected else { return }
+        let epoch = sourceGeneration
+        sourceRefresh = Task { [weak self] in
+            guard let self, epoch == sourceGeneration, !Task.isCancelled, currentServiceConnected else { return }
             try? await currentPlayback.refresh()
         }
+    }
+
+    private func retirePlaybackSource() {
+        sourceRefresh?.cancel()
+        sourceRefresh = nil
+        sourceGeneration = UUID()
+        currentPlayback.enterBackground()
+        if selectedMusicService == .netease { netEasePlayback.deselect() }
+        if selectedMusicService == .appleMusic {
+            applePlayback.stop()
+        }
+        catalog.reset()
+        clearPlayback()
     }
 
     func connectAppleMusic() async {

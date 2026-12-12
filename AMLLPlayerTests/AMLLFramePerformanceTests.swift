@@ -46,6 +46,64 @@ final class AMLLFramePerformanceTests: XCTestCase {
     }
 
     @MainActor
+    func testLayoutLookupMatchesRepeatedScan() {
+        let lines = (0..<500).map { i in
+            LyricLine(id: String(i), text: "A", start: Double(i * 10), end: Double(i * 10 + 2),
+                      words: [], precision: .word)
+        }
+        let document = AMLLDisplayDocument(lines: lines, blossom: true)
+        let index = BlossomDocumentIndex(document)
+        let records = index.associated
+        // Both paths consume the same 500 layout descriptors. Report, never assert wall time.
+        for trial in 1...3 {
+            let start = ProcessInfo.processInfo.systemUptime
+            var scan = 0.0
+            for key in document.groups.indices {
+                let rows = LyricsBlossomLineSchedule(rows: document.groups.map {
+                    .init(time18: document.sourceLineEnds[$0.main], flag1B2: document.sourceBackgroundFlags[$0.main])
+                })
+                guard let i = records.firstIndex(where: { $0.index == key }) else { continue }
+                let prev = records[..<i].last(where: { !$0.interlude })
+                let gap = prev.map { Double(Float(records[i].start - $0.end)) } ?? 0
+                scan += gap + rows.delay(after: 0, through: key)
+            }
+            let middle = ProcessInfo.processInfo.systemUptime
+            var cached = 0.0
+            for key in document.groups.indices {
+                guard let entry = index.metadata[key] else { continue }
+                cached += entry.associatedGap + index.scaleRows.delay(after: 0, through: key)
+            }
+            let end = ProcessInfo.processInfo.systemUptime
+            XCTAssertEqual(scan, cached)
+            print("LayoutLookup trial=\(trial) scanMS=\((middle-start)*1000) cachedMS=\((end-middle)*1000)")
+        }
+    }
+
+    @MainActor
+    func testCanvasReusesLayoutForHeightOnlyResize() {
+        let line = LyricLine(id: "one", text: "A", start: 0, end: 5,
+                             words: [.init(text: "A", start: 0, end: 5)], precision: .word)
+        let doc = LyricsDocument(candidate: .init(source: .apple, sourceID: "resize", title: "Resize", artists: []),
+                                 lines: [line], language: "en", selectionReason: "Resize")
+        let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 402, height: 700))
+        defer { canvas.stop() }
+        canvas.drivesFramesExternally = true
+        canvas.configure(document: doc, configuration: .init(), input: .init(position: 1, playing: false),
+                         active: true, reduceMotion: false)
+        canvas.layoutIfNeeded()
+        let before = canvas.layoutBuildCount
+        XCTAssertGreaterThan(before, 0)
+        canvas.bounds.size.height = 600
+        canvas.setNeedsLayout()
+        canvas.layoutIfNeeded()
+        XCTAssertEqual(canvas.layoutBuildCount, before)
+        canvas.bounds.size.width = 310
+        canvas.setNeedsLayout()
+        canvas.layoutIfNeeded()
+        XCTAssertGreaterThan(canvas.layoutBuildCount, before)
+    }
+
+    @MainActor
     func testBackgroundRasterMatchesVisibleRowRaster() async throws {
         let line = LyricLine(id: "raster", text: "歌って ✨", start: 0, end: 2,
                              words: [.init(text: "歌って", start: 0, end: 2)], precision: .word)

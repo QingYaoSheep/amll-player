@@ -62,7 +62,7 @@ struct LyricsBrowsingControlsOverlay: View {
         .scaleEffect(visible || reduceMotion ? 1 : 0.96, anchor: .bottom)
         .offset(y: visible || reduceMotion ? 0 : 12)
         .opacity(visible ? 1 : 0)
-        .animation(reduceMotion ? .opacity : MusicProductMotion.change, value: visible)
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : MusicProductMotion.change, value: visible)
         .allowsHitTesting(visible)
         .accessibilityHidden(!visible)
         .onChange(of: snapshot.item?.uri) { resetDraft() }

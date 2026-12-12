@@ -13,6 +13,11 @@ on:
       - 'AMLLPlayer/Features/Settings/DesktopLyricsSettingsView.swift'
       - 'AMLLPlayerTests/DesktopLyricsTests.swift'
       - 'AMLLPlayer/Rendering/LyricsAnimation*.swift'
+      - 'AMLLPlayer/Rendering/Apple*Background*'
+      - 'AMLLPlayer/Rendering/ArtworkSpectrum.swift'
+      - 'AMLLPlayer/Rendering/ArtworkTap.*'
+      - 'AMLLPlayer/Features/Lyrics/AppleBackgroundSettings.swift'
+      - 'AMLLPlayerTests/AppleBackgroundTests.swift'
       - 'AMLLPlayer/Rendering/LyricsBlossomAnimationOptions.swift'
       - 'AMLLPlayer/Rendering/LyricsBlossomLineSchedule.swift'
       - 'AMLLPlayer/Rendering/LyricsBlossomRun*.swift'
@@ -85,7 +90,22 @@ jobs:
             xcodebuild -downloadPlatform iOS
           fi
           node Scripts/prepare-ci-simulators.cjs
+      - name: Verify Apple Music background on Metal
+        run: |
+          set -o pipefail
+          mkdir -p build
+          xcodebuild test -project AMLLPlayer.xcodeproj -scheme AMLLPlayer \
+            -destination "platform=iOS Simulator,id=$CI_IPHONE_UDID" \
+            -only-testing:AMLLPlayerTests/AppleBackgroundTests \
+            -collect-test-diagnostics never CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/background-tests.log
+      - name: Report background tests
+        if: always()
+        run: |
+          if [[ -f build/background-tests.log ]]; then
+            grep -E '(: error:|AppleBackgroundTests.*(passed|failed|skipped)|Executed [0-9]+ tests)' build/background-tests.log | tail -n 30 >> "$GITHUB_STEP_SUMMARY" || true
+          fi
       - name: Test page presentation and auxiliary fades
+        if: ${{ !cancelled() && steps.prepare_simulators.outcome == 'success' }}
         run: >-
           xcodebuild test
           -project AMLLPlayer.xcodeproj
@@ -143,7 +163,6 @@ jobs:
             -only-testing:AMLLPlayerTests/LyricsAnimationEvidenceTests \
             -only-testing:AMLLPlayerTests/AMLLScheduledSpringTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomLineEndTests \
-            -only-testing:AMLLPlayerTests/AppleBackgroundTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomRunLayoutTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomMechanismTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomFamilyTwoTests \

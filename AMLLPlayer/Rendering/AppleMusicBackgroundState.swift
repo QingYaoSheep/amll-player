@@ -55,6 +55,11 @@ struct AppleBackgroundFrame {
     private var gain = 0.0, audioMix = 0.0
     private var previous = SIMD3<Double>.zero
 
+    mutating func resetAudio() {
+        audioMix = 0
+        previous = .zero
+    }
+
     static func ease(_ progress: Double) -> Double {
         var t = progress
         for _ in 0..<8 {

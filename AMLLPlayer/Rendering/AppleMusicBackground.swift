@@ -97,6 +97,7 @@ struct AppleMusicBackground: UIViewRepresentable {
             guard input.active, let url = input.url else {
                 stop()
                 if input.url == nil {
+                    current = nil
                     surface?.fallback.image = nil
                     surface?.metal.isHidden = true
                     renderer?.clear()
@@ -109,7 +110,13 @@ struct AppleMusicBackground: UIViewRepresentable {
             ArtworkAudio.shared.listen(self,enabled: running && netEase && settings.enabled && !reduced && lyrics && settings.strength > 0)
             surface?.metal.isPaused = !running
             surface?.metal.isHidden = !running || surface?.fallback.image == nil
-            if !running { last = nil }
+            if !running {
+                last = nil
+                if lastStatus != "静态背景" {
+                    lastStatus = "静态背景"
+                    Task { @MainActor [weak self] in self?.report?("静态背景") }
+                }
+            }
             guard current != url else { return }
             loading?.cancel()
             current = url
@@ -122,10 +129,13 @@ struct AppleMusicBackground: UIViewRepresentable {
                     guard let self, !Task.isCancelled, current == url else { return }
                     surface?.fallback.image = UIImage(cgImage: result.fallback)
                     renderer?.install(result.rgba,black: result.black)
+                    renderer?.frame.resetAudio()
                     if let surface { surface.metal.isHidden = surface.metal.isPaused }
                     loading = nil
                 } catch {
                     guard let self, !Task.isCancelled, current == url else { return }
+                    loading = nil
+                    current = nil
                     failedURL = url
                     renderer?.clear()
                     surface?.metal.isHidden = true

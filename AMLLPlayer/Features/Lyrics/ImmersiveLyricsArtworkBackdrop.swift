@@ -60,7 +60,7 @@ struct ImmersiveLyricsArtworkBackdrop: View {
                         color: configuration.backgroundColor ?? .sourceDefault,
                         gradientEnd: configuration.backgroundGradientEnd ?? .sourceDefault,
                         apple: configuration.appleBackdrop, lyricsVisible: configuration.showLyrics,
-            playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease,
+                        playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease,
                         dimming: 0,
                         preferredFramesPerSecond: 60
                     )

@@ -59,6 +59,38 @@ struct ArtworkSpectrum {
     }
 }
 
+/// Only the serial worker touches FFT buffers. The main actor schedules at most one
+/// read and rejects stale replies after a track change or a confirmed seek.
+private final class SpectrumWorker: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "amll.artwork.spectrum",qos: .userInitiated)
+    private var analysis = ArtworkSpectrum()
+    private var input = [Float](repeating: 0, count: 2048)
+    private var last = 0.0, received = 0.0
+
+    func reset() {
+        queue.async { [self] in
+            analysis = ArtworkSpectrum()
+            last = 0
+            received = 0
+        }
+    }
+
+    func read(at now: Double, reply: @escaping @MainActor @Sendable (SIMD3<Double>?) -> Void) {
+        queue.async { [self] in
+            for _ in 0..<32 {
+                let rate = input.withUnsafeMutableBufferPointer { ArtworkReadBlock($0.baseAddress!) }
+                guard rate > 0 else { break }
+                analysis.push(input,rate: rate)
+                received = now
+            }
+            analysis.advance(last == 0 ? 1.0/60 : now-last)
+            last = now
+            let output = received > 0 && now-received < 0.45 ? analysis.bands : nil
+            Task { @MainActor in reply(output) }
+        }
+    }
+}
+
 /// Consumers share the same decoded blocks and smoothing clock. Absence and silence are distinct.
 @MainActor final class ArtworkAudio {
     static let shared = ArtworkAudio()
@@ -67,9 +99,11 @@ struct ArtworkSpectrum {
     private var generation: UInt64 = 0
     private var loading: Task<Void, Never>?
     private var installed: AVAudioMix?
-    private var analysis = ArtworkSpectrum()
-    private var input = [Float](repeating: 0, count: 2048)
-    private var last = 0.0, received = 0.0
+    private let worker = SpectrumWorker()
+    private var latest: SIMD3<Double>?
+    private var reading = false
+    private var revision: UInt64 = 0
+    private var sampledAt = 0.0
 
     func bind(_ next: AVPlayerItem?) {
         detach()
@@ -86,9 +120,10 @@ struct ArtworkSpectrum {
 
     func reset() {
         ArtworkSetGeneration(generation)
-        last = 0
-        received = 0
-        analysis = ArtworkSpectrum()
+        revision &+= 1
+        latest = nil
+        sampledAt = 0
+        worker.reset()
     }
 
     private func detach() {
@@ -118,16 +153,16 @@ struct ArtworkSpectrum {
 
     func sample(at now: Double) -> SIMD3<Double>? {
         guard installed != nil, item != nil else { return nil }
-        if now - last >= 0.001 {
-            for _ in 0..<32 {
-                let rate = input.withUnsafeMutableBufferPointer { ArtworkReadBlock($0.baseAddress!) }
-                guard rate > 0 else { break }
-                analysis.push(input,rate: rate)
-                received = now
+        if !reading && now-sampledAt >= 1.0/120 {
+            let expected = revision
+            reading = true
+            sampledAt = now
+            worker.read(at: now) { [weak self] result in
+                guard let self else { return }
+                reading = false
+                if expected == revision { latest = result }
             }
-            analysis.advance(last == 0 ? 1.0/60 : now-last)
-            last = now
         }
-        return received > 0 && now-received < 0.45 ? analysis.bands : nil
+        return latest
     }
 }

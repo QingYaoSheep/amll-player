@@ -17,6 +17,7 @@ struct ArtworkKernel: Decodable {
         }
     }
     let radius: Double
+    let alpha: Float
     let stages: [Stage]
     let factor: Int
     let weights: [Float]
@@ -41,7 +42,7 @@ struct ArtworkKernel: Decodable {
             }
         }
         let stages = zip(a.stages,b.stages).map { Stage(factor: $0.factor, weights: mix($0.weights,$1.weights)) }
-        return (Self(radius: radius, stages: stages, factor: b.factor, weights: mix(a.weights,b.weights)),nil,0)
+        return (Self(radius: radius, alpha: a.alpha+(b.alpha-a.alpha)*t, stages: stages, factor: b.factor, weights: mix(a.weights,b.weights)),nil,0)
     }
 }
 
@@ -143,7 +144,6 @@ struct ArtworkKernel: Decodable {
     private func blurred(_ source: any MTLTexture, kernel: ArtworkKernel, output: Int,
                          command: any MTLCommandBuffer) -> (any MTLTexture)? {
         var current = source
-        var passes = [(Int,Int,Int,Bool)]()
         func apply(_ w: Int, _ h: Int, _ args: [SIMD2<Float>], _ slot: Int) -> Bool {
             guard let next = target(w,h,slot), let e = encoder(command,next,filter) else { return false }
             e.setFragmentTexture(current,index: 0)
@@ -156,7 +156,6 @@ struct ArtworkKernel: Decodable {
         for stage in kernel.stages {
             for horizontal in [true,false] {
                 let f = stage.factor
-                passes.append((current.width,current.height,f,horizontal))
                 let w = horizontal ? (current.width+f-1)/f : current.width
                 let h = horizontal ? current.height : (current.height+f-1)/f
                 guard apply(w,h,stage.paired(horizontal: horizontal,down: true),horizontal ? 1 : 2) else { return nil }
@@ -164,26 +163,35 @@ struct ArtworkKernel: Decodable {
         }
         let core = ArtworkKernel.Stage(factor: 1,weights: kernel.weights)
         guard apply(current.width,current.height,core.paired(horizontal: true,down: false),1),
-              apply(current.width,current.height,core.paired(horizontal: false,down: false),passes.isEmpty ? output : 2) else { return nil }
-        while let (w,h,f,x) = passes.popLast() {
-            let args: [SIMD2<Float>] = [x ? [1,0] : [0,1],[-Float(f),0.5]]
-            guard apply(w,h,args,passes.isEmpty ? output : (x ? 2 : 1)) else { return nil }
+              apply(current.width,current.height,core.paired(horizontal: false,down: false),kernel.factor == 1 ? output : 2) else { return nil }
+        // One separable upsample using the total downsample factor, not one per stage.
+        if kernel.factor > 1 {
+            let params = SIMD2<Float>(-Float(kernel.factor),kernel.alpha)
+            guard apply(source.width,current.height,[[1,0],params],1),
+                  apply(source.width,source.height,[[0,1],params],output) else { return nil }
         }
         return current
     }
 
     func draw(_ view: MTKView, settings c: AppleMusicBackgroundConfiguration) {
-        guard let artwork, !failed, slots.wait(timeout: .now()) == .success else { return }
+        guard let drawable = view.currentDrawable else { return }
+        render(to: drawable.texture, settings: c, drawable: drawable)
+    }
+
+    @discardableResult
+    func render(to destination: any MTLTexture, settings c: AppleMusicBackgroundConfiguration,
+                drawable: (any CAMetalDrawable)? = nil) -> (any MTLCommandBuffer)? {
+        guard let artwork, !failed, slots.wait(timeout: .now()) == .success else { return nil }
         var submitted = false
         defer { if !submitted { slots.signal() } }
-        guard let drawable = view.currentDrawable, let cmd = queue.makeCommandBuffer() else { return }
-        let w = Double(drawable.texture.width), h = Double(drawable.texture.height)
+        guard let cmd = queue.makeCommandBuffer() else { return nil }
+        let w = Double(destination.width), h = Double(destination.height)
         let wide = w/h >= 1.3
         let resolution = min(w/(wide ? 1366 : 645),h/(wide ? 1024 : 1398))
         let scale = max(1,(resolution*20).rounded()/20)
         used.removeAll(keepingCapacity: true)
         guard let raw = target(max(24,Int((w*0.5/scale).rounded())),max(24,Int((h*0.5/scale).rounded())),0),
-              let e = encoder(cmd,raw,layers) else { failed = true; return }
+              let e = encoder(cmd,raw,layers) else { failed = true; return nil }
         let old = previous ?? artwork
         let black = old.1+(artwork.1-old.1)*Float(frame.blend)
         let params: [SIMD4<Float>] = [
@@ -208,28 +216,29 @@ struct ArtworkKernel: Decodable {
         }
         var first = raw, second = raw, fraction: Float = 0
         if let (a,b,t) = plan {
-            guard let lower = blurred(raw,kernel: a,output: 3,command: cmd) else { failed = true; return }
+            guard let lower = blurred(raw,kernel: a,output: 3,command: cmd) else { failed = true; return nil }
             first = lower
             second = lower
             if let b {
-                guard let upper = blurred(raw,kernel: b,output: 4,command: cmd) else { failed = true; return }
+                guard let upper = blurred(raw,kernel: b,output: 4,command: cmd) else { failed = true; return nil }
                 second = upper
                 fraction = t
             }
         }
         if pool.count > used.count { pool = pool.filter { used.contains($0.key) } }
-        guard let screen = encoder(cmd,drawable.texture,present) else { failed = true; return }
+        guard let screen = encoder(cmd,destination,present) else { failed = true; return nil }
         screen.setFragmentTexture(first,index: 0)
         screen.setFragmentTexture(second,index: 1)
         screen.setFragmentBytes(&fraction,length: 4,index: 0)
         screen.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
         screen.endEncoding()
-        cmd.present(drawable)
+        if let drawable { cmd.present(drawable) }
         cmd.addCompletedHandler { [weak self, slots] result in
             slots.signal()
             if result.status == .error { Task { @MainActor in self?.failed = true } }
         }
         submitted = true
         cmd.commit()
+        return cmd
     }
 }

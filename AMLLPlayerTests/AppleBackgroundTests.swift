@@ -70,6 +70,40 @@ final class AppleBackgroundTests: XCTestCase {
         XCTAssertEqual(result.flowingBackground,old.flowingBackground)
     }
 
+    @MainActor func testMetalEdgeCoverageAndGreyscale() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(AppleBackgroundRenderer())
+        let cover = Array(repeating: [UInt8(212),100,65,255],count: 128*128).flatMap { $0 }
+        renderer.install(cover,black: 0.35)
+        var settings = AppleMusicBackgroundConfiguration()
+        settings.saturation = 0
+        settings.distortion = 1.5
+        for (w,h) in [(144,72),(72,144)] {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm,width: w,height: h,mipmapped: false)
+            desc.storageMode = .shared
+            desc.usage = .renderTarget
+            let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+            for blur in [0.0,1,2] {
+                settings.blur = blur
+                renderer.frame.advance(ms: 100,size: CGSize(width: w,height: h),settings: settings,
+                                       visible: true,playing: false,reduced: false,bands: nil)
+                renderer.frame.lyric = 1
+                let command = try XCTUnwrap(renderer.render(to: target,settings: settings))
+                command.waitUntilCompleted()
+                XCTAssertEqual(command.status,.completed)
+                var bytes = [UInt8](repeating: 0,count: w*h*4)
+                bytes.withUnsafeMutableBytes {
+                    target.getBytes($0.baseAddress!,bytesPerRow: w*4,from: MTLRegionMake2D(0,0,w,h),mipmapLevel: 0)
+                }
+                for i in [0,w-1,w*(h-1),w*h-1,w*h/2+w/2] {
+                    XCTAssertGreaterThan(bytes[i*4],55)
+                    XCTAssertEqual(bytes[i*4],bytes[i*4+2])
+                    XCTAssertEqual(bytes[i*4+3],255)
+                }
+            }
+        }
+    }
+
     @MainActor func testKernelResourcesAndPipelines() throws {
         let file = try XCTUnwrap(Bundle.main.url(forResource: "BlossomBlur",withExtension: "json"))
         let table = try JSONDecoder().decode([ArtworkKernel].self,from: Data(contentsOf: file))

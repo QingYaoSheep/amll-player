@@ -85,6 +85,7 @@ struct AppleMusicBackground: UIViewRepresentable {
         private var reduced = false, playing = false, lyrics = false, netEase = false
         private var report: ((String) -> Void)?
         private var lastStatus = ""
+        private var failedURL: URL?
 
         func update(_ input: AppleMusicBackground, reduced: Bool, opaque: Bool) {
             self.reduced = reduced
@@ -102,6 +103,8 @@ struct AppleMusicBackground: UIViewRepresentable {
                 }
                 return
             }
+            guard url != failedURL else { return }
+            failedURL = nil
             let running = renderer?.failed == false && !opaque
             ArtworkAudio.shared.listen(self,enabled: running && netEase && settings.enabled && !reduced && lyrics && settings.strength > 0)
             surface?.metal.isPaused = !running
@@ -123,6 +126,7 @@ struct AppleMusicBackground: UIViewRepresentable {
                     loading = nil
                 } catch {
                     guard let self, !Task.isCancelled, current == url else { return }
+                    failedURL = url
                     renderer?.clear()
                     surface?.metal.isHidden = true
                     surface?.metal.isPaused = true
@@ -133,6 +137,7 @@ struct AppleMusicBackground: UIViewRepresentable {
         }
 
         func stop() {
+            failedURL = nil
             ArtworkAudio.shared.listen(self,enabled: false)
             surface?.metal.isPaused = true
             if loading != nil { current = nil }

@@ -125,7 +125,7 @@ struct AMLLDisplayDocument: Sendable {
             }
         }
         var children = groups.map { $0.background.map { [$0] } ?? [] }
-        if blossom, sourceBackgroundFlags.contains(true) {
+        if blossom, sourceBackgroundFlags.contains(true), sourceBackgroundFlags.contains(false) {
             // Keep source indices stable even when the time sort interleaves different paragraphs.
             groups = []
             children = []
@@ -143,6 +143,10 @@ struct AMLLDisplayDocument: Sendable {
                     next += 1
                     continue
                 }
+                // The child clock starts at the actual first syllable. Keep its
+                // glyph offsets on that same origin, even after legacy pairing.
+                lines[index].start = sourceStarts[index]
+                lines[index].end = sourceEnds[index]
                 lines[index].isBackground = true
                 let parent = line.ttmlParagraph == nil ? previous : line.ttmlParagraph.flatMap { owners[$0] }
                 guard let parent else { continue }
@@ -160,7 +164,6 @@ struct AMLLDisplayDocument: Sendable {
         voices = children
         self.lines = lines
         self.groups = groups
-        timings = groups.map { .init(startTime: starts[$0.main], endTime: ends[$0.main]) }
         singingTimings = groups.enumerated().map { index, group in
             if blossom {
                 let keys = children[index] + [group.main]
@@ -170,6 +173,13 @@ struct AMLLDisplayDocument: Sendable {
             let start = group.background.map { min(sourceStarts[group.main], sourceStarts[$0]) } ?? sourceStarts[group.main]
             let end = group.background.map { max(sourceEnds[group.main], sourceEnds[$0]) } ?? sourceEnds[group.main]
             return .init(startTime: start * 1000, endTime: end * 1000)
+        }
+        // A background from a different paragraph can be adjacent after
+        // time sorting. Never let that accidental neighbour create a gap.
+        if blossom && sourceBackgroundFlags.contains(true) {
+            timings = singingTimings
+        } else {
+            timings = groups.map { .init(startTime: starts[$0.main], endTime: ends[$0.main]) }
         }
     }
 }

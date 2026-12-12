@@ -174,8 +174,8 @@ final class LyricsBlossomLineEndTests: XCTestCase {
             // A refresh-rate update invalidates layout without changing its geometry.
             environment.maximumFPS = 120
             engine.resize(environment: environment, heights: Array(repeating: 50, count: lines.count))
-            let relaid = engine.render(.init(position: 3.71, playing: false), delta: interval)
-            let afterLayout = try XCTUnwrap(relaid.rows.first { $0.lineIndex == 1 })
+            let relaid = engine.render(.init(position: 5.71, playing: false), delta: interval)
+            let afterLayout = try XCTUnwrap(relaid.rows.first { $0.lineIndex == outgoing.lineIndex })
             XCTAssertEqual(afterLayout.retirement?.startedAt, exit.startedAt)
             XCTAssertEqual(afterLayout.positionMotion?.startedAt, outgoing.positionMotion?.startedAt)
             XCTAssertGreaterThan(try XCTUnwrap(afterLayout.retirement?.progress), continued.progress)

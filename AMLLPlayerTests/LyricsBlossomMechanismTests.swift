@@ -615,3 +615,62 @@ extension LyricsBlossomMechanismTests {
         XCTAssertEqual(Set(group.map { $0.wordClock.time }).count, 4)
     }
 }
+
+extension LyricsBlossomMechanismTests {
+    func testFreeRetargetKeepsOldVelocityUntilNextFrame() {
+        let p = AMLLSpringParameters(mass: 1, damping: 18, stiffness: 100)
+        for dt in [1.0 / 60, 1.0 / 120, 0.023] {
+            var channel = AMLLScheduledSpring()
+            channel.selectStyle(.appleMusic164)
+            channel.installBlossom(.init(target: 100, parameters: p, timed: false), at: 0, revision: 1, tolerance: 0.1)
+            channel.installBlossom(.init(target: -10, wait: dt / 2, parameters: p, timed: false),
+                                    at: 0.08, revision: 2, tolerance: 0.1)
+            channel.advance(to: 0.08 + dt)
+            let old = LyricsBlossomSpring.sample(from: 0, to: 100, velocity: 0, time: 0.08 + dt, parameters: p)
+            XCTAssertEqual(channel.position, old.position, accuracy: 1e-8)
+            XCTAssertEqual(channel.velocity, old.velocity, accuracy: 1e-8)
+            channel.advance(to: 0.08 + 2 * dt)
+            let next = LyricsBlossomSpring.sample(from: old.position, to: -10, velocity: old.velocity, time: dt, parameters: p)
+            XCTAssertEqual(channel.position, next.position, accuracy: 1e-8)
+        }
+    }
+
+    func testNestedVoicesAndLaterEqualEndWin() {
+        typealias S = LyricsBlossomSelectionSchedule
+        var rows: [S.Record] = [
+            .init(index: 0, start: 2, end: 12, lastWordEnd: 12),
+            .init(index: 1, start: 3, end: 4, lastWordEnd: 4),
+            .init(index: 2, start: 5, end: 6, lastWordEnd: 6),
+            .init(index: 3, start: 20, end: 21, lastWordEnd: 21)
+        ]
+        func pick(_ family: Int, _ time: Double, _ keys: [Int], _ pending: Int?) -> S.Output {
+            S.dispatch(family: family, now: time, records: rows, selected: keys, pending: pending,
+                       capacity: 2, mainHold: false, ticketHold: false, deadline: -1, adaptive: true)
+        }
+        for family in [3, 0, 2] {
+            let first = pick(family, 3.05, [0], 1)
+            let second = pick(family, 4.8, first.active, first.pending)
+            if family == 2 {
+                XCTAssertEqual(second.active, [0, 1])
+                let third = pick(2, 5.05, second.active, second.pending)
+                XCTAssertEqual(third.active, [0, 1, 2])
+                let exit = pick(2, 10.95, third.active, third.pending)
+                XCTAssertEqual(exit.removed, 0)
+                XCTAssertEqual(pick(2, 11, exit.active, exit.pending).removed, 1)
+            } else {
+                XCTAssertEqual(second.active, [2])
+                XCTAssertEqual(second.catchUp, [0, 1])
+            }
+        }
+        rows[0].lastWordEnd = 10.9
+        rows[1].end = 12
+        rows[1].lastWordEnd = 11.9
+        rows[2] = .init(index: 2, start: 11.4, end: 14, lastWordEnd: 14)
+        XCTAssertEqual(pick(2, 10.8, [0, 1], 2).active, [0, 1])
+        rows[1].lastWordEnd = 10.9
+        rows[0].lastWordEnd = 11.9
+        let result = pick(2, 10.8, [0, 1], 2)
+        XCTAssertEqual(result.active, [2])
+        XCTAssertEqual(result.catchUp, [0, 1])
+    }
+}

@@ -881,7 +881,7 @@ struct AMLLFrameEngine {
                 document.groups.indices.contains(key) ? document.groups[key].main : nil
             }).intersection(blossomTimedRows)
             runStore.applySelection(entered: blossomRows(schedule.entered), left: blossomRows(schedule.left), catchUp: catchUp)
-            if let key = schedule.anchor {
+            if let key = schedule.selected.first(where: { document.groups.indices.contains($0) }) ?? schedule.anchor {
                 let focus = blossomGroup(for: key)
                 layout = timeline.selectFocus(focus) || layout
             }
@@ -1014,8 +1014,7 @@ struct AMLLFrameEngine {
                     motions[index].mainFocusRetained = selected.contains(index)
                     motions[index].backgroundFocusRetained = selected.contains(index) && motions[index].backgroundSinging
                 }
-                let anchor = schedule.selected.first
-                visualFocus = anchor.flatMap { document.groups.indices.contains($0) ? $0 : nil }
+                visualFocus = schedule.selected.first { document.groups.indices.contains($0) }
             }
         } else if (visualFocus == nil && !releasedForInterlude) || seeking || (releasedForInterlude && changedInterlude) {
             selectVisualFocus(document.groups.indices.contains(timeline.focus) ? timeline.focus : nil, at: frameStart)
@@ -1541,7 +1540,7 @@ struct AMLLFrameEngine {
         let takeover = schedule?.takeover == true
         let familyThree = blossom?.selectionFamily == 3
         let entering = schedule?.enterIndex
-        let anchor = selected.last ?? timeline.focus
+        let descriptorKey = selected.last ?? timeline.focus
         let sourceRows = usesBlossomRowCommands && !browsing
         let sourcePositionCommands = sourceRows && !blossomReturnsFromBrowsing
         let selectedEvent = schedule.map { $0.kind != .none || !$0.left.isEmpty } ?? false
@@ -1552,11 +1551,12 @@ struct AMLLFrameEngine {
         let family = blossom?.selectionFamily ?? 0
         let timed = family != 0
         let records = family == 0 ? blossomOrdinaryRecords : blossomRecords
-        let reference = records.firstIndex { $0.index == anchor }
+        let reference = records.firstIndex { $0.index == descriptorKey }
         let eventEnd = reference.map { records[$0].end } ?? lyricTime
         let remaining = eventEnd - 0.5 - Double(Float(lyricTime))
         let defaultGap = reference.map { i in
-            i > 0 ? Double(Float(records[i].start - records[i - 1].end)) : 0
+            guard let previous = records[..<i].last(where: { !$0.interlude }) else { return 0.0 }
+            return Double(Float(records[i].start - previous.end))
         } ?? 0
         let fixed = hasIndependentExit || (schedule?.kind == .append && (familyThree || (family == 2 && inViewAppend)))
         let overrideGap = familyThree ? schedule?.leadGap : schedule?.replacementGap

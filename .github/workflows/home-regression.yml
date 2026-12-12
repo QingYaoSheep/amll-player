@@ -3,6 +3,8 @@ name: Home and personal FM regression
 on:
   push:
     paths:
+      - 'AMLLPlayerTests/NetEaseQueueStoreTests.swift'
+      - 'AMLLPlayer/Infrastructure/NetEase/NetEaseQueueStore.swift'
       - '.github/workflows/home-regression.yml'
       - 'AMLLPlayer/Domain/MusicHome.swift'
       - 'AMLLPlayer/Domain/NetEaseRadioState.swift'

@@ -4,6 +4,12 @@ on:
   workflow_dispatch:
   push:
     paths:
+      - 'AMLLPlayer/Rendering/AMLLCompositeRow.swift'
+      - 'AMLLPlayer/Rendering/BlossomDocumentIndex.swift'
+      - 'AMLLPlayerTests/AMLLFramePerformanceTests.swift'
+      - 'AMLLPlayerTests/LyricsCoordinatorTests.swift'
+      - 'AMLLPlayerTests/NetEaseQueueStoreTests.swift'
+      - 'AMLLPlayer/Infrastructure/NetEase/NetEaseQueueStore.swift'
       - '.github/workflows/lyrics-animation.yml'
       - 'AMLLPlayer/Features/Lyrics/LockScreenLyrics*.swift'
       - 'AMLLPlayerTests/LockScreenLyricsTests.swift'

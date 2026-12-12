@@ -45,6 +45,10 @@ struct QuickSettingsBackdropBlurGeometry: Equatable, Sendable {
         totalHeight * 0.5
     }
 
+    var controlsTopFadeHeight: CGFloat {
+        effectiveTopExtension
+    }
+
     var profile: ImmersiveBackgroundBlurProfile {
         ImmersiveBackgroundBlurProfile(
             frame: CGRect(x: 0, y: 0, width: width, height: totalHeight),

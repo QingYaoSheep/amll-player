@@ -18,7 +18,7 @@ struct ImmersiveArtworkMedia: UIViewRepresentable {
         let reflectionEnabled: Bool
         let reduceTransparency: Bool
         var backgroundDimming = ImmersiveArtworkPreset.dimmingOpacity
-        var tuning: ImmersiveArtworkDebugConfiguration = .calibratedDefault
+        var tuning: ImmersiveArtworkComposition = .calibratedDefault
         var background: CGRect? = nil
         var dimming: CGRect? = nil
         var bottomFade: CGRect = .zero
@@ -33,7 +33,7 @@ struct ImmersiveArtworkMedia: UIViewRepresentable {
         var transition: CGRect { blurProfile?.frame ?? .zero }
 
         static func inline(frame: CGRect, visible: Bool, presentsFrame: Bool, radius: CGFloat, dimming: Double = 0.16) -> Self {
-            var tuning = ImmersiveArtworkDebugConfiguration()
+            var tuning = ImmersiveArtworkComposition()
             for layer in ImmersiveArtworkLayer.allCases { tuning[layer].enabled = false }
             tuning[.video].enabled = visible
             tuning[.background].enabled = true
@@ -48,7 +48,7 @@ struct ImmersiveArtworkMedia: UIViewRepresentable {
         static func immersive(cover: CGRect, viewport: CGSize, presentsFrame: Bool,
                               reduceTransparency: Bool, cornerRadius: CGFloat = 0, opacity: Double = 1,
                               excludesStatusBarBlur: Bool = false,
-                              tuning: ImmersiveArtworkDebugConfiguration = .calibratedDefault,
+                              tuning: ImmersiveArtworkComposition = .calibratedDefault,
                               backgroundDimming: Double = ImmersiveArtworkPreset.dimmingOpacity) -> Self {
             let tuning = tuning.enablingReflection()
             let video = AMLLImmersiveArtworkGeometry.fittedFrame(container: tuning[.video].frame(cover), source: cover.size)

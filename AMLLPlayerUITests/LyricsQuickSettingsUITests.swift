@@ -22,9 +22,13 @@ final class LyricsQuickSettingsUITests: XCTestCase {
             XCTAssertTrue(fullyVisible(), element.debugDescription)
         }
         func openAnimationSettings() {
-            openPanel(app)
-            let appearance = app.buttons["quickSettingsRoute.appearance"]
-            reveal(appearance, in: app)
+            app.launch()
+            XCTAssertTrue(app.buttons["musicSourceMenu"].waitForExistence(timeout: 15))
+            app.buttons["musicSourceMenu"].tap()
+            XCTAssertTrue(app.buttons["openSettings"].waitForExistence(timeout: 3))
+            app.buttons["openSettings"].tap()
+            let appearance = app.buttons["lyricsAppearanceSettingsLink"]
+            XCTAssertTrue(appearance.waitForExistence(timeout: 4))
             appearance.tap()
             let fine = app.buttons["lyricsAnimationSettings"]
             for _ in 0 ..< 8 where !fine.isHittable { app.swipeUp() }
@@ -72,8 +76,12 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         XCTAssertEqual(scale.value as? String, "0")
         capture(app, name: "Lyrics-fine-animation-style")
         app.navigationBars["Fine Animation Controls"].buttons["BackButton"].tap()
-        XCTAssertTrue(app.buttons["closeLyricsQuickSettingsDestination"].waitForExistence(timeout: 3))
-        app.buttons["closeLyricsQuickSettingsDestination"].tap()
+        XCTAssertTrue(app.navigationBars.buttons["BackButton"].firstMatch.waitForExistence(timeout: 3))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.navigationBars.buttons["BackButton"].firstMatch.waitForExistence(timeout: 3))
+        app.navigationBars.buttons["BackButton"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["openNowPlaying"].waitForExistence(timeout: 4))
+        app.buttons["openNowPlaying"].tap()
         XCTAssertTrue(app.buttons["lyricsDisplayOptions"].waitForExistence(timeout: 4))
         app.terminate()
         openAnimationSettings()
@@ -141,23 +149,31 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         let app = lyricsApp()
         app.launchArguments += ["--quick-settings-preferences-suite", "quick-settings-ui-" + UUID().uuidString]
         openPanel(app)
+        XCTAssertFalse(app.buttons["quickSettingsGlobalDelayMinus"].exists)
+        XCTAssertFalse(app.buttons["quickSettingsGlobalDelayPlus"].exists)
+        XCTAssertFalse(app.buttons["quickSettingsOffsetMinus"].exists)
+        XCTAssertFalse(app.buttons["quickSettingsOffsetPlus"].exists)
+        let delaySlider = app.descendants(matching: .any)["quickSettingsGlobalDelay"].firstMatch
         let reset = app.buttons["quickSettingsGlobalDelayReset"]
-        reveal(reset, in: app)
-        reset.tap()
-        app.buttons["quickSettingsGlobalDelayPlus"].tap()
-        app.buttons["quickSettingsGlobalDelayPlus"].tap()
-        XCTAssertTrue(panel(app).exists)
         let value = app.staticTexts["quickSettingsGlobalDelayValue"]
-        XCTAssertEqual(value.label, "+0.2 s")
+        reveal(delaySlider, in: app)
+        XCTAssertTrue(delaySlider.isHittable)
+        delaySlider.coordinate(withNormalizedOffset: CGVector(dx: 0.75, dy: 0.5)).tap()
+        XCTAssertNotEqual(value.label, "+0.0 s")
+        let adjustedValue = value.label
         closePanel(app)
         app.terminate()
         openPanel(app)
         reveal(reset, in: app)
-        XCTAssertEqual(value.label, "+0.2 s", "Global delay survives relaunch")
-        app.buttons["quickSettingsGlobalDelayMinus"].tap()
-        XCTAssertEqual(value.label, "+0.1 s")
+        XCTAssertEqual(value.label, adjustedValue, "Global delay survives relaunch")
+        XCTAssertTrue(reset.isEnabled)
         reset.tap()
         XCTAssertEqual(value.label, "+0.0 s")
+        let offsetSlider = app.descendants(matching: .any)["quickSettingsOffsetSlider"].firstMatch
+        reveal(offsetSlider, in: app)
+        XCTAssertTrue(offsetSlider.isHittable)
+        XCTAssertTrue(app.descendants(matching: .any)["quickSettingsOffset"].firstMatch.exists)
+        XCTAssertTrue(app.buttons["quickSettingsOffsetReset"].exists)
     }
 
     @MainActor func testQuickSettingsStayOpenAcrossLyricVisibilityChanges() {
@@ -210,24 +226,26 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [changedValue], timeout: 3), .completed)
         let changed = translation.value as? String
         XCTAssertTrue(panel(app).exists)
-        let autoSize = app.buttons["quickSettingsAutoSize"]
-        reveal(autoSize, in: app)
-        XCTAssertTrue(autoSize.exists)
-        autoSize.tap()
-        XCTAssertTrue(app.descendants(matching: .any)["quickSettingsSizePreset"].firstMatch.exists)
-        autoSize.tap()
+        XCTAssertFalse(app.buttons["quickSettingsAutoSize"].exists)
+        XCTAssertFalse(app.buttons["quickSettingsRoute.appearance"].exists)
         let font = app.descendants(matching: .any)["quickSettingsFontSize"].firstMatch
         reveal(font, in: app)
-        font.tap()
-        app.buttons["Large"].tap()
-        XCTAssertTrue(panel(app).exists)
+        XCTAssertTrue(font.isHittable)
+        font.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.5)).tap()
+        let updatedFont = font.value as? String ?? ""
+        XCTAssertNotEqual(updatedFont, "")
+        let sleepTile = app.buttons["quickSettingsSleepTimerButton"]
+        reveal(sleepTile, in: app)
+        XCTAssertFalse(app.descendants(matching: .any)["quickSettingsSleepTimer"].firstMatch.exists)
+        sleepTile.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["quickSettingsSleepTimer"].firstMatch.waitForExistence(timeout: 2))
         capture(app, name: "Quick-settings-appearance")
         app.terminate()
         openPanel(app)
         XCTAssertEqual(app.buttons["quickSettingsTranslation"].value as? String, changed)
-        XCTAssertEqual(app.buttons["quickSettingsAutoSize"].value as? String, "Off")
         let restoredFont = app.descendants(matching: .any)["quickSettingsFontSize"].firstMatch
-        XCTAssertEqual(restoredFont.value as? String, "40 pt")
+        reveal(restoredFont, in: app)
+        XCTAssertEqual(restoredFont.value as? String, updatedFont)
         closePanel(app)
     }
 
@@ -235,16 +253,17 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         let app = lyricsApp()
         openPanel(app)
         let scroll = app.scrollViews["lyricsQuickSettingsScroll"]
-        XCTAssertGreaterThan(scroll.frame.minY, app.frame.height * 0.3)
-        XCTAssertLessThanOrEqual(scroll.frame.height, app.frame.height * 0.6 + 1)
-        let restingTopY = scroll.frame.minY
+        let lyricsTile = app.buttons["toggleLyricsVisibility"]
+        XCTAssertGreaterThan(lyricsTile.frame.minY, app.frame.height * 0.3)
+        XCTAssertEqual(scroll.frame.maxY, app.frame.maxY, accuracy: 2)
+        let restingTopY = lyricsTile.frame.minY
         closePanel(app)
         XCTAssertTrue(panel(app).waitForNonExistence(timeout: 3))
         XCTAssertTrue(app.buttons["lyricsDisplayOptions"].exists)
         app.buttons["lyricsDisplayOptions"].tap()
         XCTAssertTrue(panel(app).waitForExistence(timeout: 3))
         let settled = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            scroll.isHittable && abs(scroll.frame.minY - restingTopY) < 2
+            lyricsTile.isHittable && abs(lyricsTile.frame.minY - restingTopY) < 2
         }, object: nil)
         XCTAssertEqual(XCTWaiter.wait(for: [settled], timeout: 3), .completed)
         XCUIDevice.shared.orientation = .landscapeLeft
@@ -263,21 +282,7 @@ final class LyricsQuickSettingsUITests: XCTestCase {
             if legacy { app.launchArguments += ["--lyrics-custom-profile-ui-testing"] }
             openPanel(app)
             let scroll = app.scrollViews["lyricsQuickSettingsScroll"]
-            let primaryTopY = scroll.frame.minY
-            let appearance = app.buttons["quickSettingsRoute.appearance"]
-            reveal(appearance, in: app)
-            XCTAssertTrue(appearance.isHittable)
-            let appearanceY = appearance.frame.minY
-            appearance.tap()
-            let destinationTitle = app.staticTexts["lyricsQuickSettingsDestinationTitle"]
-            XCTAssertTrue(app.buttons["closeLyricsQuickSettingsDestination"].waitForExistence(timeout: 4))
-            XCTAssertLessThan(destinationTitle.frame.minY, primaryTopY)
-            XCTAssertFalse(scroll.isHittable)
-            app.buttons["backLyricsQuickSettingsDestination"].tap()
-            XCTAssertTrue(app.buttons["closeLyricsQuickSettingsDestination"].waitForNonExistence(timeout: 4))
-            XCTAssertTrue(panel(app).waitForExistence(timeout: 4))
-            XCTAssertTrue(appearance.isHittable, "Returning must restore the visible route in the original scroll position.")
-            XCTAssertEqual(appearance.frame.minY, appearanceY, accuracy: 3)
+            XCTAssertFalse(app.buttons["quickSettingsRoute.appearance"].exists)
             let search = app.buttons["quickSettingsRoute.lyricsSearch"]
             reveal(search, in: app)
             XCTAssertTrue(search.isHittable)
@@ -313,16 +318,21 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         let selector = app.descendants(matching: .any)["quickSettingsBackground"].firstMatch
         reveal(selector, in: app)
         selector.tap()
+        app.buttons["Apple Music Background"].tap()
+        XCTAssertTrue(panel(app).exists)
+        XCTAssertTrue(app.buttons["quickSettingsAppleBackgroundMore"].waitForExistence(timeout: 3))
+        XCTAssertFalse(app.switches["Follow Music Beat"].exists)
+        selector.tap()
         app.buttons["Mesh (Color Mode 2)"].tap()
         XCTAssertTrue(panel(app).exists)
         let background = app.descendants(matching: .any)["quickSettingsBackground"].firstMatch
         XCTAssertTrue(displayedText(background).contains("Color Mode 2"))
-        let offset = app.buttons["quickSettingsOffsetPlus"]
-        reveal(offset, in: app)
-        XCTAssertTrue(offset.isHittable)
-        offset.tap()
+        let offsetSlider = app.descendants(matching: .any)["quickSettingsOffsetSlider"].firstMatch
+        reveal(offsetSlider, in: app)
+        XCTAssertTrue(offsetSlider.isHittable)
+        offsetSlider.coordinate(withNormalizedOffset: CGVector(dx: 0.72, dy: 0.5)).tap()
         XCTAssertTrue(panel(app).exists)
-        XCTAssertEqual(app.descendants(matching: .any)["quickSettingsOffset"].firstMatch.value as? String, "+0.1 s")
+        XCTAssertNotEqual(app.descendants(matching: .any)["quickSettingsOffset"].firstMatch.value as? String, "+0.0 s")
         app.buttons["quickSettingsOffsetReset"].tap()
         XCTAssertEqual(app.descendants(matching: .any)["quickSettingsOffset"].firstMatch.value as? String, "+0.0 s")
         capture(app, name: "Quick-settings-operations")

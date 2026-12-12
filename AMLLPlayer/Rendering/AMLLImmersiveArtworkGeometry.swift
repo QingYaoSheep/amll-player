@@ -184,3 +184,107 @@ struct ImmersiveBackgroundBlurProfile: Equatable, Sendable {
         return t * t * (3 - 2 * t)
     }
 }
+
+enum ImmersiveArtworkLayer: String, CaseIterable, Identifiable, Codable, Sendable {
+    case background, dimming, video, reflection, transition, bottomFade
+    var id: String { rawValue }
+}
+
+struct ImmersiveArtworkLayerAdjustment: Codable, Equatable, Sendable {
+    var enabled = true
+    var x = 0.0
+    var y = 0.0
+    var width = 1.0
+    var height = 1.0
+    var opacity = 1.0
+
+    func frame(_ original: CGRect) -> CGRect {
+        CGRect(x: original.midX + x - original.width * width / 2,
+               y: original.midY + y - original.height * height / 2,
+               width: original.width * width, height: original.height * height)
+    }
+
+    func validated() -> Self {
+        var value = self
+        func finite(_ value: Double, _ fallback: Double, _ range: ClosedRange<Double>) -> Double {
+            value.isFinite ? min(range.upperBound, max(range.lowerBound, value)) : fallback
+        }
+        value.x = finite(x, 0, -1200 ... 1200)
+        value.y = finite(y, 0, -1200 ... 1200)
+        value.width = finite(width, 1, 0.1 ... 2)
+        value.height = finite(height, 1, 0.1 ... 2)
+        value.opacity = finite(opacity, 1, 0 ... 1)
+        return value
+    }
+}
+
+/// Calibrated layer composition for the portrait immersive artwork stack.
+struct ImmersiveArtworkComposition: Equatable, Sendable {
+    var layers: [String: ImmersiveArtworkLayerAdjustment] = [:]
+    var blurRadius = 32.0
+    var order: [ImmersiveArtworkLayer]?
+    var topFeatherLength: Double?
+
+    static var calibratedDefault: Self {
+        var value = Self()
+        value.blurRadius = Double(ImmersiveArtworkPreset.blurRadius)
+        value.topFeatherLength = Double(ImmersiveArtworkPreset.topFeatherLength)
+        value[.dimming].opacity = ImmersiveArtworkPreset.dimmingOpacity
+        value[.bottomFade] = .init(enabled: false, y: -224, height: 0.17)
+        value[.reflection] = .init(
+            y: Double(ImmersiveArtworkPreset.reflectionYOffset),
+            height: Double(ImmersiveArtworkPreset.reflectionHeightScale),
+            opacity: Double(ImmersiveArtworkPreset.reflectionOpacity)
+        )
+        value[.transition] = .init(
+            y: Double(ImmersiveArtworkPreset.transitionYOffset),
+            height: Double(ImmersiveArtworkPreset.transitionHeightScale),
+            opacity: ImmersiveArtworkPreset.transitionOpacity
+        )
+        for layer in ImmersiveArtworkLayer.allCases { value[layer] = value[layer] }
+        value.order = [.transition, .reflection, .bottomFade, .video, .dimming, .background]
+        return value
+    }
+
+    var orderedLayers: [ImmersiveArtworkLayer] {
+        var result: [ImmersiveArtworkLayer] = []
+        for layer in (order ?? Array(ImmersiveArtworkLayer.allCases.reversed())) where !result.contains(layer) {
+            result.append(layer)
+        }
+        for layer in ImmersiveArtworkLayer.allCases.reversed() where !result.contains(layer) {
+            result.append(layer)
+        }
+        return result
+    }
+
+    func isBelow(_ layer: ImmersiveArtworkLayer, _ other: ImmersiveArtworkLayer) -> Bool {
+        let current = orderedLayers
+        guard let layerIndex = current.firstIndex(of: layer),
+              let otherIndex = current.firstIndex(of: other) else { return false }
+        return layerIndex > otherIndex
+    }
+
+    subscript(_ layer: ImmersiveArtworkLayer) -> ImmersiveArtworkLayerAdjustment {
+        get {
+            var fallback = ImmersiveArtworkLayerAdjustment()
+            if layer == .reflection { fallback.opacity = 0.32 }
+            if layer == .dimming { fallback.opacity = 0.16 }
+            return (layers[layer.rawValue] ?? fallback).validated()
+        }
+        set { layers[layer.rawValue] = newValue.validated() }
+    }
+
+    var validatedBlur: Double { blurRadius.isFinite ? min(80, max(0, blurRadius)) : 32 }
+
+    var validatedTopFeatherLength: Double {
+        guard let value = topFeatherLength, value.isFinite else { return 24 }
+        return min(80, max(0, value))
+    }
+
+    func enablingReflection() -> Self {
+        guard !self[.reflection].enabled else { return self }
+        var value = self
+        value[.reflection].enabled = true
+        return value
+    }
+}

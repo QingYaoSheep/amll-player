@@ -4265,6 +4265,22 @@
         }
       }
     },
+    "quickSettings.currentLyricDelay": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current Lyrics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前歌词延迟"
+          }
+        }
+      }
+    },
     "quickSettings.diagnosticCopied": {
       "localizations": {
         "en": {
@@ -4313,6 +4329,22 @@
         }
       }
     },
+    "quickSettings.globalDelayShort": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Global"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全局延迟"
+          }
+        }
+      }
+    },
     "quickSettings.hdr": {
       "localizations": {
         "en": {
@@ -4341,6 +4373,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "沉浸式歌词"
+          }
+        }
+      }
+    },
+    "quickSettings.lyricDelay": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lyric Delay"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌词延迟"
           }
         }
       }

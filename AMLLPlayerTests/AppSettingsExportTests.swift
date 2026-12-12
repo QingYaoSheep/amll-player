@@ -25,9 +25,6 @@ import XCTest
         desktop.settings.plusLighter = false
         let model = AppModel(environment: .make(configuration: .preview), lyrics: lyrics,
                              renderPreferences: appearances, desktopLyricsPreferences: desktop, musicPreferences: selected)
-        let artwork = ImmersiveArtworkDebugStore(defaults: defaults)
-        artwork.showsButton = false
-        artwork.configuration[.reflection].enabled = false
         let overrides = ["ja": ["言葉": "ことば"]]
 
         defaults.set(false, forKey: AppHaptics.preferenceKey)
@@ -42,7 +39,7 @@ import XCTest
         model.lockScreenLyricsEnabled = true
         model.lockScreenLyricsKeepAliveEnabled = true
         model.lyricsKeepScreenAwake = true
-        let snapshot = try AppSettingsExport(model: model, artwork: artwork, pronunciationOverrides: overrides,
+        let snapshot = try AppSettingsExport(model: model, pronunciationOverrides: overrides,
                                              haptics: AppHaptics(defaults: defaults))
         let data = try snapshot.encoded()
         let decoded = try JSONDecoder().decode(AppSettingsExport.self, from: data)
@@ -58,9 +55,6 @@ import XCTest
         XCTAssertEqual(decoded.lyrics.globalDelay, 0.65)
         XCTAssertEqual(decoded.appearance.current.fontSize, 43)
         XCTAssertEqual(decoded.appearance.savedCustom?.fontSize, 43)
-        XCTAssertEqual(decoded.immersiveArtwork?.validatedBlur, 10)
-        XCTAssertEqual(decoded.immersiveArtwork?[.reflection].enabled, true)
-        XCTAssertEqual(decoded.showsImmersiveArtworkDebugButton, false)
         XCTAssertEqual(decoded.trackLyrics["netease:123"], .init(candidate: candidate, offset: -1.2))
         XCTAssertEqual(decoded.pronunciationOverrides, overrides)
         XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("fixture-token"))
@@ -69,16 +63,14 @@ import XCTest
         legacy.removeValue(forKey: "desktopLyrics")
         legacy.removeValue(forKey: "lockScreenLyricsKeepAlive")
         legacy.removeValue(forKey: "lyricsKeepScreenAwake")
-        legacy.removeValue(forKey: "immersiveArtwork")
-        legacy.removeValue(forKey: "showsImmersiveArtworkDebugButton")
+        legacy["immersiveArtwork"] = ["blurRadius": 28]
+        legacy["showsImmersiveArtworkDebugButton"] = false
         let legacyData = try JSONSerialization.data(withJSONObject: legacy)
         let legacySettings = try JSONDecoder().decode(AppSettingsExport.self, from: legacyData)
         XCTAssertNil(legacySettings.hapticsEnabled)
         XCTAssertNil(legacySettings.desktopLyrics)
         XCTAssertNil(legacySettings.lockScreenLyricsKeepAlive)
         XCTAssertNil(legacySettings.lyricsKeepScreenAwake)
-        XCTAssertNil(legacySettings.immersiveArtwork)
-        XCTAssertNil(legacySettings.showsImmersiveArtworkDebugButton)
     }
 
     func testApplyRestoresPreferencesSelectionsAndPlaybackModes() async throws {
@@ -148,25 +140,15 @@ import XCTest
         sourceModel.lyricsKeepScreenAwake = true
         sourceModel.netEasePlayback.quality = .lossless
         sourceModel.netEasePlayback.restorePlaybackModes(shuffle: true, repeatMode: .one)
-        let sourceArtwork = ImmersiveArtworkDebugStore(defaults: sourceDefaults)
-        sourceArtwork.showsButton = false
-        sourceArtwork.configuration.blurRadius = 28
-        sourceArtwork.configuration.topFeatherLength = 42
-        let targetArtwork = ImmersiveArtworkDebugStore(defaults: defaults)
-
         let data = try AppSettingsExport(
             model: sourceModel,
-            artwork: sourceArtwork,
             pronunciationOverrides: [:],
             haptics: sourceHaptics
         ).encoded()
         let exported = try JSONDecoder().decode(AppSettingsExport.self, from: data)
 
-        try await exported.apply(to: model, artwork: targetArtwork, haptics: haptics)
+        try await exported.apply(to: model, haptics: haptics)
 
-        XCTAssertFalse(targetArtwork.showsButton)
-        XCTAssertEqual(targetArtwork.configuration.validatedBlur, 28)
-        XCTAssertEqual(targetArtwork.configuration.validatedTopFeatherLength, 42)
         XCTAssertFalse(haptics.isEnabled)
         XCTAssertTrue(model.lyricsKeepScreenAwake)
         XCTAssertEqual(model.selectedMusicService, .netease)

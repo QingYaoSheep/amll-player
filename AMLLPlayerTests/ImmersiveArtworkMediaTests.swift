@@ -325,7 +325,7 @@ final class ImmersiveArtworkMediaTests: XCTestCase {
         let loadedStill = await ImmersiveStillArtworkCache().load(url)
         let still = try XCTUnwrap(loadedStill)
         let cover = CGRect(x: 0, y: 0, width: 200, height: 200)
-        var tuning = ImmersiveArtworkDebugConfiguration.calibratedDefault
+        var tuning = ImmersiveArtworkComposition.calibratedDefault
         tuning.order = [.reflection, .transition, .bottomFade, .video, .dimming, .background]
         tuning.blurRadius = 24
         tuning.topFeatherLength = 36

@@ -293,9 +293,11 @@ final class AMLLPlayerUITests: XCTestCase {
         let lyrics = app.descendants(matching: .any)["amllNativeLyricsDisplay"].firstMatch
         XCTAssertTrue(lyrics.waitForExistence(timeout: 5))
         lyrics.swipeUp()
-        let resume = app.buttons["resumeLyricsFollowing"]
-        XCTAssertTrue(resume.waitForExistence(timeout: 3))
-        resume.tap()
+        let browsingProgress = app.descendants(matching: .any)["lyricsBrowsingProgress"].firstMatch
+        XCTAssertTrue(browsingProgress.waitForExistence(timeout: 3))
+        let playPause = app.buttons["lyricsBrowsingPlayPause"]
+        XCTAssertTrue(playPause.isHittable)
+        browsingProgress.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
         app.buttons["lyricsDisplayOptions"].tap()
         let visibility = app.buttons["toggleLyricsVisibility"]
         XCTAssertTrue(visibility.waitForExistence(timeout: 3))

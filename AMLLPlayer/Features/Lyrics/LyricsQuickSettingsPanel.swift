@@ -7,7 +7,7 @@ import UIKit
 final class LyricsQuickSettingsPresentation {
     static let motionAnimation = Animation.spring(response: 0.28, dampingFraction: 0.92)
     enum Destination: String, Identifiable {
-        case devices, queue, listeningRoom, lyricsSearch, appearance, lyricsSources, appleBackground
+        case devices, queue, listeningRoom, lyricsSearch, appleBackground
         var id: String { rawValue }
     }
 
@@ -130,9 +130,8 @@ struct LyricsQuickSettingsButton: View {
 struct LyricsQuickSettingsPresenter: ViewModifier {
     @Bindable var model: AppModel
     @Bindable var presentation: LyricsQuickSettingsPresentation
-    var artworkStatus: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var measuredPanelHeight: CGFloat = 0
+    @State private var measuredContentHeight: CGFloat = 0
     private var floatingPanel: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     func body(content: Content) -> some View {
@@ -152,24 +151,35 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                         if presentation.isPresented {
                             let insets = geometry.safeAreaInsets
                             let available = max(0, geometry.size.height - insets.top - insets.bottom)
-                            let proposedPanelHeight = available * (presentation.destination == nil ? 0.6 : 0.8)
+                            let isDestination = presentation.destination != nil
+                            let basePrimaryHeight = available * 0.6
+                            let proposedHeight = isDestination ? available * 0.8 : basePrimaryHeight
                             let panelBottomPadding: CGFloat = floatingPanel ? insets.bottom + 12 : 0
-                            let activePanelHeight: CGFloat = {
-                                guard presentation.destination == nil, measuredPanelHeight > 0 else {
-                                    return proposedPanelHeight
+                            let activeHeight: CGFloat = {
+                                guard !isDestination, measuredContentHeight > 0 else {
+                                    return proposedHeight
                                 }
-                                return min(proposedPanelHeight, measuredPanelHeight)
+                                return min(proposedHeight, measuredContentHeight)
                             }()
                             let bottomBleed = insets.bottom
                             let availableAbove = max(
                                 0,
-                                geometry.size.height + insets.top - activePanelHeight - panelBottomPadding
+                                geometry.size.height + insets.top - activeHeight - panelBottomPadding
                             )
                             let backdropGeometry = QuickSettingsBackdropBlurGeometry(
                                 width: geometry.size.width,
-                                panelHeight: activePanelHeight + panelBottomPadding + bottomBleed,
+                                panelHeight: activeHeight + panelBottomPadding + bottomBleed,
                                 availableAbove: availableAbove
                             )
+                            let containerHeight = isDestination
+                                ? proposedHeight
+                                : backdropGeometry.totalHeight
+                            let containerBottomPadding = isDestination
+                                ? panelBottomPadding
+                                : (floatingPanel ? 0 : -bottomBleed)
+                            let bottomSafePadding = isDestination
+                                ? 0
+                                : (floatingPanel ? insets.bottom + 12 : insets.bottom)
 
                             Color.clear
                                 .ignoresSafeArea()
@@ -192,20 +202,21 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                             LyricsQuickSettingsPanel(
                                 model: model,
                                 presentation: presentation,
-                                artworkStatus: artworkStatus,
                                 floating: floatingPanel,
                                 screenInsets: insets,
-                                primaryHeight: available * 0.6,
-                                measuredPanelHeight: $measuredPanelHeight
+                                primaryHeight: basePrimaryHeight,
+                                topFadeHeight: backdropGeometry.controlsTopFadeHeight,
+                                bottomSafeInset: bottomSafePadding,
+                                measuredContentHeight: $measuredContentHeight
                             )
                             .frame(width: floatingPanel ? min(560, max(0, geometry.size.width - 40)) : geometry.size.width)
                             // GeometryReader needs a concrete proposal. A maxHeight
                             // alone can collapse to the scroll view's intrinsic height,
                             // leaving the scroll viewport with zero height.
-                            .frame(height: proposedPanelHeight)
+                            .frame(height: containerHeight)
                             .animation(reduceMotion ? nil : LyricsQuickSettingsPresentation.motionAnimation,
                                        value: presentation.destination)
-                            .padding(.bottom, panelBottomPadding)
+                            .padding(.bottom, containerBottomPadding)
                             .transition(
                                 reduceMotion
                                     ? .opacity
@@ -222,7 +233,7 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
         .interactiveDismissDisabled(presentation.isPresented)
         .onChange(of: presentation.isPresented) { _, presented in
             if !presented {
-                measuredPanelHeight = 0
+                measuredContentHeight = 0
             }
         }
         .onChange(of: model.selectedMusicService) { presentation.reset() }
@@ -233,16 +244,16 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
 struct LyricsQuickSettingsPanel: View {
     @Bindable var model: AppModel
     let presentation: LyricsQuickSettingsPresentation
-    var artworkStatus: String? = nil
     let floating: Bool
     let screenInsets: EdgeInsets
     let primaryHeight: CGFloat
-    @Binding var measuredPanelHeight: CGFloat
+    let topFadeHeight: CGFloat
+    let bottomSafeInset: CGFloat
+    @Binding var measuredContentHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var contentHeight: CGFloat = 0
-    @State private var compositingDiagnosticCopied = false
-    @State private var artworkDebug = ImmersiveArtworkDebugStore.shared
+    @State private var sleepTimerExpanded = false
     @AccessibilityFocusState private var focusedRoute: LyricsQuickSettingsPresentation.Destination?
 
     private var configuration: LyricsRenderConfiguration { model.renderPreferences.configuration }
@@ -254,7 +265,7 @@ struct LyricsQuickSettingsPanel: View {
     var body: some View {
         GeometryReader { _ in
             VStack(spacing: 0) {
-                ZStack(alignment: .top) {
+                ZStack(alignment: .bottom) {
                     primaryContent(height: primaryHeight)
                         .scaleEffect(presentation.destination == nil || reduceMotion ? 1 : 0.97, anchor: .center)
                         .opacity(presentation.destination == nil ? 1 : 0)
@@ -273,15 +284,16 @@ struct LyricsQuickSettingsPanel: View {
                 .padding(horizontalSafeInsets)
                 .animation(reduceMotion ? nil : MusicProductMotion.change, value: presentation.destination)
             }
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measuredPanelHeight = $0 }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
             .modifier(QuickSettingsSDR())
-            .frame(maxHeight: .infinity, alignment: .bottom)
         }
         .foregroundStyle(.white)
         .preferredColorScheme(.dark)
         .accessibilityElement(children: .contain)
         .accessibilityAddTraits(.isModal)
+        .onChange(of: presentation.isPresented) { _, presented in
+            if !presented { sleepTimerExpanded = false }
+        }
         .onChange(of: presentation.destination) { old, new in
             if new == nil, presentation.isPresented { focusedRoute = old }
             else { focusedRoute = nil }
@@ -289,27 +301,45 @@ struct LyricsQuickSettingsPanel: View {
         .accessibilityAction(.escape) { presentation.close(reduceMotion: reduceMotion) }
     }
 
-    private func primaryContent(height: CGFloat) -> some View {
-        ScrollView {
+    private func primaryContent(height _: CGFloat) -> some View {
+        let spacerHeight = max(0, topFadeHeight - 10)
+        return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
-                appearance
-                typography
-                playback
-                globalTiming
-                lyricActions
-                more
+                if spacerHeight > 0 {
+                    Color.clear
+                        .frame(height: spacerHeight)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            AppHaptics.shared.play(.controlTap)
+                            presentation.close(reduceMotion: reduceMotion)
+                        }
+                        .accessibilityHidden(true)
+                }
+                VStack(alignment: .leading, spacing: 20) {
+                    appearance
+                        .modifier(QuickSettingsScrollBlurFade(fadeHeight: topFadeHeight))
+                    typography
+                        .modifier(QuickSettingsScrollBlurFade(fadeHeight: topFadeHeight))
+                    playback
+                        .modifier(QuickSettingsScrollBlurFade(fadeHeight: topFadeHeight))
+                    lyricDelay
+                        .modifier(QuickSettingsScrollBlurFade(fadeHeight: topFadeHeight))
+                    lyricActions
+                        .modifier(QuickSettingsScrollBlurFade(fadeHeight: topFadeHeight))
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, bottomSafeInset + 22)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measuredContentHeight = $0 }
             }
-            .padding(.top, 28)
-            .padding(.horizontal, 20)
-            .padding(.bottom, 22)
-            .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
         }
+        .coordinateSpace(name: "quickSettingsScroll")
         .scrollIndicators(.hidden)
         .modifier(ImmersiveLyricsScrollEdge(active: true))
-        .modifier(QuickSettingsTopFadeMask())
+        .modifier(QuickSettingsTopFadeMask(fadeHeight: max(44, topFadeHeight)))
         .accessibilityIdentifier("lyricsQuickSettingsScroll")
-        .frame(height: max(0, min(contentHeight > 0 ? contentHeight : height, height)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
     @ViewBuilder private func destination(_ target: LyricsQuickSettingsPresentation.Destination) -> some View {
@@ -323,15 +353,9 @@ struct LyricsQuickSettingsPanel: View {
             NetEaseRoomView(model: model)
         case .lyricsSearch:
             LyricsSearchView(coordinator: model.lyrics)
-        case .appearance:
-            NavigationStack {
-                LyricsAppearanceView(preferences: model.renderPreferences, coordinator: model.lyrics, model: model)
-            }
         case .appleBackground:
             AppleBackgroundSettings(model: model, embedded: true)
                 .lyricsQuickSettingsDestination("Apple Music 背景")
-        case .lyricsSources:
-            NavigationStack { LyricsSettingsView(coordinator: model.lyrics) }
         }
     }
 
@@ -408,63 +432,51 @@ struct LyricsQuickSettingsPanel: View {
     }
 
     private var typography: some View {
-        let isAutoSize = configuration.sizePreset != nil
+        let currentFontSize = min(
+            52,
+            max(
+                24,
+                (configuration.sizePreset != nil
+                    ? configuration.resolvedFontSize(width: 393, height: 852)
+                    : configuration.fontSize).rounded()
+            )
+        )
+        let formattedFontSize = String(format: "%.0f pt", currentFontSize)
         return section("quickSettings.appearance") {
             QuickSettingsCard {
-                Button {
-                    let next = !isAutoSize
-                    withAnimation(reduceMotion ? nil : MusicProductMotion.change) {
-                        model.renderPreferences.configuration.sizePreset = next ? .medium : nil
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        QuickSettingsIconTile(symbol: "textformat.size", accent: MusicProductStyle.accent)
+                        Text("render.fontSize")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                        Spacer(minLength: 8)
+                        Text(formattedFontSize)
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .modifier(QuickSettingsLiquidGlass(shape: Capsule()))
                     }
-                    AppHaptics.shared.play(.controlTap)
-                } label: {
-                    QuickSettingsCardToggleRow(
-                        title: "appearance.autoSize",
-                        symbol: "textformat.size",
-                        accent: MusicProductStyle.accent,
-                        selected: isAutoSize
+
+                    QuickSettingsControlSlider(
+                        value: Binding(
+                            get: { currentFontSize },
+                            set: { next in
+                                model.renderPreferences.configuration.sizePreset = nil
+                                model.renderPreferences.configuration.fontSize = min(52, max(24, next.rounded()))
+                            }
+                        ),
+                        range: 24 ... 52,
+                        step: 1,
+                        label: "render.fontSize",
+                        formattedValue: formattedFontSize
                     )
-                }
-                .buttonStyle(QuickSettingsRowButtonStyle())
-                .accessibilityLabel(Text("appearance.autoSize"))
-                .accessibilityValue(Text(LocalizedStringKey(isAutoSize ? "quickSettings.on" : "quickSettings.off")))
-                .accessibilityAddTraits(isAutoSize ? .isSelected : [])
-                .accessibilityIdentifier("quickSettingsAutoSize")
-
-                QuickSettingsDivider(inset: 58)
-
-                if isAutoSize {
-                    Picker("render.sizePreset", selection: Binding(get: { configuration.sizePreset ?? .medium }, set: {
-                        if model.renderPreferences.configuration.sizePreset != $0 {
-                            AppHaptics.shared.play(.selection)
-                        }
-                        model.renderPreferences.configuration.sizePreset = $0
-                    })) {
-                        ForEach(AMLLLyricSizePreset.allCases, id: \.self) { preset in
-                            Text(LocalizedStringKey("render.size." + preset.rawValue)).tag(preset)
-                        }
-                    }
-                    .modifier(QuickSettingsCardPickerRow(title: "render.sizePreset", symbol: "textformat", accent: MusicProductStyle.accent))
-                    .accessibilityIdentifier("quickSettingsSizePreset")
-                    .accessibilityValue(Text(LocalizedStringKey("render.size." + (configuration.sizePreset ?? .medium).rawValue)))
-                } else {
-                    Picker("render.fontSize", selection: Binding(get: { configuration.fontSize }, set: {
-                        if model.renderPreferences.configuration.fontSize != $0 {
-                            AppHaptics.shared.play(.selection)
-                        }
-                        model.renderPreferences.configuration.sizePreset = nil
-                        model.renderPreferences.configuration.fontSize = $0
-                    })) {
-                        if ![26.0, 32, 40, 48].contains(configuration.fontSize) {
-                            Text(String(format: "%.0f pt", configuration.fontSize)).tag(configuration.fontSize)
-                        }
-                        Text("render.small").tag(26.0); Text("render.medium").tag(32.0)
-                        Text("render.large").tag(40.0); Text("render.extraLarge").tag(48.0)
-                    }
-                    .modifier(QuickSettingsCardPickerRow(title: "render.fontSize", symbol: "textformat", accent: MusicProductStyle.accent))
                     .accessibilityIdentifier("quickSettingsFontSize")
-                    .accessibilityValue(Text(String(format: "%.0f pt", configuration.fontSize)))
                 }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
 
                 QuickSettingsDivider(inset: 58)
 
@@ -484,6 +496,7 @@ struct LyricsQuickSettingsPanel: View {
                 .modifier(QuickSettingsCardPickerRow(title: "quickSettings.background", symbol: "paintbrush", accent: MusicProductStyle.accent))
                 .accessibilityIdentifier("quickSettingsBackground")
                 .accessibilityValue(Text(backgroundTitle))
+
                 if configuration.backgroundMode == .flowing {
                     quickBackground
                 }
@@ -492,32 +505,22 @@ struct LyricsQuickSettingsPanel: View {
     }
 
     private var quickBackground: some View {
-        let settings = Binding<AppleMusicBackgroundConfiguration>(
-            get: { model.renderPreferences.configuration.appleBackdrop },
-            set: { model.renderPreferences.configuration.appleBackdrop = $0 })
-        return VStack(spacing: 10) {
+        VStack(spacing: 0) {
             QuickSettingsDivider(inset: 58)
-            Toggle("跟随音乐律动", isOn: settings.enabled.hapticSelection())
-                .padding(.horizontal, 16)
-                .foregroundStyle(.white)
-            quickSlider("律动强度", settings.strength, 1).disabled(!settings.wrappedValue.enabled)
-            quickSlider("背景流速", settings.speed, 3)
-            quickSlider("背景亮度", settings.brightness, 2)
-            quickSlider("模糊程度", settings.blur, 2)
             Button {
                 AppHaptics.shared.play(.controlTap)
                 presentation.show(.appleBackground, reduceMotion: reduceMotion)
             } label: {
-                QuickSettingsCardRow(title: "更多背景设置", symbol: "slider.horizontal.3")
+                QuickSettingsCardRow(
+                    title: "更多背景设置",
+                    symbol: "slider.horizontal.3",
+                    accent: MusicProductStyle.accent,
+                    indicator: "chevron.forward"
+                )
             }
             .buttonStyle(QuickSettingsRowButtonStyle())
+            .accessibilityIdentifier("quickSettingsAppleBackgroundMore")
         }
-    }
-
-    private func quickSlider(_ title: LocalizedStringKey, _ value: Binding<Double>, _ upper: Double) -> some View {
-        QuickSettingsControlSlider(value: value, range: 0...upper, step: 0.05, label: title,
-                                   formattedValue: String(format: "%.0f%%", value.wrappedValue * 100))
-            .padding(.horizontal, 16)
     }
 
     private var playback: some View {
@@ -548,6 +551,7 @@ struct LyricsQuickSettingsPanel: View {
                                 Task { await model.setRepeat(mode, feedback: nil) }
                             }.equatable()
                         }
+                        sleepTimerButton
                     }
                 } else if model.selectedMusicService != .spotify, let snapshot = model.playbackSnapshot {
                     let busy = model.isPerformingAction
@@ -564,14 +568,19 @@ struct LyricsQuickSettingsPanel: View {
                             AppHaptics.shared.play(.controlTap)
                             Task { await model.setRepeat(mode, feedback: nil) }
                         }.equatable()
+                        sleepTimerButton
                     }
                 } else {
                     controlTiles {
                         routeTile(model.selectedMusicService == .spotify ? "player.devices" : "AirPlay",
                                   symbol: "airplayaudio", to: .devices)
+                        sleepTimerButton
                     }
                 }
-                sleepTimerCard
+                if sleepTimerExpanded {
+                    sleepTimerCard
+                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96, anchor: .top)))
+                }
             }
             if model.selectedMusicService == .netease, model.netEasePlayback.isPersonalFM {
                 Text("私人 FM 自动续播，退出后可使用随机与循环。")
@@ -580,6 +589,43 @@ struct LyricsQuickSettingsPanel: View {
                     .padding(.horizontal, 4)
             }
         }
+    }
+
+    @ViewBuilder private var sleepTimerButton: some View {
+        switch model.sleepTimer.mode {
+        case .until:
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let remaining = model.sleepTimer.remainingSeconds(at: context.date) ?? 0
+                sleepTimerTileButton(detail: SleepTimerController.formattedDuration(remaining))
+            }
+        case .endOfTrack:
+            sleepTimerTileButton(detail: String(localized: "sleepTimer.endOfTrackShort"))
+        case .off:
+            sleepTimerTileButton(detail: nil)
+        }
+    }
+
+    private func sleepTimerTileButton(detail: String?) -> some View {
+        let active = model.sleepTimer.isActive || sleepTimerExpanded
+        return Button {
+            AppHaptics.shared.play(.controlTap)
+            withAnimation(reduceMotion ? nil : MusicProductMotion.change) {
+                sleepTimerExpanded.toggle()
+            }
+        } label: {
+            QuickSettingsControlTile(
+                title: "sleepTimer.title",
+                symbol: "moon.zzz.fill",
+                detail: detail,
+                selected: active,
+                accent: MusicProductStyle.accent
+            )
+        }
+        .buttonStyle(QuickSettingsTileButtonStyle())
+        .accessibilityLabel(Text("sleepTimer.title"))
+        .accessibilityValue(Text(detail ?? String(localized: "sleepTimer.off")))
+        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityIdentifier("quickSettingsSleepTimerButton")
     }
 
     private var sleepTimerCard: some View {
@@ -697,12 +743,12 @@ struct LyricsQuickSettingsPanel: View {
         timingButton(title, id: id, emphasized: emphasized, perform: perform)
     }
 
-    private var globalTiming: some View {
-        section("quickSettings.globalDelay") {
+    private var lyricDelay: some View {
+        section("quickSettings.lyricDelay") {
             QuickSettingsCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack(spacing: 8) {
-                        Text("quickSettings.globalDelay")
+                        Text("quickSettings.globalDelayShort")
                             .font(.subheadline.weight(.semibold))
                         Spacer(minLength: 8)
                         Text(String(format: "%+.1f s", model.lyrics.globalDelay))
@@ -713,6 +759,13 @@ struct LyricsQuickSettingsPanel: View {
                             .padding(.vertical, 4)
                             .modifier(QuickSettingsLiquidGlass(shape: Capsule()))
                             .accessibilityIdentifier("quickSettingsGlobalDelayValue")
+                        compactResetButton(
+                            id: "quickSettingsGlobalDelayReset",
+                            disabled: abs(model.lyrics.globalDelay) < 0.05
+                        ) {
+                            AppHaptics.shared.play(.controlTap)
+                            model.lyrics.setGlobalDelay(0)
+                        }
                     }
                     QuickSettingsControlSlider(
                         value: Binding(get: { model.lyrics.globalDelay }, set: { model.lyrics.setGlobalDelay($0) }),
@@ -722,12 +775,45 @@ struct LyricsQuickSettingsPanel: View {
                         formattedValue: String(format: "%+.1f s", model.lyrics.globalDelay)
                     )
                     .accessibilityIdentifier("quickSettingsGlobalDelay")
-                    ViewThatFits(in: .horizontal) {
-                        HStack(spacing: 8) { globalDelayButtons }
-                        VStack(alignment: .leading, spacing: 8) { globalDelayButtons }
-                    }
                 }
                 .padding(16)
+
+                QuickSettingsDivider(inset: 16)
+
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 8) {
+                        Text("quickSettings.currentLyricDelay")
+                            .font(.subheadline.weight(.semibold))
+                        Spacer(minLength: 8)
+                        Text(String(format: "%+.1f s", model.lyrics.selection.offset))
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                            .contentTransition(.numericText())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .modifier(QuickSettingsLiquidGlass(shape: Capsule()))
+                            .accessibilityIdentifier("quickSettingsOffset")
+                            .accessibilityValue(Text(String(format: "%+.1f s", model.lyrics.selection.offset)))
+                        compactResetButton(
+                            id: "quickSettingsOffsetReset",
+                            disabled: abs(model.lyrics.selection.offset) < 0.05
+                        ) {
+                            AppHaptics.shared.play(.controlTap)
+                            model.lyrics.setOffset(0)
+                        }
+                    }
+                    QuickSettingsControlSlider(
+                        value: Binding(get: { model.lyrics.selection.offset }, set: { model.lyrics.setOffset($0) }),
+                        range: -10 ... 10,
+                        step: 0.1,
+                        label: "quickSettings.offset",
+                        formattedValue: String(format: "%+.1f s", model.lyrics.selection.offset)
+                    )
+                    .accessibilityIdentifier("quickSettingsOffsetSlider")
+                }
+                .padding(16)
+                .disabled(!canManageLyrics)
+                .opacity(canManageLyrics ? 1 : 0.45)
             }
             Text("quickSettings.globalDelayHelp")
                 .font(.caption)
@@ -736,205 +822,53 @@ struct LyricsQuickSettingsPanel: View {
         }
     }
 
-    @ViewBuilder private var globalDelayButtons: some View {
-        timingButton("−0.1 s", id: "quickSettingsGlobalDelayMinus") {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setGlobalDelay(model.lyrics.globalDelay - 0.1)
+    private func compactResetButton(id: String, disabled: Bool, perform: @escaping () -> Void) -> some View {
+        Button(action: perform) {
+            Text("lyrics.offset.zero")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(disabled ? .white.opacity(0.45) : MusicProductStyle.accent)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 28)
+                .modifier(QuickSettingsLiquidGlass(shape: Capsule(), active: !disabled, interactive: true))
+                .contentShape(Capsule())
         }
-        .accessibilityLabel(Text("lyrics.offset.minus"))
-        timingButton("+0.1 s", id: "quickSettingsGlobalDelayPlus") {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setGlobalDelay(model.lyrics.globalDelay + 0.1)
-        }
-        .accessibilityLabel(Text("lyrics.offset.plus"))
-        timingButton("lyrics.offset.zero", id: "quickSettingsGlobalDelayReset", emphasized: true) {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setGlobalDelay(0)
-        }
+        .buttonStyle(QuickSettingsTileButtonStyle())
+        .disabled(disabled)
+        .accessibilityIdentifier(id)
     }
 
     private var lyricActions: some View {
         section("quickSettings.lyrics") {
-            VStack(spacing: 12) {
-                controlTiles(columns: typeSize.isAccessibilitySize ? 2 : 3) {
-                    routeTile(
-                        "quickSettings.tile.findLyrics",
-                        accessibilityLabel: "lyrics.find",
-                        symbol: "magnifyingglass",
-                        to: .lyricsSearch
-                    )
-                    .accessibilityIdentifier("quickSettingsRoute.lyricsSearch")
+            controlTiles(columns: typeSize.isAccessibilitySize ? 2 : 3) {
+                routeTile(
+                    "quickSettings.tile.findLyrics",
+                    accessibilityLabel: "lyrics.find",
+                    symbol: "magnifyingglass",
+                    to: .lyricsSearch
+                )
+                .accessibilityIdentifier("quickSettingsRoute.lyricsSearch")
 
-                    actionTile(
-                        "quickSettings.tile.refreshLyrics",
-                        accessibilityLabel: "lyrics.refresh",
-                        symbol: "arrow.clockwise"
-                    ) {
-                        AppHaptics.shared.play(.controlTap)
-                        model.lyrics.reload(force: true)
-                    }
-
-                    actionTile(
-                        "quickSettings.tile.autoLyrics",
-                        accessibilityLabel: "lyrics.automatic",
-                        symbol: "arrow.uturn.backward"
-                    ) {
-                        AppHaptics.shared.play(.controlTap)
-                        model.lyrics.restoreAutomatic()
-                    }
+                actionTile(
+                    "quickSettings.tile.refreshLyrics",
+                    accessibilityLabel: "lyrics.refresh",
+                    symbol: "arrow.clockwise"
+                ) {
+                    AppHaptics.shared.play(.controlTap)
+                    model.lyrics.reload(force: true)
                 }
 
-                QuickSettingsCard {
-                    VStack(alignment: .leading, spacing: 12) {
-                        LabeledContent {
-                            Text(String(format: "%+.1f s", model.lyrics.selection.offset))
-                                .font(.subheadline.weight(.semibold))
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 4)
-                                .modifier(QuickSettingsLiquidGlass(shape: Capsule()))
-                        } label: {
-                            Text("quickSettings.offset")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityValue(Text(String(format: "%+.1f s", model.lyrics.selection.offset)))
-                        .accessibilityIdentifier("quickSettingsOffset")
-
-                        ViewThatFits(in: .horizontal) {
-                            HStack(spacing: 8) { offsetButtons }
-                            VStack(alignment: .leading, spacing: 8) { offsetButtons }
-                        }
-                    }
-                    .padding(16)
+                actionTile(
+                    "quickSettings.tile.autoLyrics",
+                    accessibilityLabel: "lyrics.automatic",
+                    symbol: "arrow.uturn.backward"
+                ) {
+                    AppHaptics.shared.play(.controlTap)
+                    model.lyrics.restoreAutomatic()
                 }
             }
         }
         .disabled(!canManageLyrics)
         .opacity(canManageLyrics ? 1 : 0.45)
-    }
-
-    @ViewBuilder private var offsetButtons: some View {
-        timingButton("−0.1 s", id: "quickSettingsOffsetMinus") {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setOffset(model.lyrics.selection.offset - 0.1)
-        }
-        .accessibilityLabel(Text("lyrics.offset.minus"))
-        timingButton("+0.1 s", id: "quickSettingsOffsetPlus") {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setOffset(model.lyrics.selection.offset + 0.1)
-        }
-        .accessibilityLabel(Text("lyrics.offset.plus"))
-        timingButton("lyrics.offset.zero", id: "quickSettingsOffsetReset", emphasized: true) {
-            AppHaptics.shared.play(.controlTap)
-            model.lyrics.setOffset(0)
-        }
-    }
-
-    private var more: some View {
-        section("quickSettings.more") {
-            QuickSettingsCard {
-                Button {
-                    AppHaptics.shared.play(.controlTap)
-                    presentation.show(.appearance, reduceMotion: reduceMotion)
-                } label: {
-                    QuickSettingsCardRow(title: "render.settings", symbol: "slider.horizontal.3", accent: MusicProductStyle.accent, indicator: "chevron.forward")
-                }
-                .buttonStyle(QuickSettingsRowButtonStyle())
-                .accessibilityFocused($focusedRoute, equals: .appearance)
-                .accessibilityIdentifier("quickSettingsRoute.appearance")
-
-                QuickSettingsDivider(inset: 58)
-
-                Button {
-                    AppHaptics.shared.play(.controlTap)
-                    presentation.show(.lyricsSources, reduceMotion: reduceMotion)
-                } label: {
-                    QuickSettingsCardRow(title: "lyrics.settings", symbol: "text.badge.checkmark", accent: MusicProductStyle.accent, indicator: "chevron.forward")
-                }
-                .buttonStyle(QuickSettingsRowButtonStyle())
-                .accessibilityFocused($focusedRoute, equals: .lyricsSources)
-                .accessibilityIdentifier("quickSettingsRoute.lyricsSources")
-
-                QuickSettingsDivider(inset: 58)
-
-                Button {
-                    AppHaptics.shared.play(.controlTap)
-                    model.lyricsKeepScreenAwake.toggle()
-                } label: {
-                    QuickSettingsCardToggleRow(
-                        title: "settings.keepScreenAwake",
-                        symbol: "sun.max",
-                        accent: MusicProductStyle.accent,
-                        selected: model.lyricsKeepScreenAwake
-                    )
-                }
-                .buttonStyle(QuickSettingsRowButtonStyle())
-                .accessibilityLabel(Text("settings.keepScreenAwake"))
-                .accessibilityValue(Text(LocalizedStringKey(model.lyricsKeepScreenAwake ? "quickSettings.on" : "quickSettings.off")))
-                .accessibilityAddTraits(model.lyricsKeepScreenAwake ? .isSelected : [])
-                .accessibilityIdentifier("quickSettingsKeepScreenAwake")
-
-                QuickSettingsDivider(inset: 58)
-
-                Button {
-                    AppHaptics.shared.play(.controlTap)
-                    artworkDebug.showsButton.toggle()
-                } label: {
-                    QuickSettingsCardToggleRow(
-                        title: "quickSettings.artworkDebugButton",
-                        symbol: "rectangle.on.rectangle",
-                        accent: MusicProductStyle.accent,
-                        selected: artworkDebug.showsButton
-                    )
-                }
-                .buttonStyle(QuickSettingsRowButtonStyle())
-                .accessibilityLabel(Text("quickSettings.artworkDebugButton"))
-                .accessibilityValue(Text(LocalizedStringKey(artworkDebug.showsButton ? "quickSettings.on" : "quickSettings.off")))
-                .accessibilityAddTraits(artworkDebug.showsButton ? .isSelected : [])
-                .accessibilityIdentifier("quickSettingsArtworkDebugButton")
-
-                if AppDiagnosticsVisibility.shared.isUnlocked {
-                    QuickSettingsDivider(inset: 58)
-
-                    Button {
-                        AppHaptics.shared.play(.controlTap)
-                        UIPasteboard.general.string = LyricsCompositingDiagnostics.text(
-                            configuration: configuration,
-                            profile: model.renderPreferences.profile
-                        )
-                        withAnimation(reduceMotion ? nil : MusicProductMotion.change) {
-                            compositingDiagnosticCopied = true
-                        }
-                    } label: {
-                        QuickSettingsCardRow(
-                            title: LocalizedStringKey(compositingDiagnosticCopied ? "quickSettings.diagnosticCopied" : "quickSettings.copyCompositingDiagnostics"),
-                            symbol: compositingDiagnosticCopied ? "checkmark.circle.fill" : "doc.on.doc",
-                            accent: MusicProductStyle.accent
-                        )
-                    }
-                    .buttonStyle(QuickSettingsRowButtonStyle())
-                    .accessibilityIdentifier("quickSettingsCopyCompositingDiagnostics")
-                }
-            }
-
-            if AppDiagnosticsVisibility.shared.isUnlocked, let artworkStatus, !artworkStatus.isEmpty {
-                Text(artworkStatus)
-                    .font(.footnote)
-                    .foregroundStyle(.white.opacity(0.62))
-                    .padding(.horizontal, 4)
-            }
-            if let document = model.lyrics.document, let credit = configuration.credits.content(in: document) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(LocalizedStringKey("render.creditLabel." + credit.kind.rawValue))
-                    Text(credit.names.joined(separator: " · "))
-                }
-                .font(.footnote)
-                .foregroundStyle(.white.opacity(0.62))
-                .padding(.horizontal, 4)
-            }
-        }
     }
 
     private func setting(_ key: WritableKeyPath<LyricsRenderConfiguration, Bool>) -> Binding<Bool> {
@@ -1127,25 +1061,49 @@ private struct LyricsQuickSettingsDestinationChrome: ViewModifier {
 }
 
 private struct QuickSettingsTopFadeMask: ViewModifier {
-    static let fadeHeight: CGFloat = 44
+    let fadeHeight: CGFloat
 
     func body(content: Content) -> some View {
+        let clamped = max(24, fadeHeight)
         content.mask {
             VStack(spacing: 0) {
                 LinearGradient(
                     stops: [
                         .init(color: .clear, location: 0.0),
-                        .init(color: .black.opacity(0.12), location: 0.20),
-                        .init(color: .black.opacity(0.55), location: 0.45),
-                        .init(color: .black.opacity(0.94), location: 0.64),
+                        .init(color: .black.opacity(0.10), location: 0.25),
+                        .init(color: .black.opacity(0.45), location: 0.50),
+                        .init(color: .black.opacity(0.86), location: 0.78),
                         .init(color: .black, location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: Self.fadeHeight)
+                .frame(height: clamped)
                 Color.black
             }
+        }
+    }
+}
+
+private struct QuickSettingsScrollBlurFade: ViewModifier {
+    let fadeHeight: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        if fadeHeight > 1 {
+            let allowBlur = !reduceMotion
+            let fadeSpan = fadeHeight
+            content.visualEffect { view, proxy in
+                let frame = proxy.frame(in: .named("quickSettingsScroll"))
+                let anchorY = min(frame.minY + min(frame.height * 0.35, 36), frame.maxY)
+                let progress = min(1, max(0, anchorY / fadeSpan))
+                let smooth = progress * progress * (3 - 2 * progress)
+                return view
+                    .blur(radius: allowBlur ? (1 - smooth) * 12 : 0)
+                    .opacity(smooth)
+            }
+        } else {
+            content
         }
     }
 }
@@ -1181,6 +1139,9 @@ private struct QuickSettingsRepeatMenu: View, Equatable {
                 accent: MusicProductStyle.accent
             )
         }
+        .menuStyle(.button)
+        .buttonStyle(QuickSettingsTileButtonStyle())
+        .menuIndicator(.hidden)
         .disabled(busy)
         .accessibilityLabel(Text("quickSettings.repeat"))
         .accessibilityIdentifier("quickSettingsRepeat")
@@ -1499,35 +1460,6 @@ private struct QuickSettingsCardRow: View {
         .padding(.vertical, 11)
         .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
         .contentShape(Rectangle())
-    }
-}
-
-private struct QuickSettingsCardToggleRow: View {
-    let title: LocalizedStringKey
-    let symbol: String
-    var accent: Color = MusicProductStyle.accent
-    let selected: Bool
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        HStack(spacing: 12) {
-            QuickSettingsIconTile(symbol: symbol, accent: accent, selected: selected)
-
-            Text(title)
-                .font(.subheadline.weight(.medium))
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(selected ? .white : .white.opacity(0.38))
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 11)
-        .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-        .contentShape(Rectangle())
-        .animation(reduceMotion ? nil : MusicProductMotion.change, value: selected)
     }
 }
 

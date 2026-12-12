@@ -11,6 +11,7 @@ import XCTest
 
         XCTAssertEqual(geometry.blurRadius, 14, accuracy: 0.001)
         XCTAssertEqual(geometry.effectiveTopExtension, 140, accuracy: 0.001)
+        XCTAssertEqual(geometry.controlsTopFadeHeight, 140, accuracy: 0.001)
         XCTAssertEqual(geometry.dimmingOpacity, 0.14, accuracy: 0.001)
         XCTAssertEqual(geometry.totalHeight, 640, accuracy: 0.001)
         XCTAssertEqual(geometry.fadeHeight, 320, accuracy: 0.001)
@@ -40,6 +41,7 @@ import XCTest
         )
 
         XCTAssertEqual(geometry.effectiveTopExtension, 40, accuracy: 0.001)
+        XCTAssertEqual(geometry.controlsTopFadeHeight, 40, accuracy: 0.001)
         XCTAssertEqual(geometry.totalHeight, 360, accuracy: 0.001)
         XCTAssertEqual(geometry.fadeHeight, 180, accuracy: 0.001)
         XCTAssertEqual(geometry.profile.strength(at: 0), 0, accuracy: 0.001)

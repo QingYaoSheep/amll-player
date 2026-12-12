@@ -23,8 +23,6 @@ struct AMLLLyricsPlayer: View {
     @State private var artworkLoader = AnimatedArtworkLoader()
     @State private var artworkNetwork = ArtworkNetworkPolicy.shared
     @State private var artworkPortraitViewport = false
-    @State private var artworkDebug = ImmersiveArtworkDebugStore.shared
-    @State private var showingArtworkDebug = false
     @State private var presentation = LyricsPagePresentationCoordinator()
     @State private var artworkFrame: CGRect?
     @Namespace private var metadataMotion
@@ -103,37 +101,13 @@ struct AMLLLyricsPlayer: View {
             .offset(y: drag.offset)
             .opacity(immersive ? 1 : drag.opacity)
             .overlay(alignment: .top) { dismissalHandle(metrics: metrics, room: room) }
-            .overlay(alignment: .topTrailing) {
-                if artworkDebug.showsButton, let item = model.playbackSnapshot?.item,
-                   lyricLayout != nil || mountsImmersiveArtwork(item, size: geometry.size) {
-                    ImmersiveArtworkDebugButton { showingArtworkDebug = true }
-                        .padding(.top, geometry.safeAreaInsets.top + 48).padding(.trailing, 16)
-                }
-            }
-            .sheet(isPresented: $showingArtworkDebug) {
-                ImmersiveArtworkDebugPanel(
-                    viewport: geometry.size,
-                    video: lyricLayout?.visibleCover ?? AMLLImmersiveArtworkGeometry.fittedFrame(
-                        container: artworkDebug.configuration[.video].frame(
-                            AMLLImmersiveArtworkGeometry.frame(
-                                viewport: geometry.size,
-                                video: artworkLoader.videoSize ?? .zero
-                            )
-                        ),
-                        source: artworkLoader.videoSize ?? CGSize(width: 9, height: 16)
-                    ),
-                    backgroundDimming: configuration.backgroundDimming ?? 0.16
-                )
-                .presentationDetents([.medium, .large])
-            }
         }
         .ignoresSafeArea()
         .onAppear { model.beginLyricsPageVisibility() }
         .onDisappear { model.endLyricsPageVisibility() }
         .preferredColorScheme(.dark)
         .statusBarHidden(false)
-        .modifier(LyricsQuickSettingsPresenter(model: model, presentation: quickSettings,
-            artworkStatus: configuration.animatedArtwork?.enabled == true ? artworkStatus : nil))
+        .modifier(LyricsQuickSettingsPresenter(model: model, presentation: quickSettings))
         .sheet(isPresented: $search) { LyricsSearchView(coordinator: model.lyrics) }
         .sheet(isPresented: $devices) { DevicePickerView(model: model) }
         .onChange(of: model.playbackSnapshot?.item?.uri) { browsing = false }
@@ -306,7 +280,7 @@ struct AMLLLyricsPlayer: View {
                 }
             }
             .frame(width: min(440, size.width * 0.42))
-            lyricCanvas(snapshot)
+            lyricCanvas(snapshot, showsBrowsingControls: false)
                 .opacity(presentation.mode.showsLyrics ? 1 : 0)
                 .allowsHitTesting(configuration.showLyrics).accessibilityHidden(!configuration.showLyrics)
         }
@@ -317,7 +291,8 @@ struct AMLLLyricsPlayer: View {
 
     @ViewBuilder
     private func lyricCanvas(_ snapshot: PlaybackSnapshot, fadeTop: CGFloat? = nil,
-                             renderConfiguration: LyricsRenderConfiguration? = nil) -> some View {
+                             renderConfiguration: LyricsRenderConfiguration? = nil,
+                             showsBrowsingControls: Bool = true) -> some View {
         if let document = model.lyrics.document, !document.lines.isEmpty {
             ZStack(alignment: .bottom) {
                 AMLLLyricsDisplay(
@@ -333,8 +308,10 @@ struct AMLLLyricsPlayer: View {
                 // lyric viewport the whole shell so its display link and
                 // layout cache use the complete Apple Music-derived viewport.
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                ReturnCurrentLyricsPill(visible: browsing) { resumeToken += 1 }
-                    .padding(.bottom, 34)
+                if showsBrowsingControls, configuration.showControls {
+                    LyricsBrowsingControlsOverlay(model: model, snapshot: snapshot, visible: browsing)
+                        .padding(.bottom, 20)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -462,7 +439,7 @@ struct AMLLLyricsPlayer: View {
         return .resolve(viewport: size, artwork: source, informationHeight: immersiveInformationHeight,
                         bottomInset: bottomInset, isVideo: presentsVideo,
                         informationTextBottom: immersiveInformationTextBottom,
-                        artworkAdjustment: artworkDebug.configuration[.video])
+                        artworkAdjustment: ImmersiveArtworkComposition.calibratedDefault[.video])
     }
 
     private var immersiveLyricsHasVideo: Bool {
@@ -532,7 +509,7 @@ struct AMLLLyricsPlayer: View {
         let mediaLayout: ImmersiveArtworkMedia.Layout = immersive
             ? .immersive(cover: cover, viewport: size, presentsFrame: canKeepVideo && artworkLoader.hasPresentedFrame,
                 reduceTransparency: reduceTransparency, excludesStatusBarBlur: layout != nil,
-                tuning: artworkDebug.configuration, backgroundDimming: configuration.backgroundDimming ?? 0.16)
+                tuning: .calibratedDefault, backgroundDimming: configuration.backgroundDimming ?? 0.16)
             : .inline(frame: inlineFrame,
                 visible: showsInlineCover && (currentStillFrame != nil || showsInlineVideo),
                 presentsFrame: showsInlineVideo && artworkLoader.hasPresentedFrame,

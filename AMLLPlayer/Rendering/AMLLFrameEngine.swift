@@ -666,9 +666,9 @@ struct AMLLFrameEngine {
             scrollOffset = min(scrollMaximum, max(scrollMinimum, scrollOffset + delta))
         case let .endBrowsing(velocity):
             touching = false
-            // A short, bounded coast after release. Units are points/ms;
-            // the decay below integrates independently of display refresh.
-            scrollVelocity = velocity.isFinite ? min(0.8, max(-0.8, velocity / 1000)) : 0
+            // Standard iOS UIScrollView deceleration rate (0.998 / ms -> tau ~= 0.50 s).
+            // Units are points/ms; the decay below integrates independently of display refresh.
+            scrollVelocity = velocity.isFinite ? min(4.5, max(-4.5, velocity / 1000)) : 0
             let releasedTime = (previousInput?.position ?? 0) - (previousInput?.offset ?? 0)
             resumeAtLineStart = document.groups.map { document.actualLineStarts[$0.main] }
                 .filter { $0 > releasedTime }.min()
@@ -751,9 +751,9 @@ struct AMLLFrameEngine {
                 motions[index].backgroundRetirement = nil
             }
         }
-        if browsing, !touching, abs(scrollVelocity) > 0.001, elapsed > 0 {
-            let decay = exp(-elapsed / 0.12)
-            let distance = scrollVelocity * 120 * (1 - decay)
+        if browsing, !touching, abs(scrollVelocity) > 0.005, elapsed > 0 {
+            let decay = exp(-elapsed / 0.50)
+            let distance = scrollVelocity * 500 * (1 - decay)
             let nextOffset = min(scrollMaximum, max(scrollMinimum, scrollOffset - distance))
             scrollVelocity = nextOffset == scrollOffset ? 0 : scrollVelocity * decay
             scrollOffset = nextOffset

@@ -51,8 +51,6 @@ struct FullscreenLyricsPlayer: View {
     @State private var immersiveArtworkSource = ImmersiveLyricsArtworkSource.placeholder
     @State private var immersiveInformationHeight: CGFloat = 64
     @State private var immersiveInformationTextBottom: CGFloat?
-    @State private var artworkDebug = ImmersiveArtworkDebugStore.shared
-    @State private var showingArtworkDebug = false
     @State private var immersiveViewport = false
     @State private var presentation = LyricsPagePresentationCoordinator()
     @State private var phoneControlsHeight: CGFloat = 0
@@ -87,7 +85,7 @@ struct FullscreenLyricsPlayer: View {
                         artwork: source.size, informationHeight: immersiveInformationHeight,
                         bottomInset: geometry.safeAreaInsets.bottom, isVideo: source.isVideo,
                         informationTextBottom: immersiveInformationTextBottom,
-                        artworkAdjustment: artworkDebug.configuration[.video]) : nil
+                        artworkAdjustment: ImmersiveArtworkComposition.calibratedDefault[.video]) : nil
                 ZStack {
                     if configuration.backgroundMode == .flowing {
                         if layout == nil {
@@ -190,20 +188,6 @@ struct FullscreenLyricsPlayer: View {
                 }
                 .onPreferenceChange(ImmersiveInformationTextBottomKey.self) { bottom in
                     if let bottom, abs((immersiveInformationTextBottom ?? -1) - bottom) > 0.5 { immersiveInformationTextBottom = bottom }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if layout != nil, artworkDebug.showsButton {
-                        ImmersiveArtworkDebugButton { showingArtworkDebug = true }
-                            .padding(.top, geometry.safeAreaInsets.top + 48).padding(.trailing, 16)
-                    }
-                }
-                .sheet(isPresented: $showingArtworkDebug) {
-                    ImmersiveArtworkDebugPanel(
-                        viewport: geometry.size,
-                        video: layout?.visibleCover ?? .zero,
-                        backgroundDimming: configuration.backgroundDimming ?? 0.16
-                    )
-                    .presentationDetents([.medium, .large])
                 }
             }
             .ignoresSafeArea(.container, edges: immersiveViewport ? .all : [])
@@ -377,20 +361,21 @@ struct FullscreenLyricsPlayer: View {
                                  fadeTop: immersiveLayout != nil ? 0 : nil)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 if immersiveLayout == nil && tabletConfiguration == nil {
-                    returnCurrentButton
+                    if configuration.showControls {
+                        LyricsBrowsingControlsOverlay(model: model, snapshot: snapshot, visible: browsing)
+                            .padding(.bottom, 16)
+                    }
                     credits
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .overlay(alignment: .bottom) {
                 if tabletConfiguration != nil {
-                    VStack(spacing: 0) {
-                        if browsing { returnCurrentButton }
-                        credits
-                    }
-                    .padding(.bottom, 18)
-                } else if immersiveLayout != nil, browsing {
-                    returnCurrentButton
+                    credits
+                        .padding(.bottom, 18)
+                } else if immersiveLayout != nil, configuration.showControls {
+                    LyricsBrowsingControlsOverlay(model: model, snapshot: snapshot, visible: browsing)
+                        .padding(.bottom, 20)
                 }
             }
             .opacity(presentation.mode.showsLyrics ? 1 : 0)
@@ -418,10 +403,6 @@ struct FullscreenLyricsPlayer: View {
                 Spacer()
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-    }
-
-    private var returnCurrentButton: some View {
-        ReturnCurrentLyricsPill(visible: browsing) { resumeToken += 1 }
     }
 
     private func compatibilityConfiguration(layout: ImmersiveLyricsLayout?) -> LyricsRenderConfiguration {

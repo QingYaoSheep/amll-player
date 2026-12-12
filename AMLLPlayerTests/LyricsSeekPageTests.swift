@@ -82,8 +82,17 @@ import XCTest
     }
 
     func testOrdinaryMeshForegroundBlendingSurvivesReentryAndLayoutChanges() async throws {
+        try await verifyOrdinaryBlending(.meshColorMode2)
+    }
+
+    func testAppleBackgroundRestoresCompositingAndHDRWhenLeavingImmersive() async throws {
+        try await verifyOrdinaryBlending(.flowing)
+    }
+
+    private func verifyOrdinaryBlending(_ mode: LyricsRenderConfiguration.BackgroundMode) async throws {
         let (model, player, song) = try await makeModel()
-        model.renderPreferences.configuration.backgroundMode = .meshColorMode2
+        model.renderPreferences.configuration.backgroundMode = mode
+        if mode == .flowing { model.renderPreferences.configuration.hdr = .init(enabled: true) }
         try await start(model, song)
         // An item and lyric document can be ready while AVPlayer is still
         // buffering. Establish a live clock before testing layout continuity.
@@ -102,7 +111,8 @@ import XCTest
                 .environment(\.scenePhase, .active))
             window.rootViewController = host; window.makeKeyAndVisible()
             host.loadViewIfNeeded(); host.view.frame = window.bounds; host.view.layoutIfNeeded()
-            _ = try await waitForCanvas(host.view)
+            let canvas = try await waitForCanvas(host.view)
+            if mode == .flowing { canvas.hdrCapabilitiesOverride = .init(supportsEDR: true, headroom: 2) }
             try await assertMeshSurface(host.view, opaque: false)
             if entry == 0 {
                 model.renderPreferences.configuration.immersiveLyrics = true
@@ -113,6 +123,15 @@ import XCTest
                 try await assertMeshSurface(host.view, opaque: true)
                 model.renderPreferences.configuration.showLyrics = true
                 try await assertMeshSurface(host.view, opaque: false)
+            }
+            if mode == .flowing {
+                XCTAssertTrue(findCanvas(host.view) === canvas)
+                try await wait("HDR after ordinary presentation") {
+                    canvas.hdrFrameState?.outputBrightness == LyricsHDRConfiguration.targetBrightness
+                }
+                let container = try XCTUnwrap(descendants(host.view).compactMap { $0 as? AMLLFlowingBackgroundSurface }.first)
+                XCTAssertFalse(container.isOpaque)
+                XCTAssertFalse(container.layer.isOpaque)
             }
             XCTAssertTrue(player.currentItem === item)
             XCTAssertEqual(model.lyricsSeekRevision, revision)

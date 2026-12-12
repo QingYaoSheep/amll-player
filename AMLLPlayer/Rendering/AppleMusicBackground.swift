@@ -54,6 +54,7 @@ struct AppleMusicBackground: UIViewRepresentable {
     let lyrics: Bool
     let playing: Bool
     let netEase: Bool
+    var allowsForegroundBlending = false
     var status: ((String) -> Void)?
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.accessibilityReduceTransparency) private var opaque
@@ -62,13 +63,26 @@ struct AppleMusicBackground: UIViewRepresentable {
     func makeUIView(context: Context) -> AMLLFlowingBackgroundSurface {
         let driver = context.coordinator
         let surface = AMLLFlowingBackgroundSurface(device: driver.renderer?.device)
+        configureComposition(surface)
         driver.surface = surface
         surface.metal.delegate = driver
         surface.metal.isHidden = true
         return surface
     }
     func updateUIView(_ surface: AMLLFlowingBackgroundSurface, context: Context) {
+        configureComposition(surface)
         context.coordinator.update(self, reduced: reduced, opaque: opaque)
+    }
+
+    private func configureComposition(_ surface: AMLLFlowingBackgroundSurface) {
+        // Match the ordinary Mesh compositing boundary. The shader still writes alpha 1.
+        let blend = allowsForegroundBlending && !opaque
+        for view in [surface as UIView, surface.metal as UIView] {
+            guard view.isOpaque != !blend || view.layer.isOpaque != !blend || (blend && view.backgroundColor != .clear) else { continue }
+            view.isOpaque = !blend
+            view.layer.isOpaque = !blend
+            view.backgroundColor = blend ? .clear : UIColor(white: 0.08, alpha: 1)
+        }
     }
     static func dismantleUIView(_ view: AMLLFlowingBackgroundSurface, coordinator: Driver) {
         coordinator.stop()
@@ -86,6 +100,14 @@ struct AppleMusicBackground: UIViewRepresentable {
         private var report: ((String) -> Void)?
         private var lastStatus = ""
         private var failedURL: URL?
+        private var fallbackImage: CGImage?
+
+        private func applyFallbackBrightness() {
+            guard let image = fallbackImage else { return }
+            let exposure = log2(max(0.000001,settings.brightness))
+            let adjusted = CIImage(cgImage: image).applyingFilter("CIExposureAdjust",parameters: ["inputEV": exposure])
+            surface?.fallback.image = UIImage(ciImage: adjusted)
+        }
 
         func update(_ input: AppleMusicBackground, reduced: Bool, opaque: Bool) {
             self.reduced = reduced
@@ -93,11 +115,13 @@ struct AppleMusicBackground: UIViewRepresentable {
             lyrics = input.lyrics
             netEase = input.netEase
             report = input.status
+            let brightnessChanged = settings.brightness != input.settings.brightness
             settings = input.settings
             guard input.active, let url = input.url else {
                 stop()
                 if input.url == nil {
                     current = nil
+                    fallbackImage = nil
                     surface?.fallback.image = nil
                     surface?.metal.isHidden = true
                     renderer?.clear()
@@ -110,7 +134,9 @@ struct AppleMusicBackground: UIViewRepresentable {
             ArtworkAudio.shared.listen(self,enabled: running && netEase && settings.enabled && !reduced && lyrics && settings.strength > 0)
             surface?.metal.isPaused = !running
             surface?.metal.isHidden = !running || surface?.fallback.image == nil
+            surface?.fallback.isHidden = running
             if !running {
+                if brightnessChanged || last != nil { applyFallbackBrightness() }
                 last = nil
                 if lastStatus != "静态背景" {
                     lastStatus = "静态背景"
@@ -127,10 +153,14 @@ struct AppleMusicBackground: UIViewRepresentable {
                     let result = await Task.detached(priority: .utility) { ArtworkPixels(data) }.value
                     guard let result else { throw URLError(.cannotDecodeContentData) }
                     guard let self, !Task.isCancelled, current == url else { return }
-                    surface?.fallback.image = UIImage(cgImage: result.fallback)
+                    fallbackImage = result.fallback
+                    applyFallbackBrightness()
                     renderer?.install(result.rgba,black: result.black)
                     renderer?.frame.resetAudio()
-                    if let surface { surface.metal.isHidden = surface.metal.isPaused }
+                    if let surface {
+                        surface.metal.isHidden = surface.metal.isPaused
+                        surface.fallback.isHidden = !surface.metal.isPaused
+                    }
                     loading = nil
                 } catch {
                     guard let self, !Task.isCancelled, current == url else { return }
@@ -140,6 +170,7 @@ struct AppleMusicBackground: UIViewRepresentable {
                     renderer?.clear()
                     surface?.metal.isHidden = true
                     surface?.metal.isPaused = true
+                    fallbackImage = nil
                     surface?.fallback.image = nil
                     ArtworkAudio.shared.listen(self,enabled: false)
                 }
@@ -160,7 +191,9 @@ struct AppleMusicBackground: UIViewRepresentable {
         func draw(in view: MTKView) {
             guard let renderer, !renderer.failed else {
                 stop()
+                applyFallbackBrightness()
                 view.isHidden = true
+                surface?.fallback.isHidden = false
                 return
             }
             let now = CACurrentMediaTime()

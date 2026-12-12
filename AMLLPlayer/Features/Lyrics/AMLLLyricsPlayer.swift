@@ -537,7 +537,7 @@ struct AMLLLyricsPlayer: View {
                 visible: showsInlineCover && (currentStillFrame != nil || showsInlineVideo),
                 presentsFrame: showsInlineVideo && artworkLoader.hasPresentedFrame,
                 radius: configuration.artworkCornerRadius ?? (tabletCover != nil || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
-                    ? 14 : configuration.showLyrics ? 11 : 12), dimming: configuration.backgroundDimming ?? 0.16)
+                    ? 14 : configuration.showLyrics ? 11 : 12), dimming: configuration.backgroundMode == .flowing ? 0 : (configuration.backgroundDimming ?? 0.16))
         var video = canKeepVideo ? immersiveVideo(item) : nil
         if !immersive && !showsInlineVideo { video?.active = false }
         return ImmersiveArtworkMedia(video: video,
@@ -576,6 +576,9 @@ struct AMLLLyricsPlayer: View {
     }
 
     private func needsMeshForegroundBlending(immersive: Bool) -> Bool {
+        if configuration.backgroundMode == .flowing {
+            return configuration.showLyrics && !immersive && !reduceTransparency
+        }
         guard #available(iOS 27.0, *) else { return false }
         return UIDevice.current.userInterfaceIdiom == .phone && configuration.showLyrics && !immersive
             && !reduceTransparency && (configuration.backgroundMode ?? .mesh).isMesh

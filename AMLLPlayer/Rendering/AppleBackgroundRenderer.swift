@@ -229,7 +229,8 @@ struct ArtworkKernel: Decodable {
         guard let screen = encoder(cmd,destination,present) else { failed = true; return nil }
         screen.setFragmentTexture(first,index: 0)
         screen.setFragmentTexture(second,index: 1)
-        screen.setFragmentBytes(&fraction,length: 4,index: 0)
+        var output = SIMD2<Float>(fraction,Float(c.brightness))
+        screen.setFragmentBytes(&output,length: 8,index: 0)
         screen.drawPrimitives(type: .triangle,vertexStart: 0,vertexCount: 3)
         screen.endEncoding()
         if let drawable { cmd.present(drawable) }

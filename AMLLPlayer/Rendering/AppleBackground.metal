@@ -77,7 +77,8 @@ fragment float4 artworkFilter(ArtworkVertex in [[stage_in]], texture2d<float> sr
 }
 
 fragment float4 artworkPresent(ArtworkVertex in [[stage_in]], texture2d<float> a [[texture(0)]],
-                               texture2d<float> b [[texture(1)]], constant float &t [[buffer(0)]]) {
+                               texture2d<float> b [[texture(1)]], constant float2 &output [[buffer(0)]]) {
     constexpr sampler s(address::clamp_to_edge,filter::linear);
-    return mix(a.sample(s,in.uv),b.sample(s,in.uv),t);
+    float3 rgb = mix(a.sample(s,in.uv).rgb,b.sample(s,in.uv).rgb,output.x);
+    return float4(saturate(rgb*output.y),1);
 }

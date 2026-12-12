@@ -94,8 +94,8 @@ struct FullscreenLyricsPlayer: View {
                             AppleMusicBackground(url: model.playbackSnapshot?.item?.artworkURL,
                                 active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
                                 settings: configuration.appleBackdrop, lyrics: configuration.showLyrics,
-                                playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease)
-                                .overlay(Color.black.opacity(configuration.backgroundDimming ?? 0.16))
+                                playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease,
+                                allowsForegroundBlending: configuration.showLyrics)
                                 .allowsHitTesting(false)
                         }
                     } else {

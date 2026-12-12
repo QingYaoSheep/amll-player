@@ -24,7 +24,6 @@ struct AppleBackgroundSettings: View {
                 playing: model.playbackSnapshot?.isPlaying == true,
                 netEase: model.selectedMusicService == .netease,
                 status: { status = $0 })
-                .overlay(Color.black.opacity(config.backgroundDimming ?? 0.16))
             if artwork == nil {
                 Label("暂无封面",systemImage: "music.note").foregroundStyle(.white)
             }
@@ -69,6 +68,7 @@ struct AppleBackgroundSettings: View {
                         }
                         SettingsSection("色彩与模糊") {
                             SettingsGroup {
+                                slider("背景亮度",\.brightness,0...2)
                                 slider("模糊程度",\.blur,0...2)
                                 slider("饱和度",\.saturation,0...2)
                                 slider("对比度",\.contrast,0.5...1.5)

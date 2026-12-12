@@ -24,7 +24,7 @@ import UIKit
         let canvases = views.compactMap { $0 as? AMLLNativeCanvas }.filter { $0.window != nil }
         let build = Bundle.main.object(forInfoDictionaryKey: "AMLLBuildCommit") as? String ?? "unknown"
         var lines = ["歌词混色诊断：\(build.prefix(8))", "系统：\(UIDevice.current.systemVersion)；布局：\(profile.rawValue)",
-            "Mesh 混色策略：iOS 27+ 普通 iPhone 歌词使用透明合成；实际见背景 Metal 的 opaque／alpha 字段",
+            "普通歌词透明合成：Apple Music 背景及 iOS 27+ iPhone Mesh；实际见背景 Metal 的 opaque／alpha 字段",
             "背景：\((configuration.backgroundMode ?? .mesh).rawValue)；沉浸歌词：\(configuration.immersiveLyrics == true)",
             "HDR 设置：\(configuration.hdr?.enabled == true)；减少透明度：\(UIAccessibility.isReduceTransparencyEnabled)",
             "原生画布：\(canvases.count)"]

@@ -230,7 +230,7 @@ struct LyricsAppearanceView: View {
                     }
                     .settingsPickerRow("背景模式", icon: "paintbrush", iconColor: MusicProductStyle.accent)
 
-                    if preferences.profile == .amll {
+                    if preferences.profile == .amll && preferences.configuration.backgroundMode != .flowing {
                         SettingsDivider(inset: 16)
                         adjustment("appearance.dimming", key: \.backgroundDimming, fallback: 0.16, range: 0 ... 0.8, step: 0.04)
                     }

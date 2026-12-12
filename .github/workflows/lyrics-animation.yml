@@ -96,6 +96,7 @@ jobs:
           mkdir -p build
           xcodebuild test -project AMLLPlayer.xcodeproj -scheme AMLLPlayer \
             -destination "platform=iOS Simulator,id=$CI_IPHONE_UDID" \
+            -only-testing:AMLLPlayerTests/LyricsSeekPageTests/testAppleBackgroundRestoresCompositingAndHDRWhenLeavingImmersive \
             -only-testing:AMLLPlayerTests/AppleBackgroundTests \
             -collect-test-diagnostics never CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/background-tests.log
       - name: Report background tests

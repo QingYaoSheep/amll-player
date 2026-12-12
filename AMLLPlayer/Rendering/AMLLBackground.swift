@@ -56,7 +56,8 @@ struct AMLLBackground: View {
             }
             if mode == .flowing {
                 AppleMusicBackground(url: artworkURL, active: active, settings: effectiveApple,
-                                     lyrics: lyricsVisible, playing: playing, netEase: netEase)
+                                     lyrics: lyricsVisible, playing: playing, netEase: netEase,
+                                     allowsForegroundBlending: meshForegroundBlending)
             }
         }
         .overlay { Color.black.opacity(dimming) }

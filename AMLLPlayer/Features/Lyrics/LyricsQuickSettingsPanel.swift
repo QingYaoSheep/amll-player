@@ -502,6 +502,7 @@ struct LyricsQuickSettingsPanel: View {
                 .foregroundStyle(.white)
             quickSlider("律动强度", settings.strength, 1).disabled(!settings.wrappedValue.enabled)
             quickSlider("背景流速", settings.speed, 3)
+            quickSlider("背景亮度", settings.brightness, 2)
             quickSlider("模糊程度", settings.blur, 2)
             Button {
                 AppHaptics.shared.play(.controlTap)

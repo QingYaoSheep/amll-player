@@ -24,12 +24,36 @@ final class AppleBackgroundTests: XCTestCase {
         XCTAssertEqual(frame.zoom,1,accuracy: 1e-8)
     }
 
+    func testDefaultNoInputAndVisibilityProfiles() {
+        let settings = AppleMusicBackgroundConfiguration()
+        XCTAssertEqual(settings.brightness,1)
+        XCTAssertEqual(settings.amplitude,0)
+        for (size,shown,hidden) in [(CGSize(width: 1366,height: 1024),60.0,100.0),
+                                   (CGSize(width: 645,height: 1100),42.5,80.0),
+                                   (CGSize(width: 1206,height: 2622),47.5,80.0)] {
+            var f = AppleBackgroundFrame()
+            for visible in [true,false] {
+                let before = f.grid
+                for _ in 0..<120 {
+                    f.advance(ms: 20,size: size,settings: settings,visible: visible,
+                              playing: true,reduced: false,bands: nil)
+                }
+                XCTAssertGreaterThan(f.grid,before)
+                XCTAssertEqual(f.zoom,visible ? 1 : 1.25,accuracy: 1e-8)
+                XCTAssertEqual(f.saturation,visible ? 2 : 2.5,accuracy: 1e-8)
+                XCTAssertEqual(f.blur,visible ? shown : hidden,accuracy: 1e-8)
+            }
+        }
+    }
+
     func testSilentSamplesDoNotBreathe() {
+        var settings = AppleMusicBackgroundConfiguration()
+        settings.amplitude = 0.03
         for fps in [60,120] {
             for silent in [true,false] {
                 var f = AppleBackgroundFrame()
                 for _ in 0..<(2*fps) {
-                    f.advance(ms: 1000/Double(fps),size: CGSize(width: 402,height: 874),settings: .init(),
+                    f.advance(ms: 1000/Double(fps),size: CGSize(width: 402,height: 874),settings: settings,
                               visible: true,playing: true,reduced: false,bands: silent ? .zero : nil)
                 }
                 XCTAssertEqual(f.zoom,silent ? 1 : 1.03,accuracy: 1e-6)
@@ -56,6 +80,9 @@ final class AppleBackgroundTests: XCTestCase {
         config.flowingBackground = .init(rotationSpeed: 4,distortion: 8,blur: 75)
         let old = try JSONDecoder().decode(LyricsRenderConfiguration.self,from: JSONEncoder().encode(config))
         XCTAssertEqual(old.appleBackdrop,.init())
+        config.appleBackdrop.brightness = 3
+        XCTAssertEqual(config.appleBackdrop.brightness,2)
+        config.appleBackdrop.brightness = 0.75
         config.appleBackdrop.rotation = 0.5
         config.appleBackdrop.speed = 0
         config.appleBackdrop.speed = 2
@@ -64,6 +91,7 @@ final class AppleBackgroundTests: XCTestCase {
         config.appleBackdrop.amplitude = -1
         config.appleBackdrop.enabled = false
         let result = try JSONDecoder().decode(LyricsRenderConfiguration.self,from: JSONEncoder().encode(config))
+        XCTAssertEqual(result.appleBackdrop.brightness,0.75)
         XCTAssertEqual(result.appleBackdrop.period,10)
         XCTAssertEqual(result.appleBackdrop.amplitude,0)
         XCTAssertFalse(result.appleBackdrop.enabled)
@@ -84,8 +112,10 @@ final class AppleBackgroundTests: XCTestCase {
             desc.storageMode = .shared
             desc.usage = .renderTarget
             let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+            var samples: [UInt8] = []
             for blur in [0.0,1,2] {
                 settings.blur = blur
+                settings.brightness = 0.8 + blur*0.2
                 renderer.frame.advance(ms: 100,size: CGSize(width: w,height: h),settings: settings,
                                        visible: true,playing: false,reduced: false,bands: nil)
                 renderer.frame.lyric = 1
@@ -96,12 +126,15 @@ final class AppleBackgroundTests: XCTestCase {
                 bytes.withUnsafeMutableBytes {
                     target.getBytes($0.baseAddress!,bytesPerRow: w*4,from: MTLRegionMake2D(0,0,w,h),mipmapLevel: 0)
                 }
+                samples.append(bytes[0])
                 for i in [0,w-1,w*(h-1),w*h-1,w*h/2+w/2] {
                     XCTAssertGreaterThan(bytes[i*4],55)
                     XCTAssertEqual(bytes[i*4],bytes[i*4+2])
                     XCTAssertEqual(bytes[i*4+3],255)
                 }
             }
+            XCTAssertLessThan(samples[0],samples[1])
+            XCTAssertLessThan(samples[1],samples[2])
         }
     }
 

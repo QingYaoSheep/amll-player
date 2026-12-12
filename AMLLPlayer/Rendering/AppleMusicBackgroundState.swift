@@ -1,11 +1,19 @@
 import Foundation
 
 struct AppleMusicBackgroundConfiguration: Codable, Equatable, Sendable {
+    init() {}
+
     var rotation = 1.0, flow = 1.0, distortion = 1.0
     var blur = 1.0, saturation = 1.0, contrast = 1.0
+    // Optional storage keeps configurations exported before the brightness control decodable.
+    private var brightnessMultiplier: Double?
+    var brightness: Double {
+        get { brightnessMultiplier ?? 1 }
+        set { brightnessMultiplier = newValue == 1 ? nil : newValue }
+    }
     var enabled = true
     var strength = 1.0, low = 1.0, mid = 1.0, high = 1.0
-    var period = 4.0, amplitude = 0.03, transition = 1.0
+    var period = 4.0, amplitude = 0.0, transition = 1.0
 
     func validated() -> Self {
         var copy = self
@@ -19,6 +27,7 @@ struct AppleMusicBackgroundConfiguration: Codable, Equatable, Sendable {
         limit(\.blur, 0, 2)
         limit(\.saturation, 0, 2)
         limit(\.contrast, 0.5, 1.5)
+        limit(\.brightness, 0, 2)
         limit(\.strength, 0, 1)
         limit(\.low, 0, 2)
         limit(\.mid, 0, 2)

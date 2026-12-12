@@ -89,7 +89,8 @@ actor LyricsAITranslationEngine {
                 merged[idx] = text
             }
             priorContext = chunk.compactMap { line in
-                parsed[line.index].map { (line.text, $0) }
+                guard let translated = parsed[line.index], !translated.isEmpty else { return nil }
+                return (line.text, translated)
             }.suffix(8).map { $0 }
         }
 
@@ -123,7 +124,7 @@ actor LyricsAITranslationEngine {
             }
         }
 
-        guard !merged.isEmpty else {
+        guard !merged.isEmpty, merged.values.contains(where: { !$0.isEmpty }) else {
             throw AITranslationError.malformedResponse
         }
 

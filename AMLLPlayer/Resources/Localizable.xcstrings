@@ -1525,13 +1525,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only When Source Lacks Translation"
+            "value": "Only When Target Language Is Missing"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅歌词源无翻译时自动翻译"
+            "value": "无目标语言翻译时自动翻译"
           }
         }
       }
@@ -1541,13 +1541,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "When Missing"
+            "value": "Target Missing"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "缺译自动"
+            "value": "缺目标译文"
           }
         }
       }
@@ -1781,13 +1781,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "AI only translates plain lyric text without generating timestamps, keeping original word-by-word timing intact. Songs already matching the target language are automatically skipped."
+            "value": "AI only translates plain lyric text without generating timestamps, keeping original word-by-word timing intact. In Target Missing mode, songs with no translation, foreign-language translation, or mismatched Chinese script (e.g. Traditional when Simplified is selected) will auto-translate; songs whose original lyrics already match the target language are skipped."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "程序仅将无时间轴的纯文本歌词交给 AI 翻译并按行号精准回填，100% 保留原有逐字时间轴；自动模式下检测到原歌词已是目标语言将自动跳过。"
+            "value": "程序仅将无时间轴的纯文本歌词交给 AI 翻译并按行号精准回填，100% 保留原有逐字时间轴；在「无目标语言翻译时自动翻译」模式下，无译文、仅有外语译文或简繁不符（如目标简体但歌词源仅提供繁体）时均会自动翻译，原歌词本身已是目标语言则自动跳过。"
           }
         }
       }

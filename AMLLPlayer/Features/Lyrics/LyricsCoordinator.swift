@@ -470,7 +470,7 @@ final class LyricsCoordinator {
             rebuildDisplayedDocument()
             return
         case .whenMissing:
-            if base.translationCoverage >= 0.15 {
+            if AITranslationLyricMapper.hasProviderTranslation(in: base, matching: aiTranslationSettings.targetLanguage) {
                 activeAITranslation = nil
                 aiTranslationState = .idle
                 rebuildDisplayedDocument()

@@ -258,6 +258,82 @@ final class AITranslationClientAndEngineTests: XCTestCase {
         XCTAssertEqual(coordinator.document?.lines.first?.translation, "自动补全译文")
     }
 
+    func testIntentionalBlankAdlibLineDoesNotTriggerRecoveryAndWhenMissingChecksTargetLanguage() async throws {
+        let http = MockAITranslationHTTP()
+        let cacheDir = try makeTempDir()
+        let engine = LyricsAITranslationEngine(client: AITranslationClient(http: http), cacheDirectory: cacheDir)
+        let doc = makeDocument(lines: [
+            ("It's true, it's true", ""),
+            ("Yeah Yeah Yeah", "旧语气词译文"),
+        ])
+        var settings = AITranslationSettings()
+        settings.provider = .openai
+        http.enqueue { _ in
+            (200, Data(#"{"choices":[{"message":{"content":"{\"translations\":[{\"i\":0,\"t\":\"这是真的\"},{\"i\":1,\"t\":\"\"}]}"}}]}"#.utf8))
+        }
+        let overlay = try await engine.translate(document: doc, track: nil, settings: settings, apiKey: "oa-key", mode: .direct)
+        XCTAssertEqual(http.callCount, 1)
+        XCTAssertEqual(overlay.translations, [0: "这是真的", 1: ""])
+        let applied = AITranslationLyricMapper.apply(overlay.translations, to: doc)
+        XCTAssertEqual(applied.lines[0].translation, "这是真的")
+        XCTAssertEqual(applied.lines[1].translation, "")
+
+        // Coordinator `.whenMissing` + `.simplifiedChinese` triggers when source only has Traditional Chinese or English translations
+        let suite = "ai-coord-lang-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let aiStore = AITranslationSettingsStore(defaults: defaults)
+        var aiConfig = AITranslationSettings()
+        aiConfig.provider = .openai
+        aiConfig.policy = .whenMissing
+        aiConfig.targetLanguage = .simplifiedChinese
+        try aiStore.save(aiConfig)
+
+        let memoryKeys = InMemoryKeyMap()
+        let credentials = AITranslationCredentials(storeFactory: { memoryKeys.store(for: $0) })
+        try credentials.save("oa-key", for: .openai)
+
+        let provider = MockTranslationLyricsProvider()
+        let coordinator = LyricsCoordinator(
+            providers: [provider],
+            cache: MemoryLyricsCache(),
+            settingsStore: LyricsSettingsStore(defaults: defaults),
+            aiTranslationSettingsStore: aiStore,
+            aiCredentials: credentials,
+            aiTranslationEngine: engine
+        )
+
+        // Traditional Chinese translation triggers Simplified AI translation
+        http.enqueue { _ in
+            (200, Data(#"{"choices":[{"message":{"content":"{\"translations\":[{\"i\":0,\"t\":\"这是一个关于梦想与自由的故事\"}]}"}}]}"#.utf8))
+        }
+        provider.nextOriginal = "[00:01]This is a story about dreams and freedom"
+        provider.nextTranslation = "[00:01]這是一個關於夢想與自由的故事"
+        coordinator.update(track: TrackIdentity(spotifyID: "trad-track", title: "Dreams", artists: ["A"], duration: 20))
+        await waitUntil { coordinator.isAITranslationActive }
+        XCTAssertEqual(coordinator.document?.lines.first?.translation, "这是一个关于梦想与自由的故事")
+
+        // Foreign (English) translation also triggers Simplified AI translation
+        http.enqueue { _ in
+            (200, Data(#"{"choices":[{"message":{"content":"{\"translations\":[{\"i\":0,\"t\":\"今晚让我们一起奔跑\"}]}"}}]}"#.utf8))
+        }
+        provider.nextOriginal = "[00:01]今夜僕らは走り出す"
+        provider.nextTranslation = "[00:01]Tonight we start running together"
+        coordinator.update(track: TrackIdentity(spotifyID: "en-trans-track", title: "Run", artists: ["B"], duration: 20))
+        await waitUntil { coordinator.isAITranslationActive }
+        XCTAssertEqual(coordinator.document?.lines.first?.translation, "今晚让我们一起奔跑")
+
+        // Simplified Chinese translation does NOT trigger AI translation
+        let callsBefore = http.callCount
+        provider.nextOriginal = "[00:01]Let's keep moving forward"
+        provider.nextTranslation = "[00:01]让我们继续向前迈进"
+        coordinator.update(track: TrackIdentity(spotifyID: "hans-track", title: "Move", artists: ["C"], duration: 20))
+        await waitUntil { !coordinator.isLoading && coordinator.document?.lines.first?.translation == "让我们继续向前迈进" }
+        XCTAssertEqual(http.callCount, callsBefore)
+        XCTAssertFalse(coordinator.isAITranslationActive)
+    }
+
     private func waitUntil(_ condition: @MainActor () -> Bool) async {
         for _ in 0 ..< 1000 {
             if condition() { return }

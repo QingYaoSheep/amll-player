@@ -42,12 +42,51 @@ enum AITranslationLyricMapper {
     }
 
     static func isPredominantlyTargetLanguage(lines: [IndexedSourceLine], targetLanguage: AITranslationTargetLanguage) -> Bool {
-        let sampleLines = lines.prefix(60).map(\.text)
-        let joined = sampleLines.joined(separator: "\n")
-        let nonWhitespace = joined.unicodeScalars.filter { !CharacterSet.whitespacesAndNewlines.contains($0) && !CharacterSet.punctuationCharacters.contains($0) && !CharacterSet.symbols.contains($0) }
-        guard nonWhitespace.count >= 6 else { return false }
+        matchesTargetLanguage(
+            texts: lines.map(\.text),
+            targetLanguage: targetLanguage,
+            minimumScalars: 6,
+            minimumHanRatio: 0.45,
+            strictChineseVariant: false
+        )
+    }
 
-        var hanCount = 0
+    /// Evaluates whether the lyrics source already carries translations in the user's target language.
+    /// Strictly distinguishes Simplified vs Traditional Chinese so Traditional translations trigger
+    /// Simplified AI translation (and vice-versa).
+    static func hasProviderTranslation(in document: LyricsDocument, matching targetLanguage: AITranslationTargetLanguage) -> Bool {
+        guard document.translationCoverage >= 0.15 else { return false }
+        let usableTranslations = document.lines.compactMap { line -> String? in
+            let trimmed = line.translation.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, containsLinguisticContent(trimmed) else { return nil }
+            return trimmed
+        }
+        guard !usableTranslations.isEmpty else { return false }
+        return matchesTargetLanguage(
+            texts: usableTranslations,
+            targetLanguage: targetLanguage,
+            minimumScalars: 4,
+            minimumHanRatio: 0.35,
+            strictChineseVariant: true
+        )
+    }
+
+    private static func matchesTargetLanguage(
+        texts: [String],
+        targetLanguage: AITranslationTargetLanguage,
+        minimumScalars: Int,
+        minimumHanRatio: Double,
+        strictChineseVariant: Bool
+    ) -> Bool {
+        let joined = texts.prefix(60).joined(separator: "\n")
+        let nonWhitespace = joined.unicodeScalars.filter {
+            !CharacterSet.whitespacesAndNewlines.contains($0)
+                && !CharacterSet.punctuationCharacters.contains($0)
+                && !CharacterSet.symbols.contains($0)
+        }
+        guard nonWhitespace.count >= minimumScalars else { return false }
+
+        var hanScalars: [Unicode.Scalar] = []
         var kanaCount = 0
         var hangulCount = 0
         var latinCount = 0
@@ -58,12 +97,13 @@ enum AITranslationLyricMapper {
             } else if (0xAC00 ... 0xD7AF).contains(v) || (0x1100 ... 0x11FF).contains(v) || (0x3130 ... 0x318F).contains(v) {
                 hangulCount += 1
             } else if (0x4E00 ... 0x9FFF).contains(v) || (0x3400 ... 0x4DBF).contains(v) || (0xF900 ... 0xFAFF).contains(v) {
-                hanCount += 1
+                hanScalars.append(scalar)
             } else if (0x0041 ... 0x007A).contains(v) || (0x00C0 ... 0x024F).contains(v) {
                 latinCount += 1
             }
         }
 
+        let hanCount = hanScalars.count
         let total = Double(nonWhitespace.count)
         let hanRatio = Double(hanCount) / total
         let kanaRatio = Double(kanaCount) / total
@@ -72,13 +112,30 @@ enum AITranslationLyricMapper {
 
         switch targetCode {
         case "zh-Hans", "zh-Hant":
-            return hanRatio >= 0.45 && kanaRatio < 0.05 && hangulRatio < 0.05
+            guard hanRatio >= minimumHanRatio, kanaRatio < 0.05, hangulRatio < 0.05 else {
+                return false
+            }
+            guard strictChineseVariant, hanCount > 0 else {
+                return true
+            }
+            let hanSample = String(String.UnicodeScalarView(hanScalars))
+            let toHans = hanSample.applyingTransform(StringTransform(rawValue: "Hant-Hans"), reverse: false) ?? hanSample
+            let toHant = hanSample.applyingTransform(StringTransform(rawValue: "Hans-Hant"), reverse: false) ?? hanSample
+            let toHansDiff = zip(hanSample, toHans).filter { $0 != $1 }.count
+            let toHantDiff = zip(hanSample, toHant).filter { $0 != $1 }.count
+            if targetCode == "zh-Hans" {
+                let clearlyTraditional = toHansDiff > toHantDiff && (Double(toHansDiff) / Double(hanCount) >= 0.03 || toHansDiff >= 2)
+                return !clearlyTraditional
+            } else {
+                let clearlySimplified = toHantDiff > toHansDiff && (Double(toHantDiff) / Double(hanCount) >= 0.03 || toHantDiff >= 2)
+                return !clearlySimplified
+            }
         case "ja":
             return kanaRatio >= 0.12
         case "ko":
             return hangulRatio >= 0.30
         default:
-            let cjkRatio = (Double(hanCount + kanaCount + hangulCount)) / total
+            let cjkRatio = Double(hanCount + kanaCount + hangulCount) / total
             if cjkRatio > 0.15 { return false }
             let recognizer = NLLanguageRecognizer()
             recognizer.processString(joined)
@@ -240,10 +297,9 @@ enum AITranslationLyricMapper {
             for (key, value) in dict {
                 guard let idx = Int(key.trimmingCharacters(in: .whitespacesAndNewlines)),
                       expectedIndexes.contains(idx),
-                      let text = value as? String,
-                      let clean = sanitizeTranslatedLine(text)
+                      let text = value as? String
                 else { continue }
-                flatMapped[idx] = clean
+                flatMapped[idx] = sanitizeTranslatedLine(text)
             }
             if !flatMapped.isEmpty { return flatMapped }
         } else if let array = object as? [[String: Any]] {
@@ -258,10 +314,9 @@ enum AITranslationLyricMapper {
         for item in items {
             guard let index = parseIndex(from: item),
                   expectedIndexes.contains(index),
-                  let text = parseText(from: item),
-                  let clean = sanitizeTranslatedLine(text)
+                  let text = parseText(from: item)
             else { continue }
-            result[index] = clean
+            result[index] = sanitizeTranslatedLine(text)
         }
         return result
     }
@@ -296,15 +351,16 @@ enum AITranslationLyricMapper {
             guard let idxRange,
                   let idx = Int(rawLine[idxRange]),
                   expectedIndexes.contains(idx),
-                  let textRange = Range(match.range(at: 3), in: rawLine),
-                  let clean = sanitizeTranslatedLine(String(rawLine[textRange]))
+                  let textRange = Range(match.range(at: 3), in: rawLine)
             else { continue }
+            let clean = sanitizeTranslatedLine(String(rawLine[textRange]))
+            guard !clean.isEmpty else { continue }
             result[idx] = clean
         }
         return result
     }
 
-    static func sanitizeTranslatedLine(_ raw: String) -> String? {
+    static func sanitizeTranslatedLine(_ raw: String) -> String {
         var text = raw.replacingOccurrences(of: "\r\n", with: " ")
             .replacingOccurrences(of: "\n", with: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -313,17 +369,28 @@ enum AITranslationLyricMapper {
                 text = String(text.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
-        return text.isEmpty ? nil : text
+        guard !text.isEmpty else { return "" }
+
+        // Replace full-width commas and non-numeric ASCII commas with spaces.
+        text = text.replacingOccurrences(of: "，", with: " ")
+            .replacingOccurrences(of: #"(?<!\d),|,(?!\d)"#, with: " ", options: .regularExpression)
+            .replacingOccurrences(of: "。", with: " ")
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // Strip trailing single ASCII period while keeping ellipsis ("...").
+        while text.hasSuffix(".") && !text.hasSuffix("..") {
+            text.removeLast()
+            text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return text
     }
 
     static func apply(_ translations: [Int: String], to base: LyricsDocument) -> LyricsDocument {
         var updated = base
         for (index, translated) in translations {
             guard updated.lines.indices.contains(index) else { continue }
-            let trimmed = translated.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                updated.lines[index].translation = trimmed
-            }
+            updated.lines[index].translation = translated.trimmingCharacters(in: .whitespacesAndNewlines)
         }
         return updated
     }

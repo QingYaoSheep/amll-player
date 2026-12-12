@@ -169,4 +169,66 @@ final class AITranslationLyricMapperTests: XCTestCase {
         XCTAssertEqual(split[1].count, 60)
         XCTAssertEqual(split.flatMap { $0 }.map(\.index), Array(0 ..< 180))
     }
+
+    func testProviderTranslationTargetLanguageDetection() {
+        func docWithTranslations(_ values: [String]) -> LyricsDocument {
+            let lines = values.enumerated().map { idx, t in
+                LyricLine(id: "t-\(idx)", text: "Original line \(idx)", start: Double(idx), end: Double(idx + 1), translation: t, precision: .line)
+            }
+            return LyricsDocument(candidate: candidate, lines: lines, language: "en", selectionReason: "test")
+        }
+
+        XCTAssertFalse(AITranslationLyricMapper.hasProviderTranslation(in: docWithTranslations(["", ""]), matching: .simplifiedChinese))
+
+        let englishDoc = docWithTranslations([
+            "This is a story about dreams and freedom",
+            "We keep searching for our tomorrow",
+        ])
+        XCTAssertFalse(AITranslationLyricMapper.hasProviderTranslation(in: englishDoc, matching: .simplifiedChinese))
+        XCTAssertTrue(AITranslationLyricMapper.hasProviderTranslation(in: englishDoc, matching: .english))
+
+        let japaneseDoc = docWithTranslations([
+            "夢と自由についての物語",
+            "僕らは明日を探し続けている",
+        ])
+        XCTAssertFalse(AITranslationLyricMapper.hasProviderTranslation(in: japaneseDoc, matching: .simplifiedChinese))
+        XCTAssertTrue(AITranslationLyricMapper.hasProviderTranslation(in: japaneseDoc, matching: .japanese))
+
+        let traditionalDoc = docWithTranslations([
+            "這是一個關於夢想與自由的故事",
+            "我們一直在尋找未來的方向",
+        ])
+        XCTAssertFalse(AITranslationLyricMapper.hasProviderTranslation(in: traditionalDoc, matching: .simplifiedChinese))
+        XCTAssertTrue(AITranslationLyricMapper.hasProviderTranslation(in: traditionalDoc, matching: .traditionalChinese))
+
+        let simplifiedDoc = docWithTranslations([
+            "这是一个关于梦想与自由的故事",
+            "我们一直在寻找未来的方向",
+        ])
+        XCTAssertTrue(AITranslationLyricMapper.hasProviderTranslation(in: simplifiedDoc, matching: .simplifiedChinese))
+        XCTAssertFalse(AITranslationLyricMapper.hasProviderTranslation(in: simplifiedDoc, matching: .traditionalChinese))
+
+        let neutralHanDoc = docWithTranslations([
+            "我爱你 你爱我",
+            "明天太阳升起",
+        ])
+        XCTAssertTrue(AITranslationLyricMapper.hasProviderTranslation(in: neutralHanDoc, matching: .simplifiedChinese))
+    }
+
+    func testPunctuationSanitizationAndIntentionalBlankLines() {
+        XCTAssertEqual(AITranslationLyricMapper.sanitizeTranslatedLine("风吹过，雨落下。"), "风吹过 雨落下")
+        XCTAssertEqual(AITranslationLyricMapper.sanitizeTranslatedLine("Hello, world."), "Hello world")
+        XCTAssertEqual(AITranslationLyricMapper.sanitizeTranslatedLine("Wait... really?"), "Wait... really?")
+        XCTAssertEqual(AITranslationLyricMapper.sanitizeTranslatedLine("超过1,000次！"), "超过1,000次！")
+
+        let jsonWithAdlib = #"{"translations":[{"i":0,"t":"这是真的"},{"i":3,"t":""}]}"#
+        let parsed = AITranslationLyricMapper.parseTranslations(from: jsonWithAdlib, expectedIndexes: [0, 3])
+        XCTAssertEqual(parsed, [0: "这是真的", 3: ""])
+
+        var base = sampleDocument()
+        base.lines[3].translation = "耶耶耶"
+        let applied = AITranslationLyricMapper.apply(parsed, to: base)
+        XCTAssertEqual(applied.lines[0].translation, "这是真的")
+        XCTAssertEqual(applied.lines[3].translation, "")
+    }
 }

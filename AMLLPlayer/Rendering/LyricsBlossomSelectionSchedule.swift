@@ -40,6 +40,7 @@ struct LyricsBlossomSelectionSchedule {
         var ended = false
         var anchor: Int?
         var leadGap: Double?
+        var replacementGap: Double?
         var diagnostic = ""
         var entered: [Int] = []
         var left: [Int] = []
@@ -100,6 +101,7 @@ struct LyricsBlossomSelectionSchedule {
         }
         let current = currentIndex.map { records[$0] }
         output.leadGap = back.map { pendingRecord.start - records[$0].end }
+        output.replacementGap = current.map { pendingRecord.start - $0.end }
         let lead = lead(family: family, gap: output.leadGap ?? 0, adaptive: adaptive)
         let clockHold = !bypassClock && deadline >= 0 && now < deadline
         let subHold = family == 3 && clockHold
@@ -232,7 +234,7 @@ struct LyricsBlossomSelectionSchedule {
             let activates = clicked != nil || record.start < now || abs(record.start - now) <= 0.1
             let selected = ongoing.isEmpty ? (activates ? [record.index] : []) : ongoing.map(\.index)
             let pending = activates ? (records.indices.contains(i + 1) ? records[i + 1].index : nil) : record.index
-            let anchor = opening?.family == 2 ? selected.first ?? record.index : record.index
+            let anchor = selected.first ?? record.index
             state = Output(selected: selected, active: selected, pending: pending, anchor: anchor)
         } else {
             state = Output()
@@ -316,7 +318,7 @@ struct LyricsBlossomSelectionSchedule {
                         else if !output.selected.contains(entered) { output.selected.append(entered) }
                     }
                 }
-                output.anchor = (family == 2 ? output.selected.first : output.selected.last) ?? state.anchor
+                output.anchor = output.selected.first ?? output.pending ?? state.anchor
             }
             output.entered = output.selected.filter { !state.selected.contains($0) }
             output.left = state.selected.filter { !output.selected.contains($0) }

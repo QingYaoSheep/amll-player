@@ -364,10 +364,11 @@ enum TTMLLyricsParser {
             return selected
         }
         var output: [LyricLine] = [], lastAgent: String?, lastDuet = false
-        let paragraphs = root.descendants("body").flatMap { $0.descendants("p") }.sorted {
-            range($0, duration: duration, mode: timingMode).0 < range($1, duration: duration, mode: timingMode).0
+        let paragraphs = root.descendants("body").flatMap { $0.descendants("p") }.enumerated().sorted {
+            range($0.element, duration: duration, mode: timingMode).0 < range($1.element, duration: duration, mode: timingMode).0
         }
-        for (index, p) in paragraphs.enumerated() {
+        for (index, source) in paragraphs.enumerated() {
+            let p = source.element
             try Task.checkCancellation()
             let agent = p.inherited("agent") ?? "v1"
             var duet = false
@@ -422,7 +423,8 @@ enum TTMLLyricsParser {
                                         words: timedWords, translation: bg ? stripBrackets(trText) : trText,
                                         romanization: bg ? stripBrackets(roText) : roText, isBackground: bg, isDuet: duet, agent: agent,
                                         isRTL: Locale.Language(identifier: lang).characterDirection == .rightToLeft,
-                                        precision: timedWords.isEmpty ? .line : .word))
+                                        precision: timedWords.isEmpty ? .line : .word,
+                                        ttmlParagraph: source.offset, ttmlVoice: voice))
             }
         }
         return output.sorted { $0.start == $1.start ? (!$0.isBackground && $1.isBackground) : $0.start < $1.start }

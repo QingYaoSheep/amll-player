@@ -175,7 +175,8 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(normal, AMLLSpringParameters(mass: 1, damping: 18, stiffness: 100))
         XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.9, kind: .append, inViewAppend: true, exitOnly: false), normal)
         XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.9, kind: .replace, inViewAppend: false, exitOnly: true), normal)
-        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.2, kind: .initial, inViewAppend: false, exitOnly: false),
+        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.2, kind: .initial, inViewAppend: false, exitOnly: false), normal)
+        XCTAssertEqual(LyricsAnimationMotion.selectionSpring(gap: 0.2, kind: .initial, inViewAppend: false, exitOnly: false, heavy: true),
                        AMLLSpringParameters(mass: 2, damping: 50, stiffness: 260))
         let adaptive = LyricsAnimationMotion.selectionSpring(gap: 0.475, kind: .replace, inViewAppend: false, exitOnly: false)
         XCTAssertEqual(adaptive.stiffness, 104.37812837426777, accuracy: 0.000_001)

@@ -9,6 +9,9 @@ struct AMLLDisplayDocument: Sendable {
         var backgroundFirst: Bool
     }
 
+    let source: [LyricLine]
+    let blossomGrouping: Bool
+    let voices: [[Int]]
     let lines: [LyricLine]
     /// Source singing boundaries, before the display optimizer advances lines.
     let actualLineStarts: [Double]
@@ -22,7 +25,9 @@ struct AMLLDisplayDocument: Sendable {
     let timings: [AMLLGroupTiming]
     let singingTimings: [AMLLGroupTiming]
 
-    init(lines source: [LyricLine]) {
+    init(lines source: [LyricLine], blossom: Bool = false) {
+        self.source = source
+        blossomGrouping = blossom
         let sourceStarts = source.map { line in
             line.precision == .word ? (line.words.first?.start ?? line.start) : line.start
         }
@@ -119,10 +124,49 @@ struct AMLLDisplayDocument: Sendable {
                 lines[index].isDuet = lines[main].isDuet
             }
         }
+        var children = groups.map { $0.background.map { [$0] } ?? [] }
+        if blossom, sourceBackgroundFlags.contains(true) {
+            // Keep source indices stable even when the time sort interleaves different paragraphs.
+            groups = []
+            children = []
+            var owners: [Int: Int] = [:]
+            for (index, line) in source.enumerated() where !line.isBackground {
+                if let paragraph = line.ttmlParagraph { owners[paragraph] = groups.count }
+                groups.append(.init(main: index, backgroundFirst: false))
+                children.append([])
+            }
+            var previous: Int?
+            var next = 0
+            for (index, line) in source.enumerated() {
+                guard line.isBackground else {
+                    previous = next
+                    next += 1
+                    continue
+                }
+                lines[index].isBackground = true
+                let parent = line.ttmlParagraph == nil ? previous : line.ttmlParagraph.flatMap { owners[$0] }
+                guard let parent else { continue }
+                lines[index].isDuet = lines[groups[parent].main].isDuet
+                children[parent].append(index)
+            }
+            for i in groups.indices {
+                children[i].sort { (source[$0].ttmlVoice ?? $0) < (source[$1].ttmlVoice ?? $1) }
+                if let first = children[i].first {
+                    groups[i].background = first
+                    groups[i].backgroundFirst = sourceStarts[first] < sourceStarts[groups[i].main]
+                }
+            }
+        }
+        voices = children
         self.lines = lines
         self.groups = groups
         timings = groups.map { .init(startTime: starts[$0.main], endTime: ends[$0.main]) }
-        singingTimings = groups.map { group in
+        singingTimings = groups.enumerated().map { index, group in
+            if blossom {
+                let keys = children[index] + [group.main]
+                return AMLLGroupTiming(startTime: (keys.map { sourceStarts[$0] }.min() ?? 0) * 1000,
+                                       endTime: (keys.map { sourceEnds[$0] }.max() ?? 0) * 1000)
+            }
             let start = group.background.map { min(sourceStarts[group.main], sourceStarts[$0]) } ?? sourceStarts[group.main]
             let end = group.background.map { max(sourceEnds[group.main], sourceEnds[$0]) } ?? sourceEnds[group.main]
             return .init(startTime: start * 1000, endTime: end * 1000)

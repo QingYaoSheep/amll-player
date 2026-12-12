@@ -7,6 +7,13 @@ struct AMLLBlossomRowCommand: Sendable {
     var parameters: AMLLSpringParameters
     var duration: Double? = nil
     var force = false
+    var timed = true
+
+    var deadline: Double? {
+        guard timed else { return nil }
+        if let duration { return duration == 0 ? 0.2 : max(0, duration) }
+        return Self.settlingTime(parameters)
+    }
 
     var resolvedParameters: AMLLSpringParameters {
         guard let duration else { return parameters }
@@ -47,7 +54,11 @@ struct AMLLBlossomRowCommand: Sendable {
     }
 
     static func limitedDuration(parameters: AMLLSpringParameters, remaining: Double) -> Double? {
-        guard remaining >= 0, parameters.mass == 1 else { return nil }
+        guard parameters.mass == 1, let settle = settlingTime(parameters) else { return nil }
+        return remaining < settle ? remaining : nil
+    }
+
+    private static func settlingTime(_ parameters: AMLLSpringParameters) -> Double? {
         let omega = sqrt(parameters.stiffness / parameters.mass)
         let ratio = parameters.damping / (2 * parameters.mass * omega)
         let settle: Double
@@ -60,6 +71,6 @@ struct AMLLBlossomRowCommand: Sendable {
         } else {
             return nil
         }
-        return remaining < settle ? remaining : nil
+        return settle
     }
 }

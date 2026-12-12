@@ -21,7 +21,7 @@ struct AMLLScheduledSpring: Sendable {
     }
     private var pending: Pending?
     private var sourceDeadline: Double?
-    private var sourceCurve: (from: Double, start: Double, parameters: AMLLSpringParameters)?
+    private var sourceCurve: (from: Double, velocity: Double, start: Double, parameters: AMLLSpringParameters)?
     private(set) var commandGeneration = 0
     private(set) var schedule: Schedule
 
@@ -138,16 +138,17 @@ struct AMLLScheduledSpring: Sendable {
     mutating func advance(to end: Double) {
         guard end.isFinite, end >= time else { return }
         if let queued = pending, queued.start <= end {
-            let boundary = max(time, queued.start)
+            let boundary = queued.blossom?.timed == false ? end : max(time, queued.start)
             advanceCurve(to: boundary)
             pending = nil
             schedule.startedAt = boundary
             if let command = queued.blossom {
                 let presented = position
                 let springParameters = command.resolvedParameters
-                spring.resume(position: presented, velocity: 0, target: command.target)
-                sourceCurve = (presented, boundary, springParameters)
-                sourceDeadline = command.duration.map { boundary + ($0 == 0 ? 0.2 : max(0, $0)) }
+                let speed = command.timed ? 0 : velocity
+                spring.resume(position: presented, velocity: speed, target: command.target)
+                sourceCurve = (presented, speed, boundary, springParameters)
+                sourceDeadline = command.deadline.map { boundary + $0 }
             } else {
                 materializeSourceCurve()
                 spring.setTarget(queued.target)
@@ -156,9 +157,9 @@ struct AMLLScheduledSpring: Sendable {
         advanceCurve(to: end)
     }
 
-    private func sourceSample(_ curve: (from: Double, start: Double, parameters: AMLLSpringParameters))
+    private func sourceSample(_ curve: (from: Double, velocity: Double, start: Double, parameters: AMLLSpringParameters))
         -> (position: Double, velocity: Double) {
-        LyricsBlossomSpring.sample(from: curve.from, to: spring.target, velocity: 0,
+        LyricsBlossomSpring.sample(from: curve.from, to: spring.target, velocity: curve.velocity,
                                    time: time - curve.start, parameters: curve.parameters)
     }
 
@@ -166,12 +167,13 @@ struct AMLLScheduledSpring: Sendable {
         let dt = end - time
         time = end
         if let curve = sourceCurve {
+            guard dt > 0 else { return }
             let value = sourceSample(curve)
             let p = curve.parameters
             let k = p.stiffness / p.mass
             let acceleration = k * (spring.target - value.position) - min(p.damping / p.mass, 2 * sqrt(k)) * value.velocity
             let settled = abs(value.position - spring.target) < 0.01 && value.velocity < 0.01 && acceleration < 0.01
-            if sourceDeadline.map({ end >= $0 }) ?? settled {
+            if sourceDeadline.map({ $0 - end < 1e-12 }) ?? settled {
                 spring.resume(position: spring.target, velocity: 0, target: spring.target)
                 sourceCurve = nil
                 sourceDeadline = nil

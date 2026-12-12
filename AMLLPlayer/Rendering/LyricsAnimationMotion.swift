@@ -41,12 +41,23 @@ struct LyricsAnimationMotion: Sendable {
     }
 
     static func selectionSpring(gap: Double?, kind: LyricsBlossomSelectionSchedule.Kind,
-                                inViewAppend: Bool, exitOnly: Bool) -> AMLLSpringParameters {
+                                inViewAppend: Bool, exitOnly: Bool, heavy: Bool = false) -> AMLLSpringParameters {
         if inViewAppend || exitOnly { return blossomLine }
-        if kind == .initial || kind == .append {
-            return .init(mass: 2, damping: 50, stiffness: 260)
+        if kind != .initial, kind != .append, let gap, gap.isFinite {
+            return adaptiveSpring(duration: gap)
         }
-        return gap.flatMap { $0.isFinite ? adaptiveSpring(duration: $0) : nil } ?? blossomLine
+        return heavy ? .init(mass: 2, damping: 50, stiffness: 260) : blossomLine
+    }
+
+    static func ordinaryRetime(_ parameters: AMLLSpringParameters, remaining: Double, takeover: Bool) -> AMLLSpringParameters {
+        let omega = sqrt(parameters.stiffness / parameters.mass)
+        let ratio = min(1, max(0.1, parameters.damping / (2 * omega * parameters.mass)))
+        guard takeover || (remaining < 0.8 && -log(0.01) / (omega * ratio) - remaining < -0.05) else {
+            return parameters
+        }
+        let frequency = -log(0.01) / (takeover ? 0.30 : max(0.20, remaining - 0.45))
+        return .init(mass: parameters.mass, damping: 2 * parameters.mass * frequency,
+                     stiffness: parameters.mass * frequency * frequency)
     }
 
     var initialVertical: AMLLSpringParameters {

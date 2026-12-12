@@ -156,6 +156,9 @@ struct LyricLine: Codable, Equatable, Sendable, Identifiable {
     /// timestamps remain unchanged so one lexical token can span several nodes.
     var generatedRomanization: [RomanizationToken]? = nil
     var generatedRomanizationLanguage: String? = nil
+    // Source order survives provider time sorting and generated pronunciation copies.
+    var ttmlParagraph: Int? = nil
+    var ttmlVoice: Int? = nil
 }
 
 struct RomanizationToken: Codable, Equatable, Sendable {
@@ -190,7 +193,7 @@ struct LyricsDocument: Codable, Equatable, Sendable {
     // Bump when the TTML/LRC semantic mapping changes. Existing cached
     // documents are reparsed from their payload so provider fixes become
     // visible without asking the user to clear the lyric cache.
-    static let parserVersion = 5
+    static let parserVersion = 6
     var candidate: LyricCandidate
     var lines: [LyricLine]
     var language: String

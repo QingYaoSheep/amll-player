@@ -280,7 +280,9 @@ final class AMLLNativeCanvas: UIView {
         let oldLayoutSettings = Self.layoutSettings(auxiliaryFade.layoutConfiguration(self.configuration))
         if documentChanged { auxiliaryFade.reset(configuration) }
         else { auxiliaryFade.update(configuration, animated: active && rendersOffscreenOrAttached, reduceMotion: reduceMotion) }
-        if documentChanged || self.configuration.obsceneWordMask != configuration.obsceneWordMask {
+        let regroup = self.configuration.animationStyle != configuration.animationStyle
+            && document.lines.contains(where: \.isBackground)
+        if documentChanged || regroup || self.configuration.obsceneWordMask != configuration.obsceneWordMask {
             hdrTime = nil
             source = document
             sourceVersion = documentVersion
@@ -296,7 +298,8 @@ final class AMLLNativeCanvas: UIView {
                     displayLines[index].words[wordIndex].romanWord = nil
                 }
             }
-            display = AMLLDisplayDocument(lines: (configuration.obsceneWordMask ?? .init()).apply(to: displayLines))
+            display = AMLLDisplayDocument(lines: (configuration.obsceneWordMask ?? .init()).apply(to: displayLines),
+                                          blossom: configuration.animationStyle == .appleMusic164)
             engine = nil; dirty = true
             fadeSize = .zero
             hasDuet = display?.lines.contains(where: \.isDuet) ?? false

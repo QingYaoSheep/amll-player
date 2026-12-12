@@ -520,3 +520,98 @@ final class LyricsBlossomMechanismTests: XCTestCase {
     }
 
 }
+
+extension LyricsBlossomMechanismTests {
+    private struct Clip: Decodable {
+        struct Call: Decodable {
+            let now: Double
+            let held: Bool
+            let prior, active, display, catchup: [Int]
+            let next, pending, kind, enter, exit: Int
+        }
+        let family: Int
+        let append: Bool
+        let initial, targets: [Double]
+        // Each sample holds the preceding frame's delta, Y values and optional plain ink.
+        let samples: [[Double]]
+        let records: [LyricsBlossomSelectionSchedule.Record]
+        let calls: [Call]
+    }
+
+    func testSpringOverlapHistoricalChannelsAndSelections() throws {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "blossom-overlap", withExtension: "json"))
+        let clips = try JSONDecoder().decode([Clip].self, from: Data(contentsOf: url))
+        var positions = 0, alphas = 0, selections = 0
+        for clip in clips {
+            let modern = clip.family == 2
+            let parameters = LyricsAnimationMotion.selectionSpring(gap: 0, kind: clip.append ? .append : .replace,
+                inViewAppend: clip.append, exitOnly: modern && !clip.append)
+            var channels = clip.initial.map { AMLLScheduledSpring($0) }
+            for i in channels.indices {
+                let delay = modern ? 0 : Double(Float(max(0, i - 1)) * Float(0.05))
+                channels[i].installBlossom(.init(target: clip.targets[i], wait: delay,
+                    parameters: parameters, force: true, timed: clip.family != 0), at: 0, revision: 1, tolerance: 0.1)
+            }
+            var ink = AMLLScheduledSpring(Double(Float(clip.append ? 0.175 : 0.85)))
+            ink.installBlossom(.init(target: Double(Float(clip.append ? 0.85 : 0.175)),
+                parameters: LyricsBlossomRowAppearance.criticalSpring(response: 0.25), timed: false),
+                at: 0, revision: 1, tolerance: 0.0002)
+            var wall = 0.0
+            for sample in clip.samples {
+                wall += sample[0]
+                for i in channels.indices {
+                    channels[i].advance(to: wall)
+                    XCTAssertEqual(Double(Float(channels[i].position)), sample[i + 1], accuracy: 0.0001)
+                    positions += 1
+                }
+                if modern {
+                    ink.advance(to: wall)
+                    XCTAssertEqual(ink.position, try XCTUnwrap(sample.last), accuracy: 1e-12)
+                    alphas += 1
+                }
+            }
+            for call in clip.calls {
+                let result = LyricsBlossomSelectionSchedule.dispatch(family: clip.family, now: call.now,
+                    records: clip.records, selected: call.prior, pending: call.next, capacity: 2,
+                    mainHold: call.held, ticketHold: false, deadline: -1, adaptive: true)
+                XCTAssertEqual(result.active, call.active)
+                XCTAssertEqual(result.selected, call.display)
+                XCTAssertEqual(result.catchUp, call.catchup)
+                XCTAssertEqual(result.enterIndex ?? -1, call.enter)
+                XCTAssertEqual(result.removed ?? -1, call.exit)
+                XCTAssertEqual(result.pending ?? -1, call.pending)
+                XCTAssertEqual(result.kind.rawValue, call.kind)
+                selections += 1
+            }
+        }
+        XCTAssertEqual(positions, 2510)
+        XCTAssertEqual(alphas, 655)
+        XCTAssertEqual(selections, 54)
+    }
+
+    func testMultipleBackgroundsReserveSpaceAndKeepIndependentClocks() throws {
+        let xml = """
+        <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"><body><div>
+        <p begin="2s" end="8s"><span begin="2s" end="8s">Main</span>
+        <span ttm:role="x-bg"><span begin="1s" end="5s">Early</span></span>
+        <span ttm:role="x-bg"><span begin="3s" end="6s">Middle</span></span>
+        <span ttm:role="x-bg"><span begin="4s" end="7s">Late</span></span></p>
+        <p begin="3.5s" end="9s">Overlap</p></div></body></tt>
+        """
+        let lines = try TTMLLyricsParser.parse(xml, duration: 10)
+        var env = AMLLRenderEnvironment(width: 400, height: 850, screenWidth: 400, fontSize: 30)
+        env.animationStyle = .appleMusic164
+        var engine = AMLLFrameEngine(document: .init(lines: lines), environment: env,
+                                     heights: Array(repeating: 60, count: lines.count))
+        let frame = engine.render(.init(position: 4.5, playing: true), delta: 0)
+        let group = frame.rows.filter { $0.groupIndex == 0 }.sorted { $0.y < $1.y }
+        XCTAssertEqual(group.count, 4)
+        XCTAssertEqual(group.map { lines[$0.lineIndex].ttmlVoice }, [1, 0, 2, 3])
+        XCTAssertEqual(frame.focusGroup, 0)
+        XCTAssertTrue(group.allSatisfy { !$0.hidden && $0.active })
+        for (row, next) in zip(group, group.dropFirst()) {
+            XCTAssertLessThan(row.y + 60 * row.scale, next.y)
+        }
+        XCTAssertEqual(Set(group.map { $0.wordClock.time }).count, 4)
+    }
+}

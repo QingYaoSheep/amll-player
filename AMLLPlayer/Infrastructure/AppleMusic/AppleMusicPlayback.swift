@@ -161,7 +161,7 @@ final class AppleMusicPlayback: MusicPlaybackProviding {
 
     func setRepeat(_ mode: MusicRepeatMode) async throws {
         try requireConnection()
-        switch mode { case .off: player.state.repeatMode = MusicPlayer.RepeatMode.none
+        switch mode { case .off: player.state.repeatMode = MusicKit.MusicPlayer.RepeatMode.none
         case .all: player.state.repeatMode = .all
         case .one: player.state.repeatMode = .one }
         sample()
@@ -183,31 +183,31 @@ final class AppleMusicPlayback: MusicPlaybackProviding {
         let token = commandGeneration
         let connection = session.connectionID
         guard let resource = context ?? item.resource else { throw MusicCatalogError.unavailable }
-        let queue: MusicPlayer.Queue
+        let queue: MusicKit.MusicPlayer.Queue
         switch resource.kind {
         case .playlist:
             let playlist = try await resolvePlaylist(resource)
             if let position {
                 let loaded = try await playlist.with([.entries])
                 guard let entries = loaded.entries, let entry = try await entryAt(position, in: entries) else { throw MusicCatalogError.unavailable }
-                queue = MusicPlayer.Queue(playlist: loaded, startingAt: entry)
+                queue = MusicKit.MusicPlayer.Queue(playlist: loaded, startingAt: entry)
             } else {
-                queue = MusicPlayer.Queue(for: [playlist])
+                queue = MusicKit.MusicPlayer.Queue(for: [playlist])
             }
         case .album:
             let album = try await resolveAlbum(resource)
             if let position {
                 let loaded = try await album.with([.tracks])
                 guard let tracks = loaded.tracks, let track = try await entryAt(position, in: tracks) else { throw MusicCatalogError.unavailable }
-                queue = MusicPlayer.Queue(album: loaded, startingAt: track)
+                queue = MusicKit.MusicPlayer.Queue(album: loaded, startingAt: track)
             } else {
-                queue = MusicPlayer.Queue(for: [album])
+                queue = MusicKit.MusicPlayer.Queue(for: [album])
             }
-        case .track: queue = try await MusicPlayer.Queue(for: [resolveSong(resource)])
+        case .track: queue = try await MusicKit.MusicPlayer.Queue(for: [resolveSong(resource)])
         case .station:
             let response = try await MusicCatalogResourceRequest<Station>(matching: \.id, equalTo: MusicItemID(resource.rawValue)).response()
             guard let station = response.items.first else { throw MusicCatalogError.unavailable }
-            queue = MusicPlayer.Queue(for: [station])
+            queue = MusicKit.MusicPlayer.Queue(for: [station])
         case .artist, .musicVideo: throw MusicServiceError.unsupportedOperation
         }
         try Task.checkCancellation()

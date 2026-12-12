@@ -143,6 +143,7 @@ jobs:
             -only-testing:AMLLPlayerTests/LyricsAnimationEvidenceTests \
             -only-testing:AMLLPlayerTests/AMLLScheduledSpringTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomLineEndTests \
+            -only-testing:AMLLPlayerTests/AppleBackgroundTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomRunLayoutTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomMechanismTests \
             -only-testing:AMLLPlayerTests/LyricsBlossomFamilyTwoTests \

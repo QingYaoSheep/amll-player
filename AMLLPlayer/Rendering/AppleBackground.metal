@@ -10,6 +10,14 @@ vertex ArtworkVertex artworkGrid(uint id [[vertex_id]], device const float2 *mes
     float2 extent=u.size.xy;
     float pad=max(extent.x,extent.y)*(.03+.06*max(u.movement.y-1.f,0.f));
     float2 ndc=(pos*2-1)*(1+2*pad/extent);
+    // Guard only the outer ring. Some narrow control sets bend a boundary
+    // into the viewport even with the normal three percent overscan.
+    uint side = uint(u.style.w);
+    uint column = id%side, row = id/side;
+    if(column==0) ndc.x=min(ndc.x,-1.f);
+    if(column==side-1) ndc.x=max(ndc.x,1.f);
+    if(row==0) ndc.y=max(ndc.y,1.f);
+    if(row==side-1) ndc.y=min(ndc.y,-1.f);
     return {float4(ndc.x,-ndc.y,0,1),uv};
 }
 

@@ -51,7 +51,7 @@ struct ArtworkKernel: Decodable {
     private let mesh, small, large: any MTLBuffer
     private let layers, filter, present: any MTLRenderPipelineState
     private let table: [ArtworkKernel]
-    private var variant = Int.random(in: 0..<5)
+    private static let sessionVariant = Int.random(in: 0..<5)
     private var artwork: (any MTLTexture, Float)?
     private var previous: (any MTLTexture, Float)?
     private var pool: [SIMD3<Int>: any MTLTexture] = [:]
@@ -189,10 +189,10 @@ struct ArtworkKernel: Decodable {
         let params: [SIMD4<Float>] = [
             [Float(w),Float(h),Float(frame.time/60),Float(frame.blend)],
             [Float(frame.phase),Float(frame.lyric*c.distortion),Float(frame.zoom),0],
-            [black,Float(frame.contrast),Float(frame.saturation),0]
+            [black,Float(frame.contrast),Float(frame.saturation),wide ? 65 : 41]
         ]
         let index = wide ? large : small
-        let offset = wide ? 5*41*41+variant*65*65 : variant*41*41
+        let offset = wide ? 5*41*41+Self.sessionVariant*65*65 : Self.sessionVariant*41*41
         e.setVertexBuffer(mesh,offset: offset*24,index: 0)
         e.setVertexBytes(params,length: 48,index: 1)
         e.setFragmentBytes(params,length: 48,index: 1)

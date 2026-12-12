@@ -29,12 +29,20 @@ struct AppleMusicBackgroundConfiguration: Codable, Equatable, Sendable {
         return copy
     }
 
+    // Preserve the previous ratio through a stop/resume from the quick controls.
+    var stoppedRotation: Double?
+    var stoppedFlow: Double?
+
     var speed: Double {
         get { max(rotation, flow) }
         set {
             let old = speed
-            rotation = old == 0 ? newValue : rotation / old * newValue
-            flow = old == 0 ? newValue : flow / old * newValue
+            if old > 0 {
+                stoppedRotation = rotation / old
+                stoppedFlow = flow / old
+            }
+            rotation = (stoppedRotation ?? 1) * newValue
+            flow = (stoppedFlow ?? 1) * newValue
         }
     }
 }

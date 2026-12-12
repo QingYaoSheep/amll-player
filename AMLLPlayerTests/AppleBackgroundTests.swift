@@ -57,6 +57,7 @@ final class AppleBackgroundTests: XCTestCase {
         let old = try JSONDecoder().decode(LyricsRenderConfiguration.self,from: JSONEncoder().encode(config))
         XCTAssertEqual(old.appleBackdrop,.init())
         config.appleBackdrop.rotation = 0.5
+        config.appleBackdrop.speed = 0
         config.appleBackdrop.speed = 2
         XCTAssertEqual(config.appleBackdrop.rotation,1)
         config.appleBackdrop.period = 40

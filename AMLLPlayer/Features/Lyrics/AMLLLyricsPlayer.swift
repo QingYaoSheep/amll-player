@@ -101,6 +101,12 @@ struct AMLLLyricsPlayer: View {
             .offset(y: drag.offset)
             .opacity(immersive ? 1 : drag.opacity)
             .overlay(alignment: .top) { dismissalHandle(metrics: metrics, room: room) }
+            .overlay(alignment: .top) {
+                if configuration.showLyrics {
+                    AITranslationStatusPill(state: model.lyrics.aiTranslationState)
+                        .padding(.top, max(roomSafeTop, geometry.safeAreaInsets.top) + (room != nil ? 44 : 10))
+                }
+            }
         }
         .ignoresSafeArea()
         .onAppear { model.beginLyricsPageVisibility() }

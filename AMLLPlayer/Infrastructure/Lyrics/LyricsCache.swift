@@ -2,9 +2,16 @@ import CryptoKit
 import Foundation
 import SwiftData
 
+enum TrackAITranslationOverride: String, Codable, Equatable, Sendable {
+    case original
+    case direct
+    case deep
+}
+
 struct LyricsSelection: Codable, Equatable, Sendable {
     var candidate: LyricCandidate? = nil
     var offset: Double = 0
+    var aiTranslationOverride: TrackAITranslationOverride? = nil
 
     func validated() -> Self {
         var value = self

@@ -211,3 +211,40 @@ private struct LyricsBrowsingGlassSurface<S: InsettableShape>: ViewModifier {
         }
     }
 }
+
+/// Non-interactive floating Liquid Glass capsule shown briefly while AI translation runs.
+struct AITranslationStatusPill: View {
+    let state: AITranslationRunState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var translatingMode: AITranslationMode? {
+        if case let .translating(mode) = state { return mode }
+        return nil
+    }
+
+    var body: some View {
+        let visible = translatingMode != nil
+        Group {
+            if let mode = translatingMode {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(.white)
+                    Text(LocalizedStringKey(mode == .deep ? "aiTranslation.status.translatingDeep" : "aiTranslation.status.translatingDirect"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.94))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 7)
+                .modifier(LyricsBrowsingGlassSurface(shape: Capsule(), reduceTransparency: reduceTransparency, reduceMotion: true))
+                .accessibilityIdentifier("aiTranslationStatusPill")
+            }
+        }
+        .opacity(visible ? 1 : 0)
+        .scaleEffect(visible || reduceMotion ? 1 : 0.94, anchor: .top)
+        .animation(reduceMotion ? .easeOut(duration: 0.16) : MusicProductMotion.change, value: visible)
+        .allowsHitTesting(false)
+        .accessibilityHidden(!visible)
+    }
+}

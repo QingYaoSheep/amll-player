@@ -19,7 +19,17 @@ import XCTest
         let cache = try SwiftDataLyricsCache(inMemory: true)
         let candidate = LyricCandidate(source: .netease, sourceID: "123", title: "Fixture", artists: ["Artist"])
         try cache.saveSelection(.init(candidate: candidate, offset: -1.2), for: "netease:123")
-        let lyrics = LyricsCoordinator(providers: [], cache: cache, settingsStore: settingsStore)
+        let aiStore = AITranslationSettingsStore(defaults: defaults)
+        let aiCreds = AITranslationCredentials(storeFactory: { _ in ExportMemoryKeyStore() })
+        let lyrics = LyricsCoordinator(providers: [], cache: cache, settingsStore: settingsStore,
+                                       aiTranslationSettingsStore: aiStore, aiCredentials: aiCreds)
+        var aiSettings = AITranslationSettings()
+        aiSettings.policy = .alwaysReplace
+        aiSettings.defaultMode = .deep
+        aiSettings.provider = .openai
+        aiSettings.setPrimaryModel("gpt-6.2-sol", for: .openai)
+        try lyrics.aiCredentials.save("secret-api-key-never-export", for: .openai)
+        lyrics.updateAITranslationSettings(aiSettings)
         let desktop = DesktopLyricsPreferences(defaults: defaults)
         desktop.settings.aspect = .tall
         desktop.settings.plusLighter = false
@@ -53,16 +63,22 @@ import XCTest
         XCTAssertEqual(decoded.music.source, .netease)
         XCTAssertEqual(decoded.music.netEaseQuality, model.netEasePlayback.quality)
         XCTAssertEqual(decoded.lyrics.globalDelay, 0.65)
+        XCTAssertEqual(decoded.aiTranslation?.policy, .alwaysReplace)
+        XCTAssertEqual(decoded.aiTranslation?.defaultMode, .deep)
+        XCTAssertEqual(decoded.aiTranslation?.provider, .openai)
         XCTAssertEqual(decoded.appearance.current.fontSize, 43)
         XCTAssertEqual(decoded.appearance.savedCustom?.fontSize, 43)
         XCTAssertEqual(decoded.trackLyrics["netease:123"], .init(candidate: candidate, offset: -1.2))
         XCTAssertEqual(decoded.pronunciationOverrides, overrides)
-        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("fixture-token"))
+        let rawJSON = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(rawJSON.contains("fixture-token"))
+        XCTAssertFalse(rawJSON.contains("secret-api-key-never-export"))
         var legacy = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         legacy.removeValue(forKey: "hapticsEnabled")
         legacy.removeValue(forKey: "desktopLyrics")
         legacy.removeValue(forKey: "lockScreenLyricsKeepAlive")
         legacy.removeValue(forKey: "lyricsKeepScreenAwake")
+        legacy.removeValue(forKey: "aiTranslation")
         legacy["immersiveArtwork"] = ["blurRadius": 28]
         legacy["showsImmersiveArtworkDebugButton"] = false
         let legacyData = try JSONSerialization.data(withJSONObject: legacy)
@@ -71,6 +87,7 @@ import XCTest
         XCTAssertNil(legacySettings.desktopLyrics)
         XCTAssertNil(legacySettings.lockScreenLyricsKeepAlive)
         XCTAssertNil(legacySettings.lyricsKeepScreenAwake)
+        XCTAssertNil(legacySettings.aiTranslation)
     }
 
     func testApplyRestoresPreferencesSelectionsAndPlaybackModes() async throws {
@@ -110,7 +127,17 @@ import XCTest
         let appearances = LyricsRenderPreferences(defaults: defaults)
         let settingsStore = LyricsSettingsStore(defaults: defaults)
         let cache = try SwiftDataLyricsCache(inMemory: true)
-        let lyrics = LyricsCoordinator(providers: [], cache: cache, settingsStore: settingsStore)
+        let aiStore = AITranslationSettingsStore(defaults: defaults)
+        let aiCreds = AITranslationCredentials(storeFactory: { _ in ExportMemoryKeyStore() })
+        let lyrics = LyricsCoordinator(providers: [], cache: cache, settingsStore: settingsStore,
+                                       aiTranslationSettingsStore: aiStore, aiCredentials: aiCreds)
+        var aiSettings = AITranslationSettings()
+        aiSettings.policy = .alwaysReplace
+        aiSettings.defaultMode = .deep
+        aiSettings.provider = .openai
+        aiSettings.setPrimaryModel("gpt-6.2-sol", for: .openai)
+        try lyrics.aiCredentials.save("secret-api-key-never-export", for: .openai)
+        lyrics.updateAITranslationSettings(aiSettings)
         let desktop = DesktopLyricsPreferences(defaults: defaults)
         let model = AppModel(environment: .make(configuration: .preview), lyrics: lyrics,
                              renderPreferences: appearances, desktopLyricsPreferences: desktop, musicPreferences: selected)
@@ -174,4 +201,13 @@ import XCTest
             XCTAssertEqual(error.code, .fileReadCorruptFile)
         }
     }
+}
+
+private final class ExportMemoryKeyStore: SpotifySessionDataStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Data?
+
+    func load() throws -> Data? { lock.withLock { stored } }
+    func save(_ data: Data) throws { lock.withLock { stored = data } }
+    func remove() throws { lock.withLock { stored = nil } }
 }

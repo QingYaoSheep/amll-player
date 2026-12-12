@@ -175,6 +175,12 @@ struct FullscreenLyricsPlayer: View {
                 }
                 .modifier(LyricsPageCompositing())
                 .modifier(LyricsPageDynamicRange())
+                .overlay(alignment: .top) {
+                    if configuration.showLyrics {
+                        AITranslationStatusPill(state: model.lyrics.aiTranslationState)
+                            .padding(.top, roomTopPadding > 0 ? roomTopPadding + 42 : max(roomSafeTop, geometry.safeAreaInsets.top) + 10)
+                    }
+                }
                 .onChange(of: layout != nil, initial: true) { _, enabled in immersiveViewport = enabled }
                 .onChange(of: LyricsPagePresentationCoordinator.Mode(showsLyrics: configuration.showLyrics,
                     immersive: layout != nil), initial: true) { _, mode in

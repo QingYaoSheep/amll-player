@@ -28,6 +28,7 @@ struct AppSettingsExport: Codable {
     let lyricsKeepScreenAwake: Bool?
     let music: Music
     let lyrics: LyricsSettings
+    let aiTranslation: AITranslationSettings?
     let appearance: Appearance
     let trackLyrics: [String: LyricsSelection]
     let pronunciationOverrides: [String: [String: String]]
@@ -52,6 +53,7 @@ struct AppSettingsExport: Codable {
                       netEaseQuality: playback.quality, netEaseShuffle: modes.shuffle, netEaseRepeat: modes.repeatMode,
                       netEaseRoomSystemAlerts: playback.roomActivity.savedSystemAlertsPreference)
         lyrics = model.lyrics.settings.validated()
+        aiTranslation = model.lyrics.aiTranslationSettings.validated()
         appearance = Appearance(profile: model.renderPreferences.profile, current: configuration,
                                 savedCustom: model.renderPreferences.migratedCustomConfiguration?.validated())
         trackLyrics = try model.lyrics.savedSelections()
@@ -102,6 +104,9 @@ struct AppSettingsExport: Codable {
         model.netEasePlayback.quality = music.netEaseQuality
         model.netEasePlayback.restorePlaybackModes(shuffle: music.netEaseShuffle, repeatMode: music.netEaseRepeat)
         model.lyrics.updateSettings(lyrics)
+        if let aiTranslation {
+            model.lyrics.updateAITranslationSettings(aiTranslation)
+        }
         model.renderPreferences.restore(profile: appearance.profile,
                                         current: appearance.current,
                                         savedCustom: appearance.savedCustom)

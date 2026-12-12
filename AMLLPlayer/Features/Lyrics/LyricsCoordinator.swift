@@ -28,14 +28,41 @@ final class LyricsCoordinator {
     private(set) var isPreviewing = false
     private(set) var appleStatus = ""
     private(set) var isTestingApple = false
+    private(set) var aiTranslationSettings: AITranslationSettings
+    private(set) var aiTranslationState: AITranslationRunState = .idle
+    private(set) var activeAITranslation: AITranslationOverlay?
+
+    var isAITranslating: Bool {
+        if case .translating = aiTranslationState { return true }
+        return false
+    }
+
+    var isAITranslationActive: Bool {
+        activeAITranslation != nil
+    }
+
+    var hasProviderTranslation: Bool {
+        (baseDocument?.translationCoverage ?? 0) >= 0.01
+    }
+
+    var hasConfiguredAIKey: Bool {
+        aiCredentials.hasKey(for: aiTranslationSettings.provider)
+    }
 
     let apple: AppleLyricsProvider?
+    let aiCredentials: AITranslationCredentials
     @ObservationIgnored private let providers: [any LyricsProvider]
     @ObservationIgnored private let cache: any LyricsCacheProviding
     @ObservationIgnored private let settingsStore: LyricsSettingsStore
+    @ObservationIgnored private let aiTranslationSettingsStore: AITranslationSettingsStore
+    @ObservationIgnored private let aiTranslationEngine: LyricsAITranslationEngine
+    @ObservationIgnored private var baseDocument: LyricsDocument?
+    @ObservationIgnored private var romanizationTrack: RomanizationTTMLTrack?
     @ObservationIgnored private var loadTask: Task<Void, Never>?
     @ObservationIgnored private var romanizationTask: Task<Void, Never>?
     @ObservationIgnored private var romanizationEpoch = UUID()
+    @ObservationIgnored private var aiTranslationTask: Task<Void, Never>?
+    @ObservationIgnored private var aiTranslationEpoch = UUID()
     @ObservationIgnored private var searchTasks: [Task<Void, Never>] = []
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var epoch = UUID()
@@ -48,9 +75,24 @@ final class LyricsCoordinator {
     @ObservationIgnored private var backgroundRomanization = false
     private var canLoadLyrics: Bool { foreground || backgroundAudioLoading }
 
-    init(providers: [any LyricsProvider], cache: any LyricsCacheProviding, settingsStore: LyricsSettingsStore = LyricsSettingsStore(), apple: AppleLyricsProvider? = nil) {
-        self.providers = providers; self.cache = cache; self.settingsStore = settingsStore; self.apple = apple
+    init(
+        providers: [any LyricsProvider],
+        cache: any LyricsCacheProviding,
+        settingsStore: LyricsSettingsStore = LyricsSettingsStore(),
+        apple: AppleLyricsProvider? = nil,
+        aiTranslationSettingsStore: AITranslationSettingsStore = AITranslationSettingsStore(),
+        aiCredentials: AITranslationCredentials = AITranslationCredentials(),
+        aiTranslationEngine: LyricsAITranslationEngine = .shared
+    ) {
+        self.providers = providers
+        self.cache = cache
+        self.settingsStore = settingsStore
+        self.apple = apple
+        self.aiTranslationSettingsStore = aiTranslationSettingsStore
+        self.aiCredentials = aiCredentials
+        self.aiTranslationEngine = aiTranslationEngine
         settings = settingsStore.load()
+        aiTranslationSettings = aiTranslationSettingsStore.load()
     }
 
     static func live() -> LyricsCoordinator {
@@ -76,7 +118,7 @@ final class LyricsCoordinator {
         return coordinator
     }
 
-    deinit { loadTask?.cancel(); romanizationTask?.cancel(); searchTasks.forEach { $0.cancel() }; previewTask?.cancel() }
+    deinit { loadTask?.cancel(); romanizationTask?.cancel(); aiTranslationTask?.cancel(); searchTasks.forEach { $0.cancel() }; previewTask?.cancel() }
 
     func update(track next: TrackIdentity?) {
         if track?.spotifyID == next?.spotifyID {
@@ -91,6 +133,7 @@ final class LyricsCoordinator {
             return
         }
         cancelLoad(); cancelSearch(); track = next
+        baseDocument = nil; romanizationTrack = nil
         document = nil; savedAt = nil; errors = [:]; selection = LyricsSelection(); status = .idle
         guard let next else { return }
         do { selection = try cache.selection(for: next.spotifyID) }
@@ -152,12 +195,15 @@ final class LyricsCoordinator {
         epoch = UUID(); loadTask?.cancel(); loadTask = nil; isLoading = false
         romanizationEpoch = UUID(); romanizationTask?.cancel(); romanizationTask = nil
         romanizationStatus = ""
+        aiTranslationEpoch = UUID(); aiTranslationTask?.cancel(); aiTranslationTask = nil
+        activeAITranslation = nil
+        aiTranslationState = .idle
     }
 
     func reload(force: Bool = false) {
         cancelLoad()
         guard let track else { return }
-        guard settings.enabled else { status = .disabled; document = nil; return }
+        guard settings.enabled else { status = .disabled; baseDocument = nil; romanizationTrack = nil; document = nil; return }
         let config = settings, ticket = epoch, manual = selection.candidate
         let order = manual.map { [$0.source] } ?? config.priority
         if config.cacheEnabled {
@@ -166,8 +212,14 @@ final class LyricsCoordinator {
                     if let entry = try cache.read(track: track, source: source, settings: config),
                        manual == nil || entry.document.candidate.id == manual?.id
                     {
-                        document = entry.document; savedAt = entry.savedAt
+                        baseDocument = entry.document
+                        romanizationTrack = entry.document.romanizationTTMLTrack
+                        activeAITranslation = nil
+                        aiTranslationState = .idle
+                        rebuildDisplayedDocument()
+                        savedAt = entry.savedAt
                         startRomanization(for: entry.document, trackID: track.spotifyID)
+                        evaluateAutoAITranslation(for: entry.document, track: track)
                         let fresh = entry.isFresh(days: config.refreshDays)
                         status = fresh || manual != nil ? .cached : .stale
                         if !force, fresh || manual != nil {
@@ -242,12 +294,30 @@ final class LyricsCoordinator {
     }
 
     private func install(_ payload: LyricsAssetBundle, document: LyricsDocument, track: TrackIdentity, settings: LyricsSettings) {
-        self.document = document; status = document.isInstrumental ? .instrumental : .ready; savedAt = Date()
+        baseDocument = document
+        romanizationTrack = document.romanizationTTMLTrack
+        activeAITranslation = nil
+        aiTranslationState = .idle
+        rebuildDisplayedDocument()
+        status = document.isInstrumental ? .instrumental : .ready; savedAt = Date()
         if settings.cacheEnabled {
             do { try cache.save(LyricsCacheEntry(track: track, payload: payload, document: document, savedAt: savedAt ?? Date()), settings: settings) }
             catch { cacheWarning = LyricsError.cache.localizedDescription }
         }
         startRomanization(for: document, trackID: track.spotifyID)
+        evaluateAutoAITranslation(for: document, track: track)
+    }
+
+    private func rebuildDisplayedDocument() {
+        guard var composed = baseDocument else {
+            document = nil
+            return
+        }
+        composed.romanizationTTMLTrack = romanizationTrack
+        if let overlay = activeAITranslation {
+            composed = AITranslationLyricMapper.apply(overlay.translations, to: composed)
+        }
+        document = composed
     }
 
     private func startRomanization(for base: LyricsDocument, trackID: String, force: Bool = false) {
@@ -265,21 +335,213 @@ final class LyricsCoordinator {
             }.value
             guard let self, !Task.isCancelled, romanizationEpoch == ticket,
                   track?.spotifyID == trackID else { return }
-            document = withRomanization
+            romanizationTrack = withRomanization.romanizationTTMLTrack
+            rebuildDisplayedDocument()
             romanizationStatus = withRomanization.romanizationTTMLTrack == nil
                 ? String(localized: "无可生成的日语／韩语音译") : String(localized: "已生成独立罗马音 TTML 时间轴")
         }
     }
 
     func regenerateRomanization() {
-        guard var base = document, let track else { return }
+        guard var base = baseDocument, let track else { return }
         base.romanizationTTMLTrack = nil
         for index in base.lines.indices {
             base.lines[index].generatedRomanization = nil
             base.lines[index].generatedRomanizationLanguage = nil
         }
-        document = base
+        baseDocument = base
+        romanizationTrack = nil
+        rebuildDisplayedDocument()
         startRomanization(for: base, trackID: track.spotifyID, force: true)
+    }
+
+    // MARK: - AI Translation
+
+    func updateAITranslationSettings(_ value: AITranslationSettings) {
+        let validated = value.validated()
+        guard validated != aiTranslationSettings else { return }
+        do {
+            try aiTranslationSettingsStore.save(validated)
+            aiTranslationSettings = validated
+            if let base = baseDocument, let track {
+                evaluateAutoAITranslation(for: base, track: track)
+            }
+        } catch {
+            cacheWarning = LyricsError.cache.localizedDescription
+        }
+    }
+
+    func aiCredentialsChanged() {
+        guard let base = baseDocument, let track else { return }
+        switch aiTranslationState {
+        case .idle, .failed:
+            evaluateAutoAITranslation(for: base, track: track)
+        case .translating, .applied, .skippedSameLanguage:
+            break
+        }
+    }
+
+    func translateCurrentLyrics(mode: AITranslationMode, forceRefresh: Bool = false) {
+        guard let base = baseDocument, let track, !base.isInstrumental, !base.lines.isEmpty else { return }
+        selection.aiTranslationOverride = (mode == .direct) ? .direct : .deep
+        persistSelection()
+        guard let key = aiCredentials.apiKey(for: aiTranslationSettings.provider) else {
+            aiTranslationTask?.cancel()
+            aiTranslationEpoch = UUID()
+            aiTranslationState = .failed(AITranslationError.missingAPIKey.localizedDescription)
+            return
+        }
+        launchAITranslation(base: base, track: track, mode: mode, apiKey: key, forceRefresh: forceRefresh)
+    }
+
+    func restoreOriginalTranslation() {
+        aiTranslationEpoch = UUID()
+        aiTranslationTask?.cancel()
+        aiTranslationTask = nil
+        activeAITranslation = nil
+        aiTranslationState = .idle
+        selection.aiTranslationOverride = .original
+        persistSelection()
+        rebuildDisplayedDocument()
+    }
+
+    func cancelAITranslation() {
+        aiTranslationEpoch = UUID()
+        aiTranslationTask?.cancel()
+        aiTranslationTask = nil
+        if let active = activeAITranslation {
+            aiTranslationState = .applied(active)
+        } else {
+            aiTranslationState = .idle
+        }
+    }
+
+    func clearAITranslationCache() async throws {
+        try await aiTranslationEngine.clearCache()
+    }
+
+    func aiTranslationCacheByteCount() async -> Int64 {
+        await aiTranslationEngine.cacheByteCount()
+    }
+
+    private func evaluateAutoAITranslation(for base: LyricsDocument, track: TrackIdentity) {
+        aiTranslationEpoch = UUID()
+        aiTranslationTask?.cancel()
+        aiTranslationTask = nil
+
+        guard !base.isInstrumental, !base.lines.isEmpty else {
+            activeAITranslation = nil
+            aiTranslationState = .idle
+            rebuildDisplayedDocument()
+            return
+        }
+
+        if let override = selection.aiTranslationOverride {
+            switch override {
+            case .original:
+                activeAITranslation = nil
+                aiTranslationState = .idle
+                rebuildDisplayedDocument()
+                return
+            case .direct, .deep:
+                let mode: AITranslationMode = (override == .direct) ? .direct : .deep
+                guard let key = aiCredentials.apiKey(for: aiTranslationSettings.provider) else {
+                    // Allow disk cache playback even if key was temporarily cleared; otherwise stay idle in auto evaluation.
+                    Task { [weak self] in
+                        guard let self else { return }
+                        if let cached = await aiTranslationEngine.cachedOverlay(for: base, track: track, settings: aiTranslationSettings, mode: mode),
+                           self.track?.spotifyID == track.spotifyID, self.baseDocument?.candidate.id == base.candidate.id {
+                            self.activeAITranslation = cached
+                            self.aiTranslationState = .applied(cached)
+                            self.rebuildDisplayedDocument()
+                        }
+                    }
+                    return
+                }
+                launchAITranslation(base: base, track: track, mode: mode, apiKey: key, forceRefresh: false)
+                return
+            }
+        }
+
+        switch aiTranslationSettings.policy {
+        case .off:
+            activeAITranslation = nil
+            aiTranslationState = .idle
+            rebuildDisplayedDocument()
+            return
+        case .whenMissing:
+            if base.translationCoverage >= 0.15 {
+                activeAITranslation = nil
+                aiTranslationState = .idle
+                rebuildDisplayedDocument()
+                return
+            }
+        case .alwaysReplace:
+            break
+        }
+
+        let sourceLines = AITranslationLyricMapper.extract(from: base)
+        guard !sourceLines.isEmpty else { return }
+        if AITranslationLyricMapper.isPredominantlyTargetLanguage(lines: sourceLines, targetLanguage: aiTranslationSettings.targetLanguage) {
+            activeAITranslation = nil
+            aiTranslationState = .skippedSameLanguage
+            rebuildDisplayedDocument()
+            return
+        }
+
+        let targetMode = aiTranslationSettings.defaultMode
+        guard let key = aiCredentials.apiKey(for: aiTranslationSettings.provider) else {
+            activeAITranslation = nil
+            aiTranslationState = .idle
+            rebuildDisplayedDocument()
+            return
+        }
+        launchAITranslation(base: base, track: track, mode: targetMode, apiKey: key, forceRefresh: false)
+    }
+
+    private func launchAITranslation(
+        base: LyricsDocument,
+        track: TrackIdentity,
+        mode: AITranslationMode,
+        apiKey: String,
+        forceRefresh: Bool
+    ) {
+        guard canLoadLyrics else { return }
+        aiTranslationTask?.cancel()
+        aiTranslationEpoch = UUID()
+        let ticket = aiTranslationEpoch
+        let config = aiTranslationSettings.validated()
+        aiTranslationState = .translating(mode)
+
+        aiTranslationTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let overlay = try await aiTranslationEngine.translate(
+                    document: base,
+                    track: track,
+                    settings: config,
+                    apiKey: apiKey,
+                    mode: mode,
+                    forceRefresh: forceRefresh
+                )
+                guard !Task.isCancelled,
+                      self.aiTranslationEpoch == ticket,
+                      self.track?.spotifyID == track.spotifyID,
+                      self.baseDocument?.candidate.id == base.candidate.id
+                else { return }
+                self.activeAITranslation = overlay
+                self.aiTranslationState = .applied(overlay)
+                self.rebuildDisplayedDocument()
+            } catch is CancellationError {
+                return
+            } catch {
+                guard !Task.isCancelled,
+                      self.aiTranslationEpoch == ticket,
+                      self.track?.spotifyID == track.spotifyID
+                else { return }
+                self.aiTranslationState = .failed((error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
+            }
+        }
     }
 
     func search(_ query: String) {

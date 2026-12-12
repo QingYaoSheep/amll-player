@@ -7,7 +7,7 @@ import UIKit
 final class LyricsQuickSettingsPresentation {
     static let motionAnimation = Animation.spring(response: 0.28, dampingFraction: 0.92)
     enum Destination: String, Identifiable {
-        case devices, queue, listeningRoom, lyricsSearch, appleBackground
+        case devices, queue, listeningRoom, lyricsSearch, appleBackground, aiTranslation
         var id: String { rawValue }
     }
 
@@ -19,7 +19,7 @@ final class LyricsQuickSettingsPresentation {
     @ObservationIgnored private var revision = 0
 
     var suspendsPage: Bool {
-        isPresented && (destination == .devices || destination == .lyricsSearch || destination == .appleBackground)
+        isPresented && (destination == .devices || destination == .lyricsSearch || destination == .appleBackground || destination == .aiTranslation)
     }
 
     func open(reduceMotion: Bool) {
@@ -356,6 +356,8 @@ struct LyricsQuickSettingsPanel: View {
         case .appleBackground:
             AppleBackgroundSettings(model: model, embedded: true)
                 .lyricsQuickSettingsDestination("Apple Music 背景")
+        case .aiTranslation:
+            AITranslationSettingsView(coordinator: model.lyrics)
         }
     }
 
@@ -839,36 +841,149 @@ struct LyricsQuickSettingsPanel: View {
 
     private var lyricActions: some View {
         section("quickSettings.lyrics") {
-            controlTiles(columns: typeSize.isAccessibilitySize ? 2 : 3) {
-                routeTile(
-                    "quickSettings.tile.findLyrics",
-                    accessibilityLabel: "lyrics.find",
-                    symbol: "magnifyingglass",
-                    to: .lyricsSearch
-                )
-                .accessibilityIdentifier("quickSettingsRoute.lyricsSearch")
+            VStack(alignment: .leading, spacing: 10) {
+                controlTiles {
+                    routeTile(
+                        "quickSettings.tile.findLyrics",
+                        accessibilityLabel: "lyrics.find",
+                        symbol: "magnifyingglass",
+                        to: .lyricsSearch
+                    )
+                    .accessibilityIdentifier("quickSettingsRoute.lyricsSearch")
 
-                actionTile(
-                    "quickSettings.tile.refreshLyrics",
-                    accessibilityLabel: "lyrics.refresh",
-                    symbol: "arrow.clockwise"
-                ) {
-                    AppHaptics.shared.play(.controlTap)
-                    model.lyrics.reload(force: true)
+                    actionTile(
+                        "quickSettings.tile.refreshLyrics",
+                        accessibilityLabel: "lyrics.refresh",
+                        symbol: "arrow.clockwise"
+                    ) {
+                        AppHaptics.shared.play(.controlTap)
+                        model.lyrics.reload(force: true)
+                    }
+
+                    actionTile(
+                        "quickSettings.tile.autoLyrics",
+                        accessibilityLabel: "lyrics.automatic",
+                        symbol: "arrow.uturn.backward"
+                    ) {
+                        AppHaptics.shared.play(.controlTap)
+                        model.lyrics.restoreAutomatic()
+                    }
+
+                    let model = self.model
+                    let presentation = self.presentation
+                    let reduceMotion = self.reduceMotion
+                    QuickSettingsAITranslationMenu(
+                        owner: ObjectIdentifier(model.lyrics),
+                        state: model.lyrics.aiTranslationState,
+                        hasConfiguredKey: model.lyrics.hasConfiguredAIKey,
+                        hasProviderTranslation: model.lyrics.hasProviderTranslation,
+                        disabled: !canManageLyrics,
+                        translateDirect: {
+                            AppHaptics.shared.play(.controlTap)
+                            model.renderPreferences.configuration.translation = true
+                            model.lyrics.translateCurrentLyrics(mode: .direct)
+                        },
+                        translateDeep: {
+                            AppHaptics.shared.play(.controlTap)
+                            model.renderPreferences.configuration.translation = true
+                            model.lyrics.translateCurrentLyrics(mode: .deep)
+                        },
+                        retranslate: { mode in
+                            AppHaptics.shared.play(.controlTap)
+                            model.renderPreferences.configuration.translation = true
+                            model.lyrics.translateCurrentLyrics(mode: mode, forceRefresh: true)
+                        },
+                        restoreOriginal: {
+                            AppHaptics.shared.play(.controlTap)
+                            model.lyrics.restoreOriginalTranslation()
+                        },
+                        cancel: {
+                            AppHaptics.shared.play(.controlTap)
+                            model.lyrics.cancelAITranslation()
+                        },
+                        openSettings: {
+                            AppHaptics.shared.play(.controlTap)
+                            presentation.show(.aiTranslation, reduceMotion: reduceMotion)
+                        }
+                    ).equatable()
                 }
 
-                actionTile(
-                    "quickSettings.tile.autoLyrics",
-                    accessibilityLabel: "lyrics.automatic",
-                    symbol: "arrow.uturn.backward"
-                ) {
-                    AppHaptics.shared.play(.controlTap)
-                    model.lyrics.restoreAutomatic()
-                }
+                aiTranslationStatusBanner
             }
         }
         .disabled(!canManageLyrics)
         .opacity(canManageLyrics ? 1 : 0.45)
+    }
+
+    @ViewBuilder private var aiTranslationStatusBanner: some View {
+        switch model.lyrics.aiTranslationState {
+        case .translating(let mode):
+            HStack(spacing: 10) {
+                ProgressView()
+                    .controlSize(.mini)
+                    .tint(.white)
+                Text(LocalizedStringKey(mode == .deep ? "aiTranslation.status.translatingDeep" : "aiTranslation.status.translatingDirect"))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.white.opacity(0.92))
+                Spacer(minLength: 8)
+                Button {
+                    AppHaptics.shared.play(.controlTap)
+                    model.lyrics.cancelAITranslation()
+                } label: {
+                    Text("common.cancel")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MusicProductStyle.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .modifier(QuickSettingsLiquidGlass(shape: Capsule(), active: true, interactive: true))
+                }
+                .buttonStyle(QuickSettingsTileButtonStyle())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .modifier(QuickSettingsLiquidGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        case .failed(let message):
+            HStack(spacing: 10) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                Text(message)
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.88))
+                    .lineLimit(2)
+                Spacer(minLength: 8)
+                Button {
+                    AppHaptics.shared.play(.controlTap)
+                    presentation.show(.aiTranslation, reduceMotion: reduceMotion)
+                } label: {
+                    Text("aiTranslation.action.settingsShort")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MusicProductStyle.accent)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .modifier(QuickSettingsLiquidGlass(shape: Capsule(), active: true, interactive: true))
+                }
+                .buttonStyle(QuickSettingsTileButtonStyle())
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .modifier(QuickSettingsLiquidGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        case .skippedSameLanguage:
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white.opacity(0.70))
+                Text("aiTranslation.status.skippedSameLanguage")
+                    .font(.caption)
+                    .foregroundStyle(.white.opacity(0.75))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .modifier(QuickSettingsLiquidGlass(shape: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        case .idle, .applied:
+            EmptyView()
+        }
     }
 
     private func setting(_ key: WritableKeyPath<LyricsRenderConfiguration, Bool>) -> Binding<Bool> {
@@ -1146,6 +1261,120 @@ private struct QuickSettingsRepeatMenu: View, Equatable {
         .accessibilityLabel(Text("quickSettings.repeat"))
         .accessibilityIdentifier("quickSettingsRepeat")
         .accessibilityValue(Text(mode.title))
+    }
+}
+
+private struct QuickSettingsAITranslationMenu: View, Equatable {
+    let owner: ObjectIdentifier
+    let state: AITranslationRunState
+    let hasConfiguredKey: Bool
+    let hasProviderTranslation: Bool
+    let disabled: Bool
+    let translateDirect: @MainActor @Sendable () -> Void
+    let translateDeep: @MainActor @Sendable () -> Void
+    let retranslate: @MainActor @Sendable (AITranslationMode) -> Void
+    let restoreOriginal: @MainActor @Sendable () -> Void
+    let cancel: @MainActor @Sendable () -> Void
+    let openSettings: @MainActor @Sendable () -> Void
+
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.owner == rhs.owner
+            && lhs.state == rhs.state
+            && lhs.hasConfiguredKey == rhs.hasConfiguredKey
+            && lhs.hasProviderTranslation == rhs.hasProviderTranslation
+            && lhs.disabled == rhs.disabled
+    }
+
+    private var activeOverlay: AITranslationOverlay? {
+        if case let .applied(overlay) = state { return overlay }
+        return nil
+    }
+
+    private var isTranslating: Bool {
+        if case .translating = state { return true }
+        return false
+    }
+
+    private var detailText: String? {
+        if isTranslating {
+            return String(localized: "quickSettings.aiTranslate.translatingShort")
+        }
+        if let overlay = activeOverlay {
+            return overlay.mode.shortTitle
+        }
+        return nil
+    }
+
+    var body: some View {
+        Menu {
+            Button(action: translateDirect) {
+                if activeOverlay?.mode == .direct {
+                    Label("aiTranslation.mode.direct", systemImage: "checkmark")
+                } else {
+                    Label("aiTranslation.mode.direct", systemImage: "bolt")
+                }
+            }
+            .accessibilityIdentifier("quickSettingsAITranslateDirect")
+
+            Button(action: translateDeep) {
+                if activeOverlay?.mode == .deep {
+                    Label("aiTranslation.mode.deep", systemImage: "checkmark")
+                } else {
+                    Label("aiTranslation.mode.deep", systemImage: "globe")
+                }
+            }
+            .accessibilityIdentifier("quickSettingsAITranslateDeep")
+
+            if let overlay = activeOverlay {
+                Divider()
+                Button {
+                    retranslate(overlay.mode)
+                } label: {
+                    Label("aiTranslation.action.retranslate", systemImage: "arrow.clockwise")
+                }
+                .accessibilityIdentifier("quickSettingsAITranslateRetry")
+
+                Button(action: restoreOriginal) {
+                    Label(
+                        hasProviderTranslation ? "aiTranslation.action.restoreOriginal" : "aiTranslation.action.clearAI",
+                        systemImage: "arrow.uturn.backward"
+                    )
+                }
+                .accessibilityIdentifier("quickSettingsAITranslateRestore")
+            }
+
+            if isTranslating {
+                Divider()
+                Button(role: .destructive, action: cancel) {
+                    Label("common.cancel", systemImage: "xmark.circle")
+                }
+                .accessibilityIdentifier("quickSettingsAITranslateCancel")
+            }
+
+            Divider()
+            Button(action: openSettings) {
+                Label(
+                    hasConfiguredKey ? "aiTranslation.action.settings" : "aiTranslation.action.configureKey",
+                    systemImage: "gearshape"
+                )
+            }
+            .accessibilityIdentifier("quickSettingsAITranslateSettings")
+        } label: {
+            QuickSettingsControlTile(
+                title: "quickSettings.tile.aiTranslate",
+                symbol: "sparkles",
+                detail: detailText,
+                selected: activeOverlay != nil || isTranslating,
+                accent: MusicProductStyle.accent
+            )
+        }
+        .menuStyle(.button)
+        .buttonStyle(QuickSettingsTileButtonStyle())
+        .menuIndicator(.hidden)
+        .disabled(disabled)
+        .accessibilityLabel(Text("quickSettings.tile.aiTranslate"))
+        .accessibilityIdentifier("quickSettingsAITranslate")
+        .accessibilityValue(Text(detailText ?? String(localized: "quickSettings.off")))
     }
 }
 

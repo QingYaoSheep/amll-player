@@ -73,6 +73,20 @@ struct SettingsView: View {
                     .buttonStyle(SettingsRowButtonStyle())
                     .accessibilityIdentifier("lyricsSourceSettingsLink")
 
+                    SettingsDivider()
+
+                    NavigationLink { AITranslationSettingsView(coordinator: model.lyrics) } label: {
+                        SettingsRowLabel(
+                            title: "aiTranslation.title",
+                            icon: "sparkles",
+                            iconColor: MusicProductStyle.accent,
+                            value: aiTranslationSummary,
+                            navigates: true
+                        )
+                    }
+                    .buttonStyle(SettingsRowButtonStyle())
+                    .accessibilityIdentifier("aiTranslationSettingsLink")
+
                     if model.desktopLyrics.isSupported {
                         SettingsDivider()
 
@@ -277,6 +291,14 @@ struct SettingsView: View {
         return model.lyrics.settings.priority.first?.name ?? ""
     }
 
+    private var aiTranslationSummary: String {
+        let ai = model.lyrics.aiTranslationSettings
+        if ai.policy == .off {
+            return String(localized: "aiTranslation.policy.offShort")
+        }
+        return "\(ai.provider.shortName) · \(ai.policy.shortTitle)"
+    }
+
     private var appVersion: String {
         Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "—"
     }
@@ -430,6 +452,7 @@ struct MusicStorageView: View {
     @Bindable var model: AppModel
     @State private var artworkBytes: Int64 = 0
     @State private var romanBytes: Int64 = 0
+    @State private var aiTranslationBytes: Int64 = 0
     @State private var imageBytes: Int64 = 0
     @State private var lyricsBytes: Int64?
     @State private var clearing: Cache?
@@ -438,7 +461,7 @@ struct MusicStorageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private enum Cache: String, CaseIterable, Identifiable {
-        case lyrics, artwork, roman, images
+        case lyrics, artwork, roman, aiTranslation, images
         var id: Self { self }
 
         var name: LocalizedStringKey {
@@ -446,6 +469,7 @@ struct MusicStorageView: View {
             case .lyrics: "歌词缓存"
             case .artwork: "动态封面缓存"
             case .roman: "生成音译缓存"
+            case .aiTranslation: "aiTranslation.cache.storageName"
             case .images: "浏览封面缓存"
             }
         }
@@ -455,6 +479,7 @@ struct MusicStorageView: View {
             case .lyrics: "quote.bubble"
             case .artwork: "sparkles.rectangle.stack"
             case .roman: "character.book.closed"
+            case .aiTranslation: "sparkles"
             case .images: "photo.stack"
             }
         }
@@ -464,7 +489,8 @@ struct MusicStorageView: View {
             case .lyrics: MusicProductStyle.accent
             case .artwork: MusicProductStyle.accent.opacity(0.72)
             case .roman: MusicProductStyle.accent.opacity(0.48)
-            case .images: MusicProductStyle.accent.opacity(0.28)
+            case .aiTranslation: MusicProductStyle.accent.opacity(0.38)
+            case .images: MusicProductStyle.accent.opacity(0.24)
             }
         }
 
@@ -473,6 +499,7 @@ struct MusicStorageView: View {
             case .lyrics: "清理歌词缓存"
             case .artwork: "清理动态封面缓存"
             case .roman: "清理生成音译缓存"
+            case .aiTranslation: "aiTranslation.cache.clear"
             case .images: "清理浏览封面缓存"
             }
         }
@@ -601,7 +628,7 @@ struct MusicStorageView: View {
     }
 
     private var totalBytes: Int64 {
-        (lyricsBytes ?? 0) + artworkBytes + romanBytes + imageBytes
+        (lyricsBytes ?? 0) + artworkBytes + romanBytes + aiTranslationBytes + imageBytes
     }
 
     private func bytes(of cache: Cache) -> Int64? {
@@ -609,6 +636,7 @@ struct MusicStorageView: View {
         case .lyrics: lyricsBytes
         case .artwork: artworkBytes
         case .roman: romanBytes
+        case .aiTranslation: aiTranslationBytes
         case .images: imageBytes
         }
     }
@@ -623,6 +651,7 @@ struct MusicStorageView: View {
         case .lyrics: lyricsBytes.map(format) ?? String(localized: "暂不可统计")
         case .artwork: format(artworkBytes)
         case .roman: format(romanBytes)
+        case .aiTranslation: format(aiTranslationBytes)
         case .images: format(imageBytes)
         }
     }
@@ -635,6 +664,7 @@ struct MusicStorageView: View {
             case .lyrics: model.lyrics.clearCache()
             case .artwork: ArtworkMediaCache.shared.clear()
             case .roman: try await LyricsRomanizationEngine.shared.clearGeneratedCache()
+            case .aiTranslation: try await model.lyrics.clearAITranslationCache()
             case .images: CatalogImageCache.shared.clear()
             }
             await refresh()
@@ -649,6 +679,7 @@ struct MusicStorageView: View {
         imageBytes = Int64(CatalogImageCache.shared.byteCount)
         lyricsBytes = model.lyrics.cachedByteCount
         romanBytes = (try? await LyricsRomanizationEngine.shared.generatedCacheByteCount()) ?? 0
+        aiTranslationBytes = await model.lyrics.aiTranslationCacheByteCount()
     }
 }
 

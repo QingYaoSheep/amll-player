@@ -46,25 +46,13 @@ struct ArtworkKernel: Decodable {
     }
 }
 
-@MainActor final class AppleBackgroundRenderer {
+@MainActor private final class ArtworkPipelineResources {
     let device: any MTLDevice
-    private let queue: any MTLCommandQueue
-    private let mesh, small, large: any MTLBuffer
-    private let layers, filter, present: any MTLRenderPipelineState
-    private let table: [ArtworkKernel]
-    private static let sessionVariant = Int.random(in: 0..<5)
-    private var artwork: (any MTLTexture, Float)?
-    private var previous: (any MTLTexture, Float)?
-    private var pool: [SIMD3<Int>: any MTLTexture] = [:]
-    private var used = Set<SIMD3<Int>>()
-    private let slots = DispatchSemaphore(value: 2)
-    private var cachedRadius = -1.0
-    private var plan: (ArtworkKernel,ArtworkKernel?,Float)?
-    private(set) var failed = false
-    var frame = AppleBackgroundFrame()
-
+    let mesh, small, large: any MTLBuffer
+    let layers, filter, present: any MTLRenderPipelineState
+    let table: [ArtworkKernel]
     init?() {
-        guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(),
+        guard let device = MTLCreateSystemDefaultDevice(),
               let lib = device.makeDefaultLibrary(),
               let url = Bundle.main.url(forResource: "BlossomMeshes", withExtension: "bin"),
               let data = try? Data(contentsOf: url), data.count == 5*(41*41+65*65)*24,
@@ -94,7 +82,6 @@ struct ArtworkKernel: Decodable {
               let filter = pipeline("artworkQuad","artworkFilter"),
               let present = pipeline("artworkQuad","artworkPresent") else { return nil }
         self.device = device
-        self.queue = queue
         self.mesh = mesh
         self.small = small
         self.large = large
@@ -102,6 +89,76 @@ struct ArtworkKernel: Decodable {
         self.filter = filter
         self.present = present
         self.table = table
+    }
+
+}
+
+private struct PreparedBlur {
+    struct Pass {
+        let factor: Int
+        let horizontal: [SIMD2<Float>]
+        let vertical: [SIMD2<Float>]
+
+        init(_ stage: ArtworkKernel.Stage, down: Bool) {
+            factor = stage.factor
+            horizontal = stage.paired(horizontal: true, down: down)
+            vertical = stage.paired(horizontal: false, down: down)
+        }
+    }
+    let stages: [Pass]
+    let core: Pass
+    let factor: Int
+    let upX: [SIMD2<Float>]
+    let upY: [SIMD2<Float>]
+
+    init(_ kernel: ArtworkKernel) {
+        stages = kernel.stages.map { Pass($0, down: true) }
+        core = Pass(.init(factor: 1, weights: kernel.weights), down: false)
+        factor = kernel.factor
+        let params = SIMD2<Float>(-Float(kernel.factor), kernel.alpha)
+        upX = [[1, 0], params]
+        upY = [[0, 1], params]
+    }
+}
+
+@MainActor final class AppleBackgroundRenderer {
+    let device: any MTLDevice
+    private let queue: any MTLCommandQueue
+    private let mesh, small, large: any MTLBuffer
+    private let layers, filter, present: any MTLRenderPipelineState
+    private let table: [ArtworkKernel]
+    private static let sessionVariant = Int.random(in: 0..<5)
+    private var artwork: (any MTLTexture, Float)?
+    private var previous: (any MTLTexture, Float)?
+    private var pool: [SIMD3<Int>: any MTLTexture] = [:]
+    private var used = Set<SIMD3<Int>>()
+    private let slots = DispatchSemaphore(value: 2)
+    private var cachedRadius = -1.0
+    private var plan: (PreparedBlur,PreparedBlur?,Float)?
+    private(set) var failed = false
+    var frame = AppleBackgroundFrame()
+
+    // The app uses the system default device. Only immutable GPU inputs are shared.
+    private static var sharedResources: ArtworkPipelineResources?
+
+    init?() {
+        guard let resources = Self.sharedResources ?? ArtworkPipelineResources(),
+              let queue = resources.device.makeCommandQueue() else { return nil }
+        Self.sharedResources = resources
+        self.queue = queue
+        device = resources.device
+        mesh = resources.mesh
+        small = resources.small
+        large = resources.large
+        layers = resources.layers
+        filter = resources.filter
+        present = resources.present
+        table = resources.table
+    }
+
+    func releaseTargets() {
+        pool.removeAll()
+        used.removeAll()
     }
 
     func clear() {
@@ -141,7 +198,7 @@ struct ArtworkKernel: Decodable {
         return e
     }
 
-    private func blurred(_ source: any MTLTexture, kernel: ArtworkKernel, output: Int,
+    private func blurred(_ source: any MTLTexture, kernel: PreparedBlur, output: Int,
                          command: any MTLCommandBuffer) -> (any MTLTexture)? {
         var current = source
         func apply(_ w: Int, _ h: Int, _ args: [SIMD2<Float>], _ slot: Int) -> Bool {
@@ -158,17 +215,16 @@ struct ArtworkKernel: Decodable {
                 let f = stage.factor
                 let w = horizontal ? (current.width+f-1)/f : current.width
                 let h = horizontal ? current.height : (current.height+f-1)/f
-                guard apply(w,h,stage.paired(horizontal: horizontal,down: true),horizontal ? 1 : 2) else { return nil }
+                guard apply(w,h,horizontal ? stage.horizontal : stage.vertical,horizontal ? 1 : 2) else { return nil }
             }
         }
-        let core = ArtworkKernel.Stage(factor: 1,weights: kernel.weights)
-        guard apply(current.width,current.height,core.paired(horizontal: true,down: false),1),
-              apply(current.width,current.height,core.paired(horizontal: false,down: false),kernel.factor == 1 ? output : 2) else { return nil }
+        let core = kernel.core
+        guard apply(current.width,current.height,core.horizontal,1),
+              apply(current.width,current.height,core.vertical,kernel.factor == 1 ? output : 2) else { return nil }
         // One separable upsample using the total downsample factor, not one per stage.
         if kernel.factor > 1 {
-            let params = SIMD2<Float>(-Float(kernel.factor),kernel.alpha)
-            guard apply(source.width,current.height,[[1,0],params],1),
-                  apply(source.width,source.height,[[0,1],params],output) else { return nil }
+            guard apply(source.width,current.height,kernel.upX,1),
+                  apply(source.width,source.height,kernel.upY,output) else { return nil }
         }
         return current
     }
@@ -194,16 +250,16 @@ struct ArtworkKernel: Decodable {
               let e = encoder(cmd,raw,layers) else { failed = true; return nil }
         let old = previous ?? artwork
         let black = old.1+(artwork.1-old.1)*Float(frame.blend)
-        let params: [SIMD4<Float>] = [
+        var params: (SIMD4<Float>, SIMD4<Float>, SIMD4<Float>) = (
             [Float(w),Float(h),Float(frame.time/60),Float(frame.blend)],
             [Float(frame.phase),Float(frame.lyric*c.distortion),Float(frame.zoom),0],
             [black,Float(frame.contrast),Float(frame.saturation),wide ? 65 : 41]
-        ]
+        )
         let index = wide ? large : small
         let offset = wide ? 5*41*41+Self.sessionVariant*65*65 : Self.sessionVariant*41*41
         e.setVertexBuffer(mesh,offset: offset*24,index: 0)
-        e.setVertexBytes(params,length: 48,index: 1)
-        e.setFragmentBytes(params,length: 48,index: 1)
+        e.setVertexBytes(&params,length: 48,index: 1)
+        e.setFragmentBytes(&params,length: 48,index: 1)
         e.setFragmentTexture(old.0,index: 0)
         e.setFragmentTexture(artwork.0,index: 1)
         e.drawIndexedPrimitives(type: .triangle,indexCount: index.length/2,indexType: .uint16,indexBuffer: index,indexBufferOffset: 0)
@@ -211,7 +267,9 @@ struct ArtworkKernel: Decodable {
         if frame.blend > 0.9999 { previous = nil }
         let radius = min(308,frame.blur*c.blur*scale)
         if cachedRadius != radius {
-            plan = ArtworkKernel.plan(table,radius: radius)
+            plan = ArtworkKernel.plan(table,radius: radius).map {
+                (PreparedBlur($0.0), $0.1.map(PreparedBlur.init), $0.2)
+            }
             cachedRadius = radius
         }
         var first = raw, second = raw, fraction: Float = 0

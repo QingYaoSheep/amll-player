@@ -131,7 +131,7 @@ struct AppleMusicBackground: UIViewRepresentable {
             guard url != failedURL else { return }
             failedURL = nil
             let running = renderer?.failed == false && !opaque
-            ArtworkAudio.shared.listen(self,enabled: running && netEase && settings.enabled && !reduced && lyrics && settings.strength > 0)
+            ArtworkAudio.shared.listen(self,enabled: running && playing && netEase && settings.enabled && !reduced && lyrics && settings.strength > 0)
             surface?.metal.isPaused = !running
             surface?.metal.isHidden = !running || surface?.fallback.image == nil
             surface?.fallback.isHidden = running
@@ -181,6 +181,7 @@ struct AppleMusicBackground: UIViewRepresentable {
             failedURL = nil
             ArtworkAudio.shared.listen(self,enabled: false)
             surface?.metal.isPaused = true
+            renderer?.releaseTargets()
             if loading != nil { current = nil }
             loading?.cancel()
             loading = nil

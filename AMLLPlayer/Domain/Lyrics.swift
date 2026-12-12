@@ -193,7 +193,7 @@ struct LyricsDocument: Codable, Equatable, Sendable {
     // Bump when the TTML/LRC semantic mapping changes. Existing cached
     // documents are reparsed from their payload so provider fixes become
     // visible without asking the user to clear the lyric cache.
-    static let parserVersion = 6
+    static let parserVersion = 7
     var candidate: LyricCandidate
     var lines: [LyricLine]
     var language: String

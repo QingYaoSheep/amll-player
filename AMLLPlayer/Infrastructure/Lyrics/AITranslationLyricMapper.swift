@@ -390,7 +390,10 @@ enum AITranslationLyricMapper {
         var updated = base
         for (index, translated) in translations {
             guard updated.lines.indices.contains(index) else { continue }
-            updated.lines[index].translation = translated.trimmingCharacters(in: .whitespacesAndNewlines)
+            updated.lines[index].translation = LyricsLineCleaner.cleanedTranslation(
+                translated,
+                matching: updated.lines[index].text
+            )
         }
         return updated
     }

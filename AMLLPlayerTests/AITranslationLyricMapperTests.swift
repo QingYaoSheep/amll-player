@@ -89,7 +89,7 @@ final class AITranslationLyricMapperTests: XCTestCase {
         ```json
         {
           "translations": [
-            {"index": "0", "translation": "搭乘午夜列车\n奔向黎明"},
+            {"index": "0", "translation": "搭乘午夜列车\\n奔向黎明"},
             {"index": "3", "translation": "【BG】切勿回望"}
           ]
         }

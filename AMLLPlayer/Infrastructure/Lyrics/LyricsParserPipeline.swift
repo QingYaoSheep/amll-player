@@ -46,8 +46,13 @@ enum LyricsParserPipeline {
             }
         }
 
+        let creditsResult = LyricsLineCleaner.stripCredits(from: lines, candidate: candidate)
+        lines = creditsResult.lines
+        LyricsLineCleaner.cleanTranslations(in: &lines)
+
         return LyricsDocument(candidate: candidate, lines: lines, language: bundle.language,
                               selectionReason: bundle.selectionReason, isInstrumental: false,
+                              songwriters: creditsResult.songwriters,
                               degradationReason: bundle.degradationReason)
     }
 

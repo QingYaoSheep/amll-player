@@ -1062,14 +1062,7 @@ extension NetEasePlayback {
     }
 
     private func restoreOrdinaryPlayback(forgetRoom: Bool) {
-        roomPolling?.cancel()
-        roomPolling = nil
-        roomSync?.cancel()
-        roomSync = nil
-        roomMessageRead?.cancel()
-        roomMessageRead = nil
-        roomMessageReadID = UUID()
-        lastRoomMessageRead = -.infinity
+        cancelRoomTasks()
         roomActivity.reset()
         clearRoomAudio()
         queue = ordinaryBeforeRoom ?? .init()
@@ -1110,13 +1103,27 @@ extension NetEasePlayback {
         publish()
     }
 
-    private func cancelRoomWork() {
-        roomGeneration = UUID()
+    #if DEBUG
+    var roomTaskCounts: [Int] {
+        [roomPolling == nil ? 0 : 1, roomSync == nil ? 0 : 1, roomMessageRead == nil ? 0 : 1]
+    }
+    #endif
+
+    private func cancelRoomTasks() {
         roomPolling?.cancel()
         roomPolling = nil
         roomSync?.cancel()
         roomSync = nil
         roomSyncID = UUID()
+        roomMessageRead?.cancel()
+        roomMessageRead = nil
+        roomMessageReadID = UUID()
+        lastRoomMessageRead = -.infinity
+    }
+
+    private func cancelRoomWork() {
+        roomGeneration = UUID()
+        cancelRoomTasks()
         roomBusy = false
         roomNotice = nil
     }
@@ -1148,23 +1155,32 @@ extension NetEasePlayback {
         guard roomPolling == nil else { return }
         let token = roomGeneration
         roomPolling = Task { [weak self] in
+            defer {
+                if !Task.isCancelled, self?.roomGeneration == token { self?.roomPolling = nil }
+            }
             while !Task.isCancelled {
-                guard let self, self.roomGeneration == token, self.selected else { return }
-                if self.listeningRoom == nil {
-                    do {
-                        let recovered = try await self.withRoomOperation { try await self.recoverRoom() }
-                        if !recovered {
-                            if self.roomGeneration == token { self.roomPolling = nil }
-                            return
-                        }
-                    } catch is CancellationError { return }
-                    catch { self.roomNotice = error.localizedDescription }
-                }
-                await self.synchronizeRoom()
-                let wait = self.listeningRoom?.heartbeat ?? 5
+                guard let wait = await self?.pollRoomOnce(token), !Task.isCancelled else { return }
                 try? await Task.sleep(for: .seconds(wait))
             }
         }
+    }
+
+    // Keep the playback owner alive only for the request, never for the heartbeat sleep.
+    private func pollRoomOnce(_ token: UUID) async -> Double? {
+        guard roomGeneration == token, selected else { return nil }
+        if listeningRoom == nil {
+            do {
+                let recovered = try await withRoomOperation { try await self.recoverRoom() }
+                guard recovered else { return nil }
+            } catch is CancellationError { return nil }
+            catch {
+                guard !Task.isCancelled, roomGeneration == token else { return nil }
+                roomNotice = error.localizedDescription
+            }
+        }
+        guard !Task.isCancelled, roomGeneration == token else { return nil }
+        await synchronizeRoom()
+        return listeningRoom?.heartbeat ?? 5
     }
 
     private func synchronizeRoom() async {

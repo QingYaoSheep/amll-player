@@ -47,11 +47,18 @@ final class AppModel {
     private(set) var sessionState: SpotifySessionState
     private(set) var playbackSnapshot: PlaybackSnapshot? {
         didSet {
+            let modes = playbackSnapshot.map { PlaybackModes(shuffleEnabled: $0.shuffleEnabled, repeatMode: $0.repeatMode) }
+            if playbackModes != modes { playbackModes = modes }
             if playbackItem != playbackSnapshot?.item { playbackItem = playbackSnapshot?.item }
             let playing = playbackSnapshot?.isPlaying == true
             if playbackActive != playing { playbackActive = playing }
         }
     }
+    struct PlaybackModes: Equatable {
+        let shuffleEnabled: Bool
+        let repeatMode: MusicRepeatMode
+    }
+    private(set) var playbackModes: PlaybackModes?
     private(set) var playbackItem: PlaybackItem?
     private(set) var playbackActive = false
     /// Monotonic lyric-time anchor revision. Renderer input uses this instead

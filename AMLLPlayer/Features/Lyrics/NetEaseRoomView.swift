@@ -719,9 +719,13 @@ private struct NetEaseRoomChat: View {
         defer { reading = false }
         do {
             let updated = try await playback.roomAPI.messages(current)
-            if active { messages = updated; readError = nil }
+            guard active, !Task.isCancelled, playback.listeningRoom?.id == current.id else { return }
+            if messages != updated { messages = updated }
+            if readError != nil { readError = nil }
         }
-        catch is CancellationError {} catch { if active { readError = error.localizedDescription } }
+        catch is CancellationError {} catch {
+            if active, !Task.isCancelled, playback.listeningRoom?.id == current.id { readError = error.localizedDescription }
+        }
     }
 
     private func send() async {

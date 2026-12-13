@@ -51,10 +51,18 @@ import XCTest
         room.members.removeLast()
         activity.observeRoster(room, now: 15)
         XCTAssertEqual(activity.events.first?.text, String(localized: "\(friendName) 离开了房间"))
+        #if DEBUG
+        let foregroundCount = activity.bannerRequests
+        XCTAssertGreaterThan(foregroundCount, 0)
+        #endif
         activity.setPhase(.background)
         defaults.set(true, forKey: AppHaptics.preferenceKey)
         room.members.append(friend)
         activity.observeRoster(room, now: 20)
+        #if DEBUG
+        XCTAssertEqual(activity.bannerRequests, foregroundCount)
+        print("FollowupMetric notifications banner/system", foregroundCount, activity.systemRequests)
+        #endif
         XCTAssertEqual(feedback, [.success, .roomActivity])
     }
 
@@ -188,7 +196,19 @@ import XCTest
         XCTAssertFalse(playback.latestSnapshot?.restrictions.canSeek ?? true)
         XCTAssertEqual(api.joinParameters?["inviterUid"] as? String, "2")
         XCTAssertEqual(api.joinParameters?["checkToken"] as? String, "fixture-check")
+        #if DEBUG
+        for _ in 0..<3 {
+            playback.roomActivity.setPhase(.background)
+            XCTAssertEqual(playback.roomTaskCounts.first, 1)
+            playback.roomActivity.setPhase(.foreground)
+            XCTAssertEqual(playback.roomTaskCounts.first, 1)
+        }
+        print("FollowupMetric room poll/sync/messages", playback.roomTaskCounts)
+        #endif
         try await playback.leaveRoom()
+        #if DEBUG
+        XCTAssertEqual(playback.roomTaskCounts, [0, 0, 0])
+        #endif
         XCTAssertNil(playback.listeningRoom)
         XCTAssertEqual(playback.queue.currentID, original)
         XCTAssertEqual(playback.queue.repeatMode, .all)

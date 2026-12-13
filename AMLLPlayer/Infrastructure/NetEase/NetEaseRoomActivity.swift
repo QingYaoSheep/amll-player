@@ -69,6 +69,11 @@ final class NetEaseRoomActivity {
     @ObservationIgnored private var resumedAt = Date.distantPast
     private static let settingsKey = "netease.room.systemAlerts"
 
+    #if DEBUG
+    @ObservationIgnored private(set) var bannerRequests = 0
+    @ObservationIgnored private(set) var systemRequests = 0
+    #endif
+
     enum DeliveryPhase { case foreground, inactive, background }
 
     init(defaults: UserDefaults, haptics: AppHaptics = .shared) {
@@ -304,6 +309,9 @@ final class NetEaseRoomActivity {
         if events.count > 30 { events.removeLast() }
         guard present else { return }
         if phase == .foreground {
+            #if DEBUG
+            bannerRequests += 1
+            #endif
             if banner == nil { showBanner(event) }
             else {
                 pendingBanners.append(event)
@@ -315,6 +323,9 @@ final class NetEaseRoomActivity {
             content.body = event.text
             content.userInfo = event.destination?.userInfo ?? [:]
             let request = UNNotificationRequest(identifier: event.id.uuidString, content: content, trigger: nil)
+            #if DEBUG
+            systemRequests += 1
+            #endif
             UNUserNotificationCenter.current().add(request, withCompletionHandler: nil)
         }
     }

@@ -204,7 +204,6 @@ struct LyricsQuickSettingsPresenter: ViewModifier {
                                 presentation: presentation,
                                 floating: floatingPanel,
                                 screenInsets: insets,
-                                primaryHeight: basePrimaryHeight,
                                 topFadeHeight: backdropGeometry.controlsTopFadeHeight,
                                 bottomSafeInset: bottomSafePadding,
                                 measuredContentHeight: $measuredContentHeight
@@ -246,13 +245,11 @@ struct LyricsQuickSettingsPanel: View {
     let presentation: LyricsQuickSettingsPresentation
     let floating: Bool
     let screenInsets: EdgeInsets
-    let primaryHeight: CGFloat
     let topFadeHeight: CGFloat
     let bottomSafeInset: CGFloat
     @Binding var measuredContentHeight: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var contentHeight: CGFloat = 0
     @State private var sleepTimerExpanded = false
     @AccessibilityFocusState private var focusedRoute: LyricsQuickSettingsPresentation.Destination?
 
@@ -262,11 +259,18 @@ struct LyricsQuickSettingsPanel: View {
         floating ? EdgeInsets() : EdgeInsets(top: 0, leading: screenInsets.leading, bottom: 0, trailing: screenInsets.trailing)
     }
 
+    #if DEBUG
+    @MainActor private(set) static var evaluations = 0
+    #endif
+
     var body: some View {
+        #if DEBUG
+        let _ = Self.evaluations &+= 1
+        #endif
         GeometryReader { _ in
             VStack(spacing: 0) {
                 ZStack(alignment: .bottom) {
-                    primaryContent(height: primaryHeight)
+                    VStack(spacing: 0) { primaryContent() }
                         .scaleEffect(presentation.destination == nil || reduceMotion ? 1 : 0.97, anchor: .center)
                         .opacity(presentation.destination == nil ? 1 : 0)
                         .accessibilityElement(children: .contain)
@@ -301,7 +305,7 @@ struct LyricsQuickSettingsPanel: View {
         .accessibilityAction(.escape) { presentation.close(reduceMotion: reduceMotion) }
     }
 
-    private func primaryContent(height _: CGFloat) -> some View {
+    private func primaryContent() -> some View {
         let spacerHeight = max(0, topFadeHeight - 10)
         return ScrollView {
             VStack(alignment: .leading, spacing: 20) {
@@ -332,13 +336,12 @@ struct LyricsQuickSettingsPanel: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { measuredContentHeight = $0 }
             }
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { contentHeight = $0 }
         }
+        .accessibilityIdentifier("lyricsQuickSettingsScroll")
         .coordinateSpace(name: "quickSettingsScroll")
         .scrollIndicators(.hidden)
         .modifier(ImmersiveLyricsScrollEdge(active: true))
         .modifier(QuickSettingsTopFadeMask(fadeHeight: max(44, topFadeHeight)))
-        .accessibilityIdentifier("lyricsQuickSettingsScroll")
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
@@ -400,7 +403,7 @@ struct LyricsQuickSettingsPanel: View {
             )
         }
         .buttonStyle(QuickSettingsTileButtonStyle())
-        .disabled(pip.isBusy || model.playbackSnapshot?.item == nil)
+        .disabled(pip.isBusy || model.playbackItem == nil)
         .accessibilityLabel(Text("desktopLyrics.title"))
         .accessibilityValue(Text(LocalizedStringKey(pip.isOpen ? "quickSettings.on" : "quickSettings.off")))
         .accessibilityAddTraits(pip.isOpen ? .isSelected : [])
@@ -539,7 +542,7 @@ struct LyricsQuickSettingsPanel: View {
                             to: .listeningRoom
                         )
                         .accessibilityIdentifier("quickSettingsNetEaseListeningRoom")
-                        if let snapshot = model.playbackSnapshot {
+                        if let snapshot = model.playbackModes {
                             let busy = model.isPerformingAction || !model.netEasePlayback.canEditPersonalQueue
                             routeTile("quickSettings.queue", symbol: "list.bullet", to: .queue)
                             appearanceButton("quickSettings.shuffle", symbol: "shuffle", id: "quickSettingsShuffle",
@@ -555,7 +558,7 @@ struct LyricsQuickSettingsPanel: View {
                         }
                         sleepTimerButton
                     }
-                } else if model.selectedMusicService != .spotify, let snapshot = model.playbackSnapshot {
+                } else if model.selectedMusicService != .spotify, let snapshot = model.playbackModes {
                     let busy = model.isPerformingAction
                     controlTiles {
                         routeTile("AirPlay", symbol: "airplayaudio", to: .devices)
@@ -658,10 +661,10 @@ struct LyricsQuickSettingsPanel: View {
                     sleepTimerActionButton("sleepTimer.endOfTrack", id: "quickSettingsSleepTimerEndOfTrack") {
                         AppHaptics.shared.play(.controlTap)
                         withAnimation(reduceMotion ? nil : MusicProductMotion.change) {
-                            model.sleepTimer.startEndOfTrack(currentTrackURI: model.playbackSnapshot?.item?.uri)
+                            model.sleepTimer.startEndOfTrack(currentTrackURI: model.playbackItem?.uri)
                         }
                     }
-                    .disabled(model.playbackSnapshot?.item?.uri == nil)
+                    .disabled(model.playbackItem?.uri == nil)
                 case .until:
                     HStack(spacing: 8) {
                         sleepTimerActionButton("sleepTimer.extend5m", id: "quickSettingsSleepTimerExtend", emphasized: true) {

@@ -231,6 +231,45 @@ import XCTest
         XCTAssertTrue(player.currentItem === item)
     }
 
+    #if DEBUG
+    func testQuickSettingsScrollAndNavigationBodyCounts() async throws {
+        let (model, player, _) = try await makeModel()
+        let presentation = LyricsQuickSettingsPresentation()
+        presentation.open(reduceMotion: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 360)
+        let panel = LyricsQuickSettingsPanel(model: model, presentation: presentation, floating: false,
+            screenInsets: EdgeInsets(), topFadeHeight: 44, bottomSafeInset: 0, measuredContentHeight: .constant(0))
+        let host = UIHostingController(rootView: panel)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { player.pause(); model.netEasePlayback.deselect(); window.isHidden = true; window.rootViewController = nil }
+        func scrollView() -> UIScrollView? {
+            descendants(host.view).compactMap { $0 as? UIScrollView }.first { $0.contentSize.height > $0.bounds.height }
+        }
+        try await wait("scrollable quick settings") { host.view.layoutIfNeeded(); return scrollView() != nil }
+        let scroll = try XCTUnwrap(scrollView())
+        for trial in 1...3 {
+            let initial = LyricsQuickSettingsPanel.evaluations
+            for i in 0...10 {
+                let y = (scroll.contentSize.height - scroll.bounds.height) * CGFloat(i) / 10
+                scroll.setContentOffset(CGPoint(x: 0, y: y), animated: false)
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            let scrolled = LyricsQuickSettingsPanel.evaluations
+            presentation.show(.queue, reduceMotion: true)
+            try await Task.sleep(for: .milliseconds(350))
+            presentation.back(reduceMotion: true)
+            try await Task.sleep(for: .milliseconds(350))
+            let returned = LyricsQuickSettingsPanel.evaluations
+            XCTAssertGreaterThan(returned, scrolled)
+            XCTAssertTrue(scroll.isDescendant(of: host.view))
+            print("FollowupMetric panel trial/scroll/navigation", trial, scrolled - initial, returned - scrolled)
+        }
+    }
+    #endif
+
     func testQuickSettingsKeepNativeAudioClockAndProductionCanvasRunning() async throws {
         let (model, player, song) = try await makeModel()
         let presentation = LyricsQuickSettingsPresentation()

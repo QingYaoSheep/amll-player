@@ -53,13 +53,26 @@ final class CatalogImageCache {
     private var cache: [String: UIImage] = [:]
     private var costs: [String: Int] = [:]
     private var order: [String] = []
+    private var decoding: [String: Task<UIImage?, Never>] = [:]
+    private var generation = 0
+    #if DEBUG
+    private(set) var decodeCount = 0
+    #endif
     private var tasks: [URL: Task<Data?, Never>] = [:]
     private var subscribers: [URL: Set<UUID>] = [:]
 
     private init() {}
 
     private(set) var byteCount = 0
-    func clear() { cache.removeAll(); costs.removeAll(); order.removeAll(); byteCount = 0 }
+    func clear() {
+        generation &+= 1
+        tasks.values.forEach { $0.cancel() }
+        decoding.values.forEach { $0.cancel() }
+        tasks.removeAll()
+        decoding.removeAll()
+        subscribers.removeAll()
+        cache.removeAll(); costs.removeAll(); order.removeAll(); byteCount = 0
+    }
     func image(_ url: URL, pixels: Int = 600) async -> UIImage? {
         guard url.isFileURL || url.scheme == "https" else { return nil }
         let edge = min(1400, max(64, ((pixels + 63) / 64) * 64))
@@ -68,6 +81,7 @@ final class CatalogImageCache {
             order.removeAll { $0 == key }; order.append(key)
             return image
         }
+        let revision = generation
         let id = UUID()
         subscribers[url, default: []].insert(id)
         let task: Task<Data?, Never>
@@ -100,8 +114,18 @@ final class CatalogImageCache {
             Task { @MainActor in self.release(url, id: id) }
         }
         defer { release(url, id: id) }
-        guard !Task.isCancelled, let data else { return nil }
-        let thumbnail = await Task.detached(priority: .utility) { () -> UIImage? in
+        guard revision == generation, !Task.isCancelled, let data else { return nil }
+        // Another subscriber may already have decoded this bucket while we awaited the bytes.
+        if let image = cache[key] { return image }
+        if let existing = decoding[key] {
+            let image = await existing.value
+            return revision == generation && !Task.isCancelled ? image : nil
+        }
+        #if DEBUG
+        decodeCount += 1
+        #endif
+        let decoder = Task.detached(priority: .utility) { () -> UIImage? in
+            guard !Task.isCancelled else { return nil }
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   let cg = CGImageSourceCreateThumbnailAtIndex(source, 0, [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -110,8 +134,12 @@ final class CatalogImageCache {
                     kCGImageSourceShouldCacheImmediately: true,
                   ] as CFDictionary) else { return nil }
             return UIImage(cgImage: cg)
-        }.value
-        guard !Task.isCancelled, let thumbnail else { return nil }
+        }
+        decoding[key] = decoder
+        let thumbnail = await decoder.value
+        guard revision == generation else { return nil }
+        decoding[key] = nil
+        guard let thumbnail else { return nil }
         let cost = thumbnail.cgImage.map { $0.bytesPerRow * $0.height } ?? Int(thumbnail.size.width * thumbnail.size.height * 4)
         byteCount -= costs[key] ?? 0
         cache[key] = thumbnail; costs[key] = cost; byteCount += cost
@@ -120,7 +148,7 @@ final class CatalogImageCache {
             order.removeFirst(); cache.removeValue(forKey: oldest)
             byteCount -= costs.removeValue(forKey: oldest) ?? 0
         }
-        return thumbnail
+        return Task.isCancelled ? nil : thumbnail
     }
 
     private func release(_ url: URL, id: UUID) {

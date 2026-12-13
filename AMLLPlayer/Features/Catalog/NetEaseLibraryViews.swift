@@ -337,11 +337,11 @@ struct NetEaseCurrentFavorite: View {
             .alert("操作未完成", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
                 Button("好", role: .cancel) { failure = nil }
             } message: { Text(failure ?? "") }
-            .task(id: model.playbackSnapshot?.item?.id) {
+            .task(id: model.playbackItem?.id) {
                 item = nil
-                guard let track = model.playbackSnapshot?.item, track.service == .netease, let id = track.id else { return }
+                guard let track = model.playbackItem, track.service == .netease, let id = track.id else { return }
                 let value = try? await model.netEaseCatalog.detail(kind: .track, id: id)
-                if !Task.isCancelled, model.playbackSnapshot?.item?.id == id { item = value?.item }
+                if !Task.isCancelled, model.playbackItem?.id == id { item = value?.item }
             }
     }
 }

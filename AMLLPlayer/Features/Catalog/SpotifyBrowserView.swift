@@ -21,7 +21,7 @@ struct MusicBrowserView: View {
         Group {
             if #available(iOS 26.1, *), !usesLegacyPlayerForTesting {
                 tabs.tabBarMinimizeBehavior(.onScrollDown)
-                    .tabViewBottomAccessory(isEnabled: model.playbackSnapshot?.item != nil && model.currentServiceConnected) { accessory }
+                    .tabViewBottomAccessory(isEnabled: model.playbackItem != nil && model.currentServiceConnected) { accessory }
             } else if #available(iOS 26.0, *), !usesLegacyPlayerForTesting {
                 tabs.tabBarMinimizeBehavior(.onScrollDown)
             } else { tabs }
@@ -269,7 +269,7 @@ struct CatalogSearchView: View {
             }
         }
         .task(id: request) {
-            store.suggestions = []
+            guard !Task.isCancelled else { return }
             guard model.canBrowseCurrentService, !request.term.isEmpty else {
                 store.cancelSearch(); displayedRequest = nil; return
             }
@@ -287,6 +287,8 @@ struct CatalogSearchView: View {
             await store.loadSearch(current)
         }
         .task(id: MusicSearchRequest(term: request.term, library: request.library, kind: nil)) {
+            guard !Task.isCancelled else { return }
+            store.suggestions = []
             let term = request.term
             guard model.canBrowseCurrentService, !term.isEmpty, !store.searchLibrary else { return }
             do {

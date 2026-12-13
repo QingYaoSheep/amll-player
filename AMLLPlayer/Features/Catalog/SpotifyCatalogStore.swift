@@ -26,6 +26,7 @@ final class MusicCatalogPageState {
         query: SpotifyCatalogQuery, provider: any SpotifyCatalogProviding,
         more: Bool = false, force: Bool = false
     ) async {
+        guard !Task.isCancelled else { return }
         if force {
             cancel()
         }
@@ -46,6 +47,7 @@ final class MusicCatalogPageState {
         error = nil
         let work = Task { [weak self] in
             do {
+                try Task.checkCancellation()
                 let page = try await provider.page(query, next: cursor)
                 try Task.checkCancellation()
                 guard let self, generation == epoch else { return }
@@ -146,6 +148,7 @@ final class MusicCatalogStore {
     @ObservationIgnored private var details: [String: MusicCatalogDetailState] = [:]
     @ObservationIgnored private var detailResources: [String: MusicResourceID] = [:]
     @ObservationIgnored private let historyDefaults: UserDefaults
+    @ObservationIgnored private var searchEpoch = UUID()
     @ObservationIgnored private var searchRequests = Set<MusicCatalogQuery>()
     @ObservationIgnored private var profileTask: Task<Void, Never>?
 
@@ -175,16 +178,28 @@ final class MusicCatalogStore {
 
     /// Each group owns a page state: one failure never erases sibling results.
     func loadSearch(_ request: MusicSearchRequest) async {
+        guard !Task.isCancelled else { return }
         let queries = Set(request.queries(supported: provider.searchKinds))
         for old in searchRequests.subtracting(queries) { discardSearch(old) }
+        let epoch = UUID()
+        searchEpoch = epoch
         searchRequests = queries
+        // Keep shared categories alive across filter changes. discardSearch owns cancellation.
         let tasks = queries.map { query in
-            Task { @MainActor in await self.page(query).load(query: query, provider: self.provider) }
+            let state = page(query)
+            return Task { @MainActor [weak self] in
+                guard let self, pages[query] === state, searchRequests.contains(query) else { return }
+                await state.load(query: query, provider: provider)
+            }
         }
         await withTaskCancellationHandler {
             for task in tasks { await task.value }
         } onCancel: {
-            tasks.forEach { $0.cancel() }
+            Task { @MainActor [weak self] in
+                guard let self, searchEpoch == epoch else { return }
+                tasks.forEach { $0.cancel() }
+                for query in queries { pages[query]?.cancel() }
+            }
         }
     }
 

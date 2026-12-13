@@ -3,6 +3,34 @@ import XCTest
 @testable import AMLLPlayer
 
 @MainActor final class CatalogArtworkTests: XCTestCase {
+    func testConcurrentShelfAndPageUseOneDecodePerSizeBucket() async throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
+        defer { try? FileManager.default.removeItem(at: url) }
+        let source = UIGraphicsImageRenderer(size: CGSize(width: 240, height: 240)).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 240, height: 240))
+        }
+        try XCTUnwrap(source.pngData()).write(to: url)
+        let cache = CatalogImageCache.shared
+        #if DEBUG
+        let before = cache.decodeCount
+        #endif
+        let requests = (0..<12).map { i in
+            Task { await cache.image(url, pixels: i.isMultiple(of: 2) ? 200 : 220) }
+        }
+        let first = await requests[0].value
+        XCTAssertNotNil(first)
+        for task in requests {
+            let result = await task.value
+            XCTAssertTrue(first === result)
+        }
+        #if DEBUG
+        XCTAssertEqual(cache.decodeCount - before, 1)
+        _ = await cache.image(url, pixels: 100)
+        XCTAssertEqual(cache.decodeCount - before, 2)
+        #endif
+    }
+
     func testLocalArtworkIsDownsampledReusedAndRejectsUntrustedSchemes() async throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
         defer { try? FileManager.default.removeItem(at: url) }

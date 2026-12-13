@@ -57,7 +57,7 @@ struct CatalogHomeView: View {
                     if !model.currentServiceConnected || !model.canBrowseCurrentService {
                         MusicConnectionCard(model: model).padding(.horizontal, 20)
                     }
-                    if model.currentServiceConnected && !model.canBrowseCurrentService, let item = model.playbackSnapshot?.item {
+                    if model.currentServiceConnected && !model.canBrowseCurrentService, let item = model.playbackItem {
                         Button(action: openPlayer) { Label("打开 \(item.title) 的歌词", systemImage: "quote.bubble").frame(minHeight: 44) }
                             .padding(.horizontal, 20)
                     }

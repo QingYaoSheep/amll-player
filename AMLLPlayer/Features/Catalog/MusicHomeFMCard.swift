@@ -7,7 +7,7 @@ struct MusicHomeFMCard: View {
     @State private var failure: String?
     var body: some View {
         Button {
-            if model.netEasePlayback.isPersonalFM, model.playbackSnapshot?.isPlaying == true { openPlayer(); return }
+            if model.netEasePlayback.isPersonalFM, model.playbackActive { openPlayer(); return }
             let context = model.catalog.identity
             Task {
                 do {

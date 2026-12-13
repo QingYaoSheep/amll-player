@@ -58,18 +58,61 @@ final class LockScreenLyricsTests: XCTestCase {
         XCTAssertEqual(frozen.romanization, "Generated second")
     }
 
-    func testNormalHandoffScrollsButConfirmedJumpsSnapInEitherDirection() {
+    func testBidirectionalScrollDirectionForHandoffInterludeSeekAndDiscontinuity() {
         let timeline = fixture()
-        var first = State(track: 1, title: "Song", status: .playing)
+        var intro = State(track: 1, title: "Song", status: .playing)
+        _ = timeline.update(&intro, position: 0.5, offset: 0)
+        var first = intro
         _ = timeline.update(&first, position: 2, offset: 0)
         var second = first
         _ = timeline.update(&second, position: 5.5, offset: 0)
-        var third = second
+        var interlude = second
+        _ = timeline.update(&interlude, position: 11, offset: 0)
+        var third = interlude
         _ = timeline.update(&third, position: 16, offset: 0)
-        XCTAssertTrue(LockScreenLyricsState.isForward(first, second, discontinuity: false))
-        XCTAssertFalse(LockScreenLyricsState.isForward(first, second, discontinuity: true))
-        XCTAssertFalse(LockScreenLyricsState.isForward(first, third, discontinuity: false))
-        XCTAssertFalse(LockScreenLyricsState.isForward(third, first, discontinuity: true))
+
+        // Forward transitions: intro -> first -> second -> interlude -> third, plus forward jump.
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: intro, to: first, discontinuity: false), .forward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: first, to: second, discontinuity: false), .forward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: second, to: interlude, discontinuity: false), .forward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: interlude, to: third, discontinuity: false), .forward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: first, to: third, discontinuity: false), .forward)
+
+        // Backward seek transitions: third -> second, third -> interlude, interlude -> first.
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: third, to: second, discontinuity: false), .backward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: third, to: interlude, discontinuity: false), .backward)
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: interlude, to: first, discontinuity: false), .backward)
+
+        // Discontinuities (lyrics replacement or track change) suppress directional scroll.
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: first, to: second, discontinuity: true), .none)
+        var nextTrack = second
+        nextTrack.track = 2
+        XCTAssertEqual(LockScreenLyricsState.scrollDirection(from: second, to: nextTrack, discontinuity: false), .none)
+    }
+
+    func testNextWakeupDelayAdaptsToStatusRateAndForeground() {
+        XCTAssertNil(LockScreenLyricsState.nextWakeupDelay(position: 2, nextCue: 5, duration: 100, playbackRate: 1,
+                                                          status: .paused, inForeground: false))
+        XCTAssertNil(LockScreenLyricsState.nextWakeupDelay(position: 2, nextCue: 5, duration: 100, playbackRate: 1,
+                                                          status: .outOfSync, inForeground: false))
+        XCTAssertNil(LockScreenLyricsState.nextWakeupDelay(position: 2, nextCue: 5, duration: 100, playbackRate: 1,
+                                                          status: .unavailable, inForeground: false))
+        XCTAssertEqual(LockScreenLyricsState.nextWakeupDelay(position: 2, nextCue: nil, duration: 100, playbackRate: 1,
+                                                             status: .loading, inForeground: false),
+                       .milliseconds(1_500))
+
+        // Exact cue deadline within ceiling, adjusted by playback rate + 15ms safety margin.
+        XCTAssertEqual(LockScreenLyricsState.nextWakeupDelay(position: 10, nextCue: 12, duration: 100, playbackRate: 2,
+                                                             status: .playing, inForeground: false),
+                       .milliseconds(1_015))
+
+        // Clamped to foreground (1.5s) and background (4.0s) ceilings when next cue is far away.
+        XCTAssertEqual(LockScreenLyricsState.nextWakeupDelay(position: 10, nextCue: 25, duration: 100, playbackRate: 1,
+                                                             status: .playing, inForeground: true),
+                       .milliseconds(1_500))
+        XCTAssertEqual(LockScreenLyricsState.nextWakeupDelay(position: 10, nextCue: 25, duration: 100, playbackRate: 1,
+                                                             status: .playing, inForeground: false),
+                       .milliseconds(4_000))
     }
 
     func testPauseResumesAtRealPositionAndLateSamplesCannotReusePreviousTrackLyrics() {
@@ -99,34 +142,35 @@ final class LockScreenLyricsTests: XCTestCase {
         _ = LockScreenLyricsState.project(&next, timeline: nil, position: 0, offset: 0,
                                           playing: true, trusted: false, previous: paused)
         XCTAssertTrue(next.rows.isEmpty)
-        XCTAssertNil(next.backdrop)
+        XCTAssertEqual(next.alignment, .center)
     }
 
     func testRequiresFreshSourceSamplesAfterBackgrounding() {
         let apple = PlaybackSnapshot.empty(source: .musicKit, sampledAtUptime: 100)
         let spotify = PlaybackSnapshot.empty(source: .webAPI, sampledAtUptime: 100)
         let netease = PlaybackSnapshot.empty(source: .nativeAudio, sampledAtUptime: 100)
-        XCTAssertTrue(LockScreenLyricsState.canFollow(apple, externalSampleAfter: nil, uptime: 101))
+        XCTAssertTrue(LockScreenLyricsState.canFollow(apple, externalSampleAfter: nil, uptime: 104))
+        XCTAssertFalse(LockScreenLyricsState.canFollow(apple, externalSampleAfter: nil, uptime: 105))
         XCTAssertFalse(LockScreenLyricsState.canFollow(apple, externalSampleAfter: 100.1, uptime: 101))
         XCTAssertFalse(LockScreenLyricsState.canFollow(spotify, externalSampleAfter: nil, uptime: 109))
         XCTAssertTrue(LockScreenLyricsState.canFollow(spotify, externalSampleAfter: 99, uptime: 104))
-        XCTAssertTrue(LockScreenLyricsState.canFollow(netease, externalSampleAfter: 100.1, uptime: 101))
+        XCTAssertTrue(LockScreenLyricsState.canFollow(netease, externalSampleAfter: 100.1, uptime: 102.4))
         XCTAssertFalse(LockScreenLyricsState.canFollow(netease, externalSampleAfter: nil, uptime: 103))
     }
 
-    func testPayloadRemainsBelowActivityKitLimitAndKeepsLyricsAheadOfArtwork() throws {
+    func testPayloadRemainsBelowActivityKitLimit() throws {
         let long = String(repeating: "👩🏽‍🎤\u{0001}\"", count: 800)
         let state = State(track: 4, title: long,
                           previous: .init(id: 2, text: long), current: .init(id: 3, text: long),
                           next: .init(id: 4, text: long), status: .playing,
-                          backdrop: Data(repeating: 0, count: 4096), translation: long, romanization: long)
+                          alignment: .leading, translation: long, romanization: long)
         let fitted = LockScreenLyricsState.fitted(state)
         XCTAssertLessThan(try JSONEncoder().encode(fitted).count, 4_096)
         XCTAssertEqual(fitted.rows.map(\.id), [2, 3, 4])
+        XCTAssertEqual(fitted.alignment, .leading)
         XCTAssertTrue(fitted.current?.text.hasPrefix("👩🏽‍🎤") == true)
         XCTAssertTrue(fitted.translation?.hasPrefix("👩🏽‍🎤") == true)
         XCTAssertTrue(fitted.romanization?.hasPrefix("👩🏽‍🎤") == true)
-        XCTAssertNil(fitted.backdrop)
     }
 
     func testDismissalPersistsThroughSongChangesAndGatesActivityStarts() {
@@ -147,6 +191,11 @@ final class LockScreenLyricsTests: XCTestCase {
         XCTAssertEqual(String(decoding: wav[8 ..< 16], as: UTF8.self), "WAVEfmt ")
         XCTAssertEqual(String(decoding: wav[36 ..< 40], as: UTF8.self), "data")
         XCTAssertTrue(wav.dropFirst(44).allSatisfy { $0 == 0 })
+
+        let lowPower = SilentWAVData.makeSilentPCM(sampleRate: 8_000, durationSeconds: 15)
+        XCTAssertEqual(lowPower.count, 44 + 8_000 * 15 * 2)
+        XCTAssertEqual(String(decoding: lowPower[0 ..< 4], as: UTF8.self), "RIFF")
+        XCTAssertTrue(lowPower.dropFirst(44).allSatisfy { $0 == 0 })
     }
 
     @MainActor
@@ -236,6 +285,38 @@ final class LockScreenLyricsTests: XCTestCase {
         XCTAssertEqual(idleSleepCount, 1)
     }
 
+    @MainActor
+    func testBackgroundKeepAliveSelfHealsAndUpdatesIdleTimeoutDynamically() async throws {
+        let driver = FakeSilentAudioDriver()
+        let keepAlive = LockScreenBackgroundKeepAlive(driver: driver, idleTimeout: .milliseconds(400))
+        var idleSleepCount = 0
+        keepAlive.onIdleSleep = { idleSleepCount += 1 }
+
+        let playing = LockScreenKeepAliveContext(lockScreenEnabled: true, keepAliveEnabled: true,
+                                                 hasActiveActivity: true, isForeground: false,
+                                                 isTransitioningOut: false, service: .appleMusic, isPlaying: true)
+        var paused = playing
+        paused.isPlaying = false
+
+        keepAlive.synchronize(playing)
+        XCTAssertEqual(driver.startCount, 1)
+
+        // Simulating an unexpected OS stop while still playing triggers immediate self-healing on next sync.
+        driver.simulateExternalStop()
+        XCTAssertFalse(driver.isPlaying)
+        keepAlive.synchronize(playing)
+        XCTAssertTrue(driver.isPlaying)
+        XCTAssertEqual(driver.startCount, 2)
+
+        // Updating idle timeout while paused restarts the countdown with the new duration.
+        keepAlive.synchronize(paused)
+        XCTAssertTrue(keepAlive.isWaitingIdleSleep)
+        keepAlive.updateIdleTimeout(.milliseconds(60))
+        try await Task.sleep(for: .milliseconds(130))
+        XCTAssertFalse(keepAlive.isRunning)
+        XCTAssertEqual(idleSleepCount, 1)
+    }
+
     private func fixture() -> LockScreenLyricsTimeline {
         let lines = [
             LyricLine(id: "1", text: "First\nline", start: 1, end: 4, translation: "译文一", romanization: "Provider first"),
@@ -265,6 +346,10 @@ private final class FakeSilentAudioDriver: SilentAudioKeepAliveDriving {
 
     func stop() {
         stopCount += 1
+        isPlaying = false
+    }
+
+    func simulateExternalStop() {
         isPlaying = false
     }
 }

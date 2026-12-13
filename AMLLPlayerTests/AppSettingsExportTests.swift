@@ -40,14 +40,20 @@ import XCTest
         defaults.set(false, forKey: AppHaptics.preferenceKey)
         let savedLockScreen = model.lockScreenLyricsEnabled
         let savedKeepAlive = model.lockScreenLyricsKeepAliveEnabled
+        let savedKeepAliveTimeout = model.lockScreenLyricsKeepAliveIdleTimeout
+        let savedAlignment = model.lockScreenLyricsAlignment
         let savedKeepScreenAwake = model.lyricsKeepScreenAwake
         defer {
             model.lockScreenLyricsEnabled = savedLockScreen
             model.lockScreenLyricsKeepAliveEnabled = savedKeepAlive
+            model.lockScreenLyricsKeepAliveIdleTimeout = savedKeepAliveTimeout
+            model.lockScreenLyricsAlignment = savedAlignment
             model.lyricsKeepScreenAwake = savedKeepScreenAwake
         }
         model.lockScreenLyricsEnabled = true
         model.lockScreenLyricsKeepAliveEnabled = true
+        model.lockScreenLyricsKeepAliveIdleTimeout = .tenMinutes
+        model.lockScreenLyricsAlignment = .leading
         model.lyricsKeepScreenAwake = true
         let snapshot = try AppSettingsExport(model: model, pronunciationOverrides: overrides,
                                              haptics: AppHaptics(defaults: defaults))
@@ -56,6 +62,8 @@ import XCTest
         XCTAssertEqual(decoded.version, 1)
         XCTAssertEqual(decoded.lockScreenLyrics, true)
         XCTAssertEqual(decoded.lockScreenLyricsKeepAlive, true)
+        XCTAssertEqual(decoded.lockScreenLyricsKeepAliveIdleMinutes, 10)
+        XCTAssertEqual(decoded.lockScreenLyricsAlignment, .leading)
         XCTAssertEqual(decoded.lyricsKeepScreenAwake, true)
         XCTAssertEqual(decoded.desktopLyrics?.aspect, .tall)
         XCTAssertEqual(decoded.desktopLyrics?.plusLighter, false)
@@ -77,6 +85,8 @@ import XCTest
         legacy.removeValue(forKey: "hapticsEnabled")
         legacy.removeValue(forKey: "desktopLyrics")
         legacy.removeValue(forKey: "lockScreenLyricsKeepAlive")
+        legacy.removeValue(forKey: "lockScreenLyricsKeepAliveIdleMinutes")
+        legacy.removeValue(forKey: "lockScreenLyricsAlignment")
         legacy.removeValue(forKey: "lyricsKeepScreenAwake")
         legacy.removeValue(forKey: "aiTranslation")
         legacy["immersiveArtwork"] = ["blurRadius": 28]
@@ -86,6 +96,8 @@ import XCTest
         XCTAssertNil(legacySettings.hapticsEnabled)
         XCTAssertNil(legacySettings.desktopLyrics)
         XCTAssertNil(legacySettings.lockScreenLyricsKeepAlive)
+        XCTAssertNil(legacySettings.lockScreenLyricsKeepAliveIdleMinutes)
+        XCTAssertNil(legacySettings.lockScreenLyricsAlignment)
         XCTAssertNil(legacySettings.lyricsKeepScreenAwake)
         XCTAssertNil(legacySettings.aiTranslation)
     }
@@ -149,6 +161,8 @@ import XCTest
         let savedTranslation = model.lockScreenLyricsShowsTranslation
         let savedRomanization = model.lockScreenLyricsShowsRomanization
         let savedKeepAlive = model.lockScreenLyricsKeepAliveEnabled
+        let savedKeepAliveTimeout = model.lockScreenLyricsKeepAliveIdleTimeout
+        let savedAlignment = model.lockScreenLyricsAlignment
         let savedKeepScreenAwake = model.lyricsKeepScreenAwake
         defer {
             sourceModel.netEasePlayback.quality = savedSourceQuality
@@ -157,6 +171,8 @@ import XCTest
             model.lockScreenLyricsShowsTranslation = savedTranslation
             model.lockScreenLyricsShowsRomanization = savedRomanization
             model.lockScreenLyricsKeepAliveEnabled = savedKeepAlive
+            model.lockScreenLyricsKeepAliveIdleTimeout = savedKeepAliveTimeout
+            model.lockScreenLyricsAlignment = savedAlignment
             model.lyricsKeepScreenAwake = savedKeepScreenAwake
         }
 
@@ -164,6 +180,8 @@ import XCTest
         sourceModel.lockScreenLyricsShowsTranslation = false
         sourceModel.lockScreenLyricsShowsRomanization = true
         sourceModel.lockScreenLyricsKeepAliveEnabled = false
+        sourceModel.lockScreenLyricsKeepAliveIdleTimeout = .fiveMinutes
+        sourceModel.lockScreenLyricsAlignment = .leading
         sourceModel.lyricsKeepScreenAwake = true
         sourceModel.netEasePlayback.quality = .lossless
         sourceModel.netEasePlayback.restorePlaybackModes(shuffle: true, repeatMode: .one)
@@ -178,6 +196,10 @@ import XCTest
 
         XCTAssertFalse(haptics.isEnabled)
         XCTAssertTrue(model.lyricsKeepScreenAwake)
+        XCTAssertEqual(model.lockScreenLyricsAlignment, .leading)
+        if AMLLBuildCapabilities.supportsSilentBackgroundKeepAlive {
+            XCTAssertEqual(model.lockScreenLyricsKeepAliveIdleTimeout, .fiveMinutes)
+        }
         XCTAssertEqual(model.selectedMusicService, .netease)
         XCTAssertEqual(model.netEasePlayback.quality, .lossless)
         XCTAssertEqual(model.netEasePlayback.savedPlaybackModes.shuffle, true)

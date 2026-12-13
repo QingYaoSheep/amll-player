@@ -122,6 +122,14 @@ struct SettingsView: View {
                         }
                         .accessibilityIdentifier("lockScreenLyricsRomanization")
 
+                        SettingsDivider()
+                        Picker("lockScreenLyrics.alignment", selection: $model.lockScreenLyricsAlignment.hapticSelection()) {
+                            Text("lockScreenLyrics.alignment.center").tag(LockScreenLyricsAttributes.TextAlignment.center)
+                            Text("lockScreenLyrics.alignment.leading").tag(LockScreenLyricsAttributes.TextAlignment.leading)
+                        }
+                        .settingsPickerRow("lockScreenLyrics.alignment", icon: "text.aligncenter", iconColor: MusicProductStyle.accent)
+                        .accessibilityIdentifier("lockScreenLyricsAlignment")
+
                         if AMLLBuildCapabilities.supportsSilentBackgroundKeepAlive {
                             SettingsDivider()
                             Toggle(isOn: $model.lockScreenLyricsKeepAliveEnabled.hapticSelection()) {
@@ -129,6 +137,17 @@ struct SettingsView: View {
                                                         color: MusicProductStyle.accent)
                             }
                             .accessibilityIdentifier("lockScreenLyricsKeepAlive")
+
+                            if model.lockScreenLyricsKeepAliveEnabled {
+                                SettingsDivider()
+                                Picker("lockScreenLyrics.keepAliveIdleTimeout", selection: $model.lockScreenLyricsKeepAliveIdleTimeout.hapticSelection()) {
+                                    ForEach(LockScreenKeepAliveIdleTimeout.allCases) { option in
+                                        Text("lockScreenLyrics.keepAliveIdleMinutes \(option.rawValue)").tag(option)
+                                    }
+                                }
+                                .settingsPickerRow("lockScreenLyrics.keepAliveIdleTimeout", icon: "moon.zzz", iconColor: MusicProductStyle.accent)
+                                .accessibilityIdentifier("lockScreenLyricsKeepAliveIdleTimeout")
+                            }
 
                             Text("lockScreenLyrics.keepAliveHint")
                                 .font(.footnote)

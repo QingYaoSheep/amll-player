@@ -10,16 +10,20 @@ struct LockScreenLyricsWidget: Widget {
             LockScreenLyricsCard(state: context.state, stale: context.isStale)
                 .widgetURL(LockScreenLyricsAttributes.playerURL)
         } dynamicIsland: { context in
+            let alignment = context.state.alignment
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { lyricsIcon }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 2) {
+                    VStack(alignment: alignment.horizontalAlignment, spacing: 3) {
                         Text(context.state.current?.text ?? context.state.next?.text ?? context.state.title)
-                            .font(.headline)
+                            .font(.headline.weight(.bold))
                             .lineLimit(2)
-                        LockScreenLyricsSupplementaryText(state: context.state)
+                            .multilineTextAlignment(alignment.textAlignment)
+                            .contentTransition(.identity)
+                        LockScreenLyricsSupplementaryText(state: context.state, alignment: alignment)
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+                    .animation(.spring(response: 0.42, dampingFraction: 0.86), value: context.state.current?.id)
                 }
             } compactLeading: {
                 lyricsIcon
@@ -51,10 +55,11 @@ struct LockScreenLyricsWidget: Widget {
 
 private struct LockScreenLyricsSupplementaryText: View {
     var state: LockScreenLyricsAttributes.ContentState
+    var alignment: LockScreenLyricsAttributes.TextAlignment = .center
 
     var body: some View {
         if state.current != nil, state.romanization != nil || state.translation != nil {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: alignment.horizontalAlignment, spacing: 1.5) {
                 if let romanization = state.romanization {
                     Text(romanization)
                         .accessibilityLabel(Text("lockScreenLyrics.romanizationAccess \(romanization)"))
@@ -65,15 +70,26 @@ private struct LockScreenLyricsSupplementaryText: View {
                 }
             }
             .font(.footnote.weight(.medium))
+            .multilineTextAlignment(alignment.textAlignment)
             .lineLimit(1)
-            .minimumScaleFactor(0.72)
-            .opacity(0.82)
+            .minimumScaleFactor(0.75)
+            .opacity(0.84)
+            .contentTransition(.identity)
+            .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
         }
     }
 }
 
 private struct LockScreenLyricsCard: View {
     typealias State = LockScreenLyricsAttributes.ContentState
+
+    private struct LyricAnimationKey: Equatable {
+        let rows: [LockScreenLyricsAttributes.Row]
+        let currentID: Int?
+        let translation: String?
+        let romanization: String?
+    }
+
     var state: State
     var stale: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -82,49 +98,82 @@ private struct LockScreenLyricsCard: View {
 
     var body: some View {
         if #available(iOS 26, *) {
-            content.activityBackgroundTint(nil)
+            content
+                .shadow(
+                    color: (!luminanceReduced && !reduceTransparency) ? .black.opacity(0.22) : .clear,
+                    radius: 3,
+                    y: 1
+                )
+                .background {
+                    if reduceTransparency {
+                        Color(uiColor: .systemBackground).opacity(0.76)
+                    }
+                }
+                .activityBackgroundTint(.clear)
+                .activitySystemActionForegroundColor(.primary)
         } else {
             content
-                .foregroundStyle(.white)
-                .background { legacyBackdrop }
-                .activityBackgroundTint(Color(white: 0.10))
-                .activitySystemActionForegroundColor(.white)
+                .foregroundStyle(.primary)
+                .shadow(
+                    color: (!luminanceReduced && !reduceTransparency) ? .black.opacity(0.18) : .clear,
+                    radius: 2,
+                    y: 1
+                )
+                .background { iOS18GlassBackdrop }
+                .activityBackgroundTint(.clear)
+                .activitySystemActionForegroundColor(.primary)
         }
     }
 
+    private var showsHeader: Bool {
+        status != nil || state.rows.isEmpty
+    }
+
     private var content: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            HStack(spacing: 6) {
-                Image(systemName: "music.note.list")
-                    .accessibilityHidden(true)
-                Text(state.title)
-                    .lineLimit(1)
-                    .contentTransition(.identity)
-                if let status {
-                    Spacer(minLength: 8)
-                    Text(status).lineLimit(1)
-                }
+        let alignment = state.alignment
+        return VStack(alignment: alignment.horizontalAlignment, spacing: showsHeader ? 6 : 0) {
+            if showsHeader {
+                headerBar(alignment: alignment)
+                    .transition(.opacity)
             }
-            .font(.caption.weight(.semibold))
-            .opacity(0.75)
 
             if !state.rows.isEmpty {
-                ViewThatFits(in: .vertical) {
-                    lyrics(state.rows)
-                    lyrics([state.current, state.next].compactMap { $0 }, currentLineLimit: 1)
-                    lyrics([state.current ?? state.next].compactMap { $0 }, currentLineLimit: 1)
-                }
-                .id(state.track)
-                .frame(maxHeight: .infinity, alignment: .center)
-                .clipped()
+                lyricsStack(state.rows, alignment: alignment)
+                    .id(state.track)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                    .clipped()
             } else {
                 Spacer(minLength: 0)
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 17)
-        .padding(.vertical, 10)
-        .frame(height: state.rows.isEmpty ? 68 : 154)
+        .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+        .padding(.horizontal, 18)
+        .padding(.vertical, showsHeader ? 10 : 12)
+        .frame(height: state.rows.isEmpty ? 72 : (showsHeader ? 158 : 152))
+    }
+
+    @ViewBuilder
+    private func headerBar(alignment: LockScreenLyricsAttributes.TextAlignment) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "music.note.list")
+                .accessibilityHidden(true)
+            Text(state.title)
+                .lineLimit(1)
+                .contentTransition(.identity)
+            if let status {
+                if alignment == .leading {
+                    Spacer(minLength: 8)
+                } else {
+                    Text(verbatim: "·")
+                        .accessibilityHidden(true)
+                }
+                Text(status)
+                    .lineLimit(1)
+            }
+        }
+        .font(.caption.weight(.semibold))
+        .opacity(0.76)
+        .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
     }
 
     private var status: LocalizedStringKey? {
@@ -137,76 +186,129 @@ private struct LockScreenLyricsCard: View {
         }
     }
 
-    private func lyrics(_ rows: [LockScreenLyricsAttributes.Row], currentLineLimit: Int = 2) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+    private func lyricsStack(
+        _ rows: [LockScreenLyricsAttributes.Row],
+        alignment: LockScreenLyricsAttributes.TextAlignment
+    ) -> some View {
+        let hasBothAux = state.translation != nil && state.romanization != nil
+        let currentLineLimit = hasBothAux ? 1 : 2
+        let animKey = LyricAnimationKey(
+            rows: rows,
+            currentID: state.current?.id,
+            translation: state.translation,
+            romanization: state.romanization
+        )
+
+        return VStack(alignment: alignment.horizontalAlignment, spacing: 6) {
             ForEach(rows) { row in
                 let focused = row.id == state.current?.id
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: alignment.horizontalAlignment, spacing: 3) {
                     Text(row.text)
-                        .font(focused ? .title3.weight(.bold) : .subheadline.weight(.medium))
+                        .font(.system(size: 19, weight: .bold))
                         .lineLimit(focused ? currentLineLimit : 1)
-                        .minimumScaleFactor(0.72)
-                        .opacity(focused ? 1 : 0.66)
+                        .minimumScaleFactor(focused ? 0.76 : 0.78)
+                        .multilineTextAlignment(alignment.textAlignment)
                         .contentTransition(.identity)
                         .accessibilityAddTraits(focused ? .isSelected : [])
                     if focused {
-                        LockScreenLyricsSupplementaryText(state: state)
+                        LockScreenLyricsSupplementaryText(state: state, alignment: alignment)
+                            .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: alignment.scaleAnchor)))
                     }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .transition(rowTransition)
+                .frame(maxWidth: .infinity, alignment: alignment.frameAlignment)
+                .scaleEffect(focused ? 1.0 : 0.84, anchor: alignment.scaleAnchor)
+                .opacity(focused ? 1.0 : (luminanceReduced ? 0.50 : 0.44))
+                .transition(rowTransition(anchor: alignment.scaleAnchor))
             }
         }
         .fixedSize(horizontal: false, vertical: true)
-        .animation(animation, value: rows)
+        .animation(animation, value: animKey)
     }
 
     private var animation: Animation? {
-        guard !luminanceReduced, state.scrollsForward else { return nil }
-        return .easeInOut(duration: reduceMotion ? 0.16 : 0.24)
+        guard !luminanceReduced else { return nil }
+        if state.direction == .none {
+            return reduceMotion ? nil : .easeOut(duration: 0.16)
+        }
+        if reduceMotion {
+            return .easeInOut(duration: 0.18)
+        }
+        return .spring(response: 0.46, dampingFraction: 0.84)
     }
 
-    private var rowTransition: AnyTransition {
-        guard !luminanceReduced, state.scrollsForward else { return .identity }
+    private func rowTransition(anchor: UnitPoint) -> AnyTransition {
+        guard !luminanceReduced else { return .identity }
         guard !reduceMotion else { return .opacity }
-        return .asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
-                           removal: .move(edge: .top).combined(with: .opacity))
+        switch state.direction {
+        case .forward:
+            return .asymmetric(
+                insertion: .move(edge: .bottom)
+                    .combined(with: .opacity)
+                    .combined(with: .scale(scale: 0.88, anchor: anchor)),
+                removal: .move(edge: .top)
+                    .combined(with: .opacity)
+                    .combined(with: .scale(scale: 0.88, anchor: anchor))
+            )
+        case .backward:
+            return .asymmetric(
+                insertion: .move(edge: .top)
+                    .combined(with: .opacity)
+                    .combined(with: .scale(scale: 0.88, anchor: anchor)),
+                removal: .move(edge: .bottom)
+                    .combined(with: .opacity)
+                    .combined(with: .scale(scale: 0.88, anchor: anchor))
+            )
+        case .none:
+            return .opacity
+        }
     }
 
-    private var legacyBackdrop: some View {
-        GeometryReader { geometry in
-            if !reduceTransparency, !luminanceReduced, let bytes = state.backdrop,
-               let image = LockScreenBackdropImageCache.image(for: bytes) {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(width: geometry.size.width, height: geometry.size.height)
-                    .clipped()
-                    .overlay(Color.black.opacity(0.20))
-                    .accessibilityHidden(true)
+    @ViewBuilder
+    private var iOS18GlassBackdrop: some View {
+        if !luminanceReduced {
+            ZStack {
+                if reduceTransparency {
+                    Color(uiColor: .systemBackground).opacity(0.84)
+                } else {
+                    Rectangle().fill(.ultraThinMaterial)
+                    LinearGradient(
+                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.03)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
+            .accessibilityHidden(true)
         }
     }
 }
 
-private enum LockScreenBackdropImageCache {
-    private final class Box: @unchecked Sendable {
-        let cache: NSCache<NSString, UIImage> = {
-            let cache = NSCache<NSString, UIImage>()
-            cache.countLimit = 4
-            return cache
-        }()
+private extension LockScreenLyricsAttributes.TextAlignment {
+    var horizontalAlignment: HorizontalAlignment {
+        switch self {
+        case .center: .center
+        case .leading: .leading
+        }
     }
 
-    private static let storage = Box()
-
-    static func image(for data: Data) -> UIImage? {
-        let key = "\(data.count)-\(data.prefix(64).hashValue)" as NSString
-        if let cached = storage.cache.object(forKey: key) {
-            return cached
+    var textAlignment: SwiftUI.TextAlignment {
+        switch self {
+        case .center: .center
+        case .leading: .leading
         }
-        guard let decoded = UIImage(data: data) else { return nil }
-        storage.cache.setObject(decoded, forKey: key)
-        return decoded
+    }
+
+    var frameAlignment: Alignment {
+        switch self {
+        case .center: .center
+        case .leading: .leading
+        }
+    }
+
+    var scaleAnchor: UnitPoint {
+        switch self {
+        case .center: .center
+        case .leading: .leading
+        }
     }
 }

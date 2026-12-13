@@ -1,22 +1,23 @@
 @preconcurrency import ActivityKit
 import Foundation
-import UIKit
 
 @MainActor final class LockScreenLyricsController {
     static let preferenceKey = "lockScreenLyrics.enabled"
     static let translationKey = "lockScreenLyrics.translation"
     static let romanizationKey = "lockScreenLyrics.romanization"
     static let keepAliveKey = "lockScreenLyrics.keepAlive"
+    static let keepAliveIdleMinutesKey = "lockScreenLyrics.keepAliveIdleMinutes"
+    static let alignmentKey = "lockScreenLyrics.alignment"
+
     private typealias Attributes = LockScreenLyricsAttributes
     private typealias State = Attributes.ContentState
     private typealias LyricsActivity = Activity<Attributes>
 
     private var activity: LyricsActivity?
     private var activityObserver: Task<Void, Never>?
-    private var pulse: Task<Void, Never>?
+    private var wakeupTask: Task<Void, Never>?
     private var writeTask: Task<Void, Never>?
     private var endingTask: Task<Void, Never>?
-    private var artworkTask: Task<Void, Never>?
     private var pending: ActivityContent<State>?
     private var sent: State?
     private var lastCandidate: State?
@@ -27,17 +28,14 @@ import UIKit
     private var timeline: LockScreenLyricsTimeline?
     private var lastSeekRevision: Int?
     private var lastOffset: Double?
-    private var artworkURL: URL?
-    private var backdrop: Data?
     private var retryAfter = 0.0
     private var checkedRestoredActivities = false
     private var externalSampleAfter: Double?
 
     deinit {
         activityObserver?.cancel()
-        pulse?.cancel()
+        wakeupTask?.cancel()
         writeTask?.cancel()
-        artworkTask?.cancel()
     }
 
     func synchronize(_ model: AppModel) {
@@ -45,38 +43,37 @@ import UIKit
             checkedRestoredActivities = true
             let restored = LyricsActivity.activities
             if !restored.isEmpty {
-                endingTask = Task { [weak self] in
+                endingTask = Task { [weak self, weak model] in
                     for activity in restored { await activity.end(nil, dismissalPolicy: .immediate) }
                     self?.endingTask = nil
+                    if let self, let model, model.lockScreenLyricsEnabled {
+                        self.synchronize(model)
+                    }
                 }
             }
         }
+        wakeupTask?.cancel()
+        wakeupTask = nil
         guard model.lockScreenLyricsEnabled else {
-            pulse?.cancel()
-            pulse = nil
             stopSession()
             return
         }
-        refresh(model)
-        guard pulse == nil, needsPulse(model) else { return }
-        pulse = Task { [weak self, weak model] in
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
-                guard let self, let model else { return }
-                refresh(model)
-                if !needsPulse(model) {
-                    pulse = nil
-                    return
-                }
-            }
+        guard let delay = refresh(model), needsWakeup(model) else { return }
+        wakeupTask = Task { [weak self, weak model] in
+            do { try await Task.sleep(for: delay) } catch { return }
+            guard let self, let model, !Task.isCancelled else { return }
+            self.wakeupTask = nil
+            self.synchronize(model)
         }
     }
 
-    private func needsPulse(_ model: AppModel) -> Bool {
+    private func needsWakeup(_ model: AppModel) -> Bool {
         activity != nil || (model.lockScreenLyricsInForeground && model.playbackSnapshot?.isPlaying == true && !session.dismissed)
     }
 
     func stopSession() {
+        wakeupTask?.cancel()
+        wakeupTask = nil
         session.ended()
         resetTrack(nil)
         endActivity()
@@ -95,22 +92,19 @@ import UIKit
         lastSeekRevision = nil
         lastOffset = nil
         retryAfter = 0
-        artworkTask?.cancel()
-        artworkTask = nil
-        artworkURL = nil
-        backdrop = nil
     }
 
-    private func refresh(_ model: AppModel) {
+    @discardableResult
+    private func refresh(_ model: AppModel) -> Duration? {
         let uptime = ProcessInfo.processInfo.systemUptime
         let frame = model.lyricsPlaybackFrame(at: uptime)
         guard let snapshot = frame.snapshot, let item = snapshot.item, let identity = TrackIdentity(item) else {
             stopSession()
-            return
+            return nil
         }
         guard model.lyrics.settings.enabled, ActivityAuthorizationInfo().areActivitiesEnabled else {
             endActivity()
-            return
+            return nil
         }
         resetTrack(identity.spotifyID)
         let foreground = model.lockScreenLyricsInForeground
@@ -125,43 +119,87 @@ import UIKit
         }
 
         if activity == nil {
-            guard endingTask == nil, uptime >= retryAfter, frame.pending == nil,
-                  session.canStart(foreground: foreground, playing: snapshot.isPlaying, synchronized: trusted) else { return }
+            guard session.canStart(foreground: foreground, playing: snapshot.isPlaying, synchronized: trusted) else {
+                return nil
+            }
+            if endingTask != nil || frame.pending != nil {
+                return .milliseconds(200)
+            }
+            if uptime < retryAfter {
+                let remaining = max(0.2, retryAfter - uptime)
+                return .milliseconds(Int((remaining * 1000).rounded()))
+            }
         }
 
-        loadArtwork(item.artworkURL)
         let displayed = lastCandidate
-        let lyricsUnavailable = timeline?.isEmpty == true || (document == nil && [.instrumental, .notFound, .failed].contains(coordinator.status))
-        var state = State(track: trackNumber, title: item.title, status: lyricsUnavailable ? .unavailable : .loading, backdrop: backdrop)
+        let lyricsUnavailable = timeline?.isEmpty == true
+            || (document == nil && [.instrumental, .notFound, .failed].contains(coordinator.status))
+        var state = State(
+            track: trackNumber,
+            title: item.title,
+            status: lyricsUnavailable ? .unavailable : .loading,
+            alignment: model.lockScreenLyricsAlignment
+        )
         let offset = coordinator.effectiveOffset
         let holdingSeek = frame.pending?.trackURI == item.uri && displayed?.track == trackNumber
         let readyTimeline = lyricsUnavailable ? nil : timeline
-        let reanchored = trusted && !holdingSeek && readyTimeline != nil && (lastSeekRevision != frame.seekRevision || lastOffset != offset)
+        let reanchored = trusted && !holdingSeek && readyTimeline != nil
+            && (lastSeekRevision != frame.seekRevision || lastOffset != offset)
         let nextCue: Double?
         if holdingSeek, trusted, let displayed {
             state = displayed
-            state.backdrop = backdrop
+            state.alignment = model.lockScreenLyricsAlignment
             readyTimeline?.updateFrozenAuxiliary(&state)
             nextCue = nil
         } else {
-            nextCue = LockScreenLyricsState.project(&state, timeline: readyTimeline, position: frame.position, offset: offset,
-                                                    playing: snapshot.isPlaying, trusted: trusted, previous: displayed)
+            nextCue = LockScreenLyricsState.project(
+                &state,
+                timeline: readyTimeline,
+                position: frame.position,
+                offset: offset,
+                playing: snapshot.isPlaying,
+                trusted: trusted,
+                previous: displayed
+            )
         }
-        LockScreenLyricsState.applyAuxiliaryPreferences(&state, translation: model.lockScreenLyricsShowsTranslation,
-                                                        romanization: model.lockScreenLyricsShowsRomanization)
+        LockScreenLyricsState.applyAuxiliaryPreferences(
+            &state,
+            translation: model.lockScreenLyricsShowsTranslation,
+            romanization: model.lockScreenLyricsShowsRomanization
+        )
         if trusted && !holdingSeek && readyTimeline != nil {
             lastSeekRevision = frame.seekRevision
             lastOffset = offset
         }
-        guard state != lastCandidate || reanchored else { return }
+
+        let wakeupDelay = LockScreenLyricsState.nextWakeupDelay(
+            position: frame.position,
+            nextCue: nextCue,
+            duration: snapshot.duration,
+            playbackRate: snapshot.playbackRate,
+            status: state.status,
+            inForeground: foreground
+        )
+
+        guard state != lastCandidate || reanchored else { return wakeupDelay }
         lastCandidate = state
-        state.scrollsForward = LockScreenLyricsState.isForward(sent, state, discontinuity: documentChanged || reanchored)
+        state.direction = LockScreenLyricsState.scrollDirection(
+            from: sent,
+            to: state,
+            discontinuity: documentChanged
+        )
         let fitted = LockScreenLyricsState.fitted(state)
         // Keep an honest snapshot if the app is suspended before the next expected cue.
         let boundary = nextCue ?? (snapshot.duration > frame.position ? snapshot.duration : frame.position + 15)
         let staleDate: Date? = if state.status == .playing || state.status == .loading || state.status == .unavailable {
-            Date().addingTimeInterval(state.status == .loading ? 20 : max(0, boundary - frame.position) / max(0.1, snapshot.playbackRate) + 2)
-        } else { nil }
+            Date().addingTimeInterval(
+                state.status == .loading
+                    ? 20
+                    : max(8, max(0, boundary - frame.position) / max(0.25, snapshot.playbackRate) + 4)
+            )
+        } else {
+            nil
+        }
         let content = ActivityContent(state: fitted, staleDate: staleDate)
         if let activity {
             submit(content, to: activity)
@@ -174,8 +212,10 @@ import UIKit
             } catch {
                 lastCandidate = nil
                 retryAfter = uptime + 10
+                return .seconds(10)
             }
         }
+        return wakeupDelay
     }
 
     private func observe(_ live: LyricsActivity, model: AppModel) {
@@ -197,12 +237,16 @@ import UIKit
         guard writeTask == nil else { return }
         writeTask = Task { [weak self] in
             guard let self else { return }
+            let lease = BackgroundTaskLease.acquire(named: "AMLL.LockScreenLyricsUpdate")
+            defer {
+                lease.end()
+                self.writeTask = nil
+            }
             while !Task.isCancelled, activity?.id == live.id, let content = pending {
                 pending = nil
                 sent = content.state
                 await live.update(content)
             }
-            writeTask = nil
         }
     }
 
@@ -217,28 +261,15 @@ import UIKit
         let lastWrite = writeTask
         lastWrite?.cancel()
         endingTask = Task { [weak self] in
+            let lease = BackgroundTaskLease.acquire(named: "AMLL.LockScreenLyricsEnd")
+            defer {
+                lease.end()
+                self?.endingTask = nil
+            }
             await lastWrite?.value
             await live.end(nil, dismissalPolicy: .immediate)
-            self?.endingTask = nil
         }
     }
 
     var needsBackgroundLyrics: Bool { activity != nil }
-
-    private func loadArtwork(_ url: URL?) {
-        if #available(iOS 26, *) { return }
-        guard artworkURL != url else { return }
-        artworkTask?.cancel()
-        artworkURL = url
-        backdrop = nil
-        guard let url else { return }
-        let expectedTrack = trackNumber
-        artworkTask = Task { [weak self] in
-            guard let data = try? await ArtworkImageData.load(url), !Task.isCancelled,
-                  let result = await DesktopLyricsArtworkWorker.shared.makeBackdrop(from: data, size: .init(width: 48, height: 24)),
-                  let self, !Task.isCancelled, expectedTrack == trackNumber, artworkURL == url else { return }
-            let preview = UIImage(cgImage: result.blurred)
-            backdrop = preview.jpegData(compressionQuality: 0.30)
-        }
-    }
 }

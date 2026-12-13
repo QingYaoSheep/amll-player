@@ -118,7 +118,7 @@ final class AppleMusicPlayback: MusicPlaybackProviding {
                 guard let self, enabled, activeObservation, session.currentState.connected else { return }
                 sample()
                 let isPlaying = player.state.playbackStatus == .playing
-                let interval = isPlaying ? (foreground ? 250 : 500) : (foreground ? 1000 : 1500)
+                let interval = isPlaying ? (foreground ? 250 : 1500) : (foreground ? 1000 : 3000)
                 do { try await Task.sleep(for: .milliseconds(interval)) } catch { return }
             }
         }

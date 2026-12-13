@@ -88,15 +88,73 @@ enum LockScreenLyricsState {
     static func canFollow(_ snapshot: PlaybackSnapshot, externalSampleAfter: Double?, uptime: Double) -> Bool {
         let age = uptime - snapshot.sampledAtUptime
         guard age.isFinite, age >= 0 else { return false }
-        if snapshot.source == .nativeAudio { return age <= 2 }
+        if snapshot.source == .nativeAudio { return age <= 2.5 }
         if let externalSampleAfter, snapshot.sampledAtUptime <= externalSampleAfter { return false }
-        return age <= (snapshot.source == .musicKit ? 2 : 8)
+        return age <= (snapshot.source == .musicKit ? 4.5 : 8)
     }
 
-    static func isForward(_ old: State?, _ new: State, discontinuity: Bool) -> Bool {
-        guard let old, !discontinuity, old.track == new.track,
-              old.status == .playing, new.status == .playing, let current = new.current else { return false }
-        return old.next?.id == current.id
+    static func scrollDirection(
+        from old: State?,
+        to new: State,
+        discontinuity: Bool
+    ) -> LockScreenLyricsAttributes.ScrollDirection {
+        guard let old, !discontinuity, old.track == new.track else { return .none }
+        let isActive: (LockScreenLyricsAttributes.Status) -> Bool = { $0 == .playing || $0 == .paused }
+        guard isActive(old.status), isActive(new.status) else { return .none }
+
+        if let oldCurrent = old.current?.id, let newCurrent = new.current?.id {
+            if newCurrent > oldCurrent { return .forward }
+            if newCurrent < oldCurrent { return .backward }
+            return .none
+        }
+
+        if old.current == nil, let newCurrent = new.current?.id {
+            if let oldPrev = old.previous?.id, newCurrent <= oldPrev {
+                return .backward
+            }
+            return .forward
+        }
+
+        if let oldCurrent = old.current?.id, new.current == nil {
+            if let newNext = new.next?.id, newNext <= oldCurrent {
+                return .backward
+            }
+            if let newPrev = new.previous?.id, newPrev >= oldCurrent {
+                return .forward
+            }
+            return .none
+        }
+
+        if let oldNext = old.next?.id, let newNext = new.next?.id, oldNext != newNext {
+            return newNext > oldNext ? .forward : .backward
+        }
+        return .none
+    }
+
+    static func nextWakeupDelay(
+        position: Double,
+        nextCue: Double?,
+        duration: Double,
+        playbackRate: Double,
+        status: LockScreenLyricsAttributes.Status,
+        inForeground: Bool
+    ) -> Duration? {
+        switch status {
+        case .paused, .outOfSync, .unavailable:
+            return nil
+        case .loading:
+            return .milliseconds(1_500)
+        case .playing:
+            let rate = max(0.25, playbackRate.isFinite ? playbackRate : 1.0)
+            let maxInterval: Double = inForeground ? 1.5 : 4.0
+            let boundary: Double? = nextCue ?? (duration.isFinite && position.isFinite && duration > position ? duration : nil)
+            guard let boundary, position.isFinite else {
+                return .milliseconds(Int((maxInterval * 1000).rounded()))
+            }
+            let rawSeconds = (boundary - position) / rate + 0.015
+            let clamped = min(maxInterval, max(0.04, rawSeconds))
+            return .milliseconds(Int((clamped * 1000).rounded()))
+        }
     }
 
     static func project(_ state: inout State, timeline: LockScreenLyricsTimeline?, position: Double,
@@ -124,6 +182,16 @@ enum LockScreenLyricsState {
     }
 
     static func fitted(_ source: State) -> State {
+        let fastByteEstimate = source.title.utf8.count
+            + (source.previous?.text.utf8.count ?? 0)
+            + (source.current?.text.utf8.count ?? 0)
+            + (source.next?.text.utf8.count ?? 0)
+            + (source.translation?.utf8.count ?? 0)
+            + (source.romanization?.utf8.count ?? 0)
+        if fastByteEstimate <= 2_400 {
+            return source
+        }
+
         var state = source
         state.title = prefix(state.title, bytes: 192)
         state.previous = state.previous.map { shortened($0, to: 480) }
@@ -133,8 +201,6 @@ enum LockScreenLyricsState {
         state.romanization = state.romanization.map { prefix($0, bytes: 480) }
         let encoder = JSONEncoder()
         func fits(_ value: State) -> Bool { ((try? encoder.encode(value))?.count ?? .max) <= 3_800 }
-        if fits(state) { return state }
-        state.backdrop = nil
         if fits(state) { return state }
         // Quotes and control characters can take more space once encoded.
         state.title = prefix(state.title, bytes: 100)

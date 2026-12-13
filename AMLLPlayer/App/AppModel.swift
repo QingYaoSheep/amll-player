@@ -110,11 +110,38 @@ final class AppModel {
             lockScreenLyrics.synchronize(self)
         }
     }
-    var lockScreenLyricsKeepAliveEnabled = UserDefaults.standard.bool(forKey: LockScreenLyricsController.keepAliveKey) {
+    var lockScreenLyricsKeepAliveEnabled = (
+        UserDefaults.standard.object(forKey: LockScreenLyricsController.keepAliveKey) as? Bool
+        ?? AMLLBuildCapabilities.supportsSilentBackgroundKeepAlive
+    ) {
         didSet {
             guard lockScreenLyricsKeepAliveEnabled != oldValue else { return }
             UserDefaults.standard.set(lockScreenLyricsKeepAliveEnabled, forKey: LockScreenLyricsController.keepAliveKey)
             refreshBackgroundLyricsRuntime()
+            lockScreenLyrics.synchronize(self)
+        }
+    }
+    var lockScreenLyricsKeepAliveIdleTimeout: LockScreenKeepAliveIdleTimeout = (
+        LockScreenKeepAliveIdleTimeout(
+            rawValue: UserDefaults.standard.integer(forKey: LockScreenLyricsController.keepAliveIdleMinutesKey)
+        ) ?? .default
+    ) {
+        didSet {
+            guard lockScreenLyricsKeepAliveIdleTimeout != oldValue else { return }
+            UserDefaults.standard.set(
+                lockScreenLyricsKeepAliveIdleTimeout.rawValue,
+                forKey: LockScreenLyricsController.keepAliveIdleMinutesKey
+            )
+            lockScreenKeepAlive.updateIdleTimeout(lockScreenLyricsKeepAliveIdleTimeout.duration)
+        }
+    }
+    var lockScreenLyricsAlignment: LockScreenLyricsAttributes.TextAlignment = (
+        UserDefaults.standard.string(forKey: LockScreenLyricsController.alignmentKey)
+            .flatMap(LockScreenLyricsAttributes.TextAlignment.init(rawValue:)) ?? .center
+    ) {
+        didSet {
+            guard lockScreenLyricsAlignment != oldValue else { return }
+            UserDefaults.standard.set(lockScreenLyricsAlignment.rawValue, forKey: LockScreenLyricsController.alignmentKey)
             lockScreenLyrics.synchronize(self)
         }
     }
@@ -211,8 +238,13 @@ final class AppModel {
         sleepTimer.onTriggerPause = { [weak self] in
             await self?.pauseForSleepTimer()
         }
+        lockScreenKeepAlive.updateIdleTimeout(lockScreenLyricsKeepAliveIdleTimeout.duration)
         lockScreenKeepAlive.onIdleSleep = { [weak self] in
             self?.handleLockScreenKeepAliveIdleSleep()
+        }
+        lyrics.onDisplayStateChanged = { [weak self] in
+            guard let self, self.lockScreenLyricsEnabled else { return }
+            self.lockScreenLyrics.synchronize(self)
         }
     }
 
@@ -292,10 +324,19 @@ final class AppModel {
         case .background:
             let wasForeground = isForeground
             isForeground = false
+            let transitionLease = (lockScreenLyricsEnabled && lockScreenLyrics.needsBackgroundLyrics)
+                ? BackgroundTaskLease.acquire(named: "AMLL.LockScreenBackgroundTransition")
+                : nil
             refreshBackgroundLyricsRuntime()
             let keepsExternalAlive = lockScreenKeepAlive.isRunning || desktopLyricsRunning
             if wasForeground && !keepsExternalAlive { lockScreenLyrics.requireNewExternalSample() }
             suspendForegroundPlayback()
+            if let transitionLease {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    transitionLease.end()
+                }
+            }
         @unknown default:
             let wasForeground = isForeground
             isForeground = false

@@ -7,14 +7,35 @@ final class LyricsCoordinator {
     enum Status: String { case idle, disabled, loading, ready, cached, stale, instrumental, notFound, failed }
     private(set) var track: TrackIdentity?
     private(set) var document: LyricsDocument? {
-        didSet { documentRevision &+= 1 }
+        didSet {
+            documentRevision &+= 1
+            onDisplayStateChanged?()
+        }
     }
     /// Covers track changes, provider replacements, edits and generated TTML.
     /// The canvas uses this instead of comparing every lyric on each SwiftUI update.
     private(set) var documentRevision = 0
-    private(set) var status: Status = .idle
-    private(set) var settings: LyricsSettings
-    private(set) var selection = LyricsSelection()
+    private(set) var status: Status = .idle {
+        didSet {
+            if status != oldValue {
+                onDisplayStateChanged?()
+            }
+        }
+    }
+    private(set) var settings: LyricsSettings {
+        didSet {
+            if settings != oldValue {
+                onDisplayStateChanged?()
+            }
+        }
+    }
+    private(set) var selection = LyricsSelection() {
+        didSet {
+            if selection.offset != oldValue.offset || selection.candidate != oldValue.candidate {
+                onDisplayStateChanged?()
+            }
+        }
+    }
     private(set) var errors: [LyricsSource: String] = [:]
     private(set) var cacheWarning: String?
     private(set) var savedAt: Date?
@@ -51,6 +72,7 @@ final class LyricsCoordinator {
 
     let apple: AppleLyricsProvider?
     let aiCredentials: AITranslationCredentials
+    @ObservationIgnored var onDisplayStateChanged: (@MainActor () -> Void)?
     @ObservationIgnored private let providers: [any LyricsProvider]
     @ObservationIgnored private let cache: any LyricsCacheProviding
     @ObservationIgnored private let settingsStore: LyricsSettingsStore

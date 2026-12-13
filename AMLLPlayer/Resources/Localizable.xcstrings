@@ -3539,6 +3539,54 @@
         }
       }
     },
+    "lockScreenLyrics.alignment": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lyrics Alignment"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "歌词对齐方式"
+          }
+        }
+      }
+    },
+    "lockScreenLyrics.alignment.center": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Center"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "居中"
+          }
+        }
+      }
+    },
+    "lockScreenLyrics.alignment.leading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Leading"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "居左"
+          }
+        }
+      }
+    },
     "lockScreenLyrics.keepAlive": {
       "localizations": {
         "en": {
@@ -3560,13 +3608,45 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uses silent audio mixing so Apple Music and Spotify lyrics stay synced on the Lock Screen and Dynamic Island. Uses extra battery and sleeps automatically after 3 minutes paused."
+            "value": "Uses low-power silent audio mixing so Apple Music and Spotify lyrics stay synced on the Lock Screen and Dynamic Island. Automatically sleeps after pausing for the selected duration."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "通过混音静音保持后台同步，使 Apple Music 与 Spotify 的锁屏及灵动岛歌词持续更新。会增加后台耗电，暂停 3 分钟后自动休眠。"
+            "value": "通过低功耗混音静音保持后台同步，使 Apple Music 与 Spotify 的锁屏及灵动岛歌词持续更新。暂停超过设定时长后自动休眠以节省电量。"
+          }
+        }
+      }
+    },
+    "lockScreenLyrics.keepAliveIdleMinutes %lld": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 分钟"
+          }
+        }
+      }
+    },
+    "lockScreenLyrics.keepAliveIdleTimeout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-Sleep After Pause"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停后自动休眠"
           }
         }
       }

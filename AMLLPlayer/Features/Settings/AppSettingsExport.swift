@@ -25,6 +25,8 @@ struct AppSettingsExport: Codable {
     let lockScreenLyricsTranslation: Bool?
     let lockScreenLyricsRomanization: Bool?
     let lockScreenLyricsKeepAlive: Bool?
+    let lockScreenLyricsKeepAliveIdleMinutes: Int?
+    let lockScreenLyricsAlignment: LockScreenLyricsAttributes.TextAlignment?
     let lyricsKeepScreenAwake: Bool?
     let music: Music
     let lyrics: LyricsSettings
@@ -47,6 +49,8 @@ struct AppSettingsExport: Codable {
         lockScreenLyricsTranslation = model.lockScreenLyricsShowsTranslation
         lockScreenLyricsRomanization = model.lockScreenLyricsShowsRomanization
         lockScreenLyricsKeepAlive = model.lockScreenLyricsKeepAliveEnabled
+        lockScreenLyricsKeepAliveIdleMinutes = model.lockScreenLyricsKeepAliveIdleTimeout.rawValue
+        lockScreenLyricsAlignment = model.lockScreenLyricsAlignment
         lyricsKeepScreenAwake = model.lyricsKeepScreenAwake
         music = Music(source: model.selectedMusicService,
                       spotifyClientID: model.environment.configuration.spotifyClientID.flatMap(SpotifyClientIDStore.normalized),
@@ -92,6 +96,14 @@ struct AppSettingsExport: Codable {
         }
         if let lockScreenLyricsKeepAlive, AMLLBuildCapabilities.supportsSilentBackgroundKeepAlive {
             model.lockScreenLyricsKeepAliveEnabled = lockScreenLyricsKeepAlive
+        }
+        if let minutes = lockScreenLyricsKeepAliveIdleMinutes,
+           let timeout = LockScreenKeepAliveIdleTimeout(rawValue: minutes),
+           AMLLBuildCapabilities.supportsSilentBackgroundKeepAlive {
+            model.lockScreenLyricsKeepAliveIdleTimeout = timeout
+        }
+        if let lockScreenLyricsAlignment {
+            model.lockScreenLyricsAlignment = lockScreenLyricsAlignment
         }
         if let lyricsKeepScreenAwake {
             model.lyricsKeepScreenAwake = lyricsKeepScreenAwake

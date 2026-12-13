@@ -284,6 +284,19 @@ final class DesktopLyricsTests: XCTestCase {
         producer.render(frame: frame, lyrics: lyrics, revision: 1, offset: 0, configuration: .init(),
                         settings: .init(), animates: true)
         XCTAssertFalse(producer.needsPlaybackFrames)
+        #if DEBUG
+        for trial in 1...3 {
+            let before = producer.submittedSamples
+            let start = ProcessInfo.processInfo.systemUptime
+            for _ in 0..<60 {
+                producer.render(frame: frame, lyrics: lyrics, revision: 1, offset: 0, configuration: .init(),
+                                settings: .init(), animates: false)
+            }
+            let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            print("FollowupMetric PiP paused 60 attempts trial/ms/enqueued", trial, ms, producer.submittedSamples - before)
+            XCTAssertFalse(producer.needsPlaybackFrames)
+        }
+        #endif
     }
 
     func testAdaptiveWindowExpandsForAdditionalVoicesThenSettlesBack() throws {

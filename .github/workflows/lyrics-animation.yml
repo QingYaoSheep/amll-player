@@ -106,6 +106,12 @@ jobs:
             -only-testing:AMLLPlayerTests/AMLLFramePerformanceTests \
             -only-testing:AMLLPlayerTests/NetEaseQueueStoreTests \
             -only-testing:AMLLPlayerTests/LyricsCoordinatorTests/testMatchingInflightReloadReusesProviderSearch \
+            -only-testing:AMLLPlayerTests/CatalogArtworkTests \
+            -only-testing:AMLLPlayerTests/SpotifyCatalogStoreTests \
+            -only-testing:AMLLPlayerTests/NetEaseListeningRoomTests \
+            -only-testing:AMLLPlayerTests/LyricsSeekPageTests/testQuickSettingsScrollAndNavigationBodyCounts \
+            -only-testing:AMLLPlayerTests/DesktopLyricsTests/testMetadataAndStoppedLyricsDoNotRequestPlaybackRateRendering \
+            -only-testing:AMLLPlayerTests/LockScreenLyricsTests/testActivityTimelineCoalescesRepeatedSamples \
             -only-testing:AMLLPlayerTests/AppleBackgroundTests \
             -collect-test-diagnostics never CODE_SIGNING_ALLOWED=NO 2>&1 | tee build/background-tests.log
       - name: Report background tests

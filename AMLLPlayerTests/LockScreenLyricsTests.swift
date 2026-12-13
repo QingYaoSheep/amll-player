@@ -4,6 +4,28 @@ import XCTest
 final class LockScreenLyricsTests: XCTestCase {
     typealias State = LockScreenLyricsAttributes.ContentState
 
+    func testActivityTimelineCoalescesRepeatedSamples() {
+        let timeline = fixture()
+        for trial in 1...3 {
+            var state = State(track: 1, title: "Song", status: .playing)
+            var previous: State?
+            var changes = 0
+            let start = ProcessInfo.processInfo.systemUptime
+            for sample in 0..<100 {
+                _ = timeline.update(&state, position: Double(sample) / 5, offset: 0)
+                if previous != state {
+                    _ = LockScreenLyricsState.fitted(state)
+                    previous = state
+                    changes += 1
+                }
+            }
+            let ms = (ProcessInfo.processInfo.systemUptime - start) * 1000
+            print("FollowupMetric timeline 100 samples trial/ms/changed", trial, ms, changes)
+            XCTAssertGreaterThan(changes, 1)
+            XCTAssertLessThan(changes, 100)
+        }
+    }
+
     func testContextUsesOriginalLineIdentityAndEffectiveOffset() {
         let timeline = fixture()
         var state = State(track: 1, title: "Song", status: .playing)

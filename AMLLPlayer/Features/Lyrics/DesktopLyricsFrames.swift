@@ -1,3 +1,4 @@
+import os
 import AVFoundation
 import CoreImage
 import UIKit
@@ -6,6 +7,10 @@ import UIKit
 /// owns no player and never captures the foreground window or its controls.
 @MainActor
 final class DesktopLyricsFrames {
+    #if DEBUG
+    private(set) var submittedSamples = 0
+    private let trace = OSSignposter(subsystem: "AMLLPlayer", category: "DesktopLyrics")
+    #endif
     let layer = AVSampleBufferDisplayLayer()
     let aspect: DesktopLyricsSettings.Aspect
     private let canvas = AMLLNativeCanvas()
@@ -139,6 +144,10 @@ final class DesktopLyricsFrames {
     func render(frame: LyricsPlaybackFrame, lyrics: LyricsDocument?, revision: Int, offset: Double,
                 configuration source: LyricsRenderConfiguration, settings: DesktopLyricsSettings, animates: Bool) {
         let now = ProcessInfo.processInfo.systemUptime
+        #if DEBUG
+        let interval = trace.beginInterval("PiP render attempt")
+        defer { trace.endInterval("PiP render attempt", interval) }
+        #endif
         applyPendingResize(at: now)
         guard let item = frame.snapshot?.item else {
             if submitted != nil {
@@ -213,6 +222,10 @@ final class DesktopLyricsFrames {
               let output, draw(output, content: content, height: height, key: key) else { return }
         if let sample = sample(for: output, at: now) {
             renderer.enqueue(sample)
+            #if DEBUG
+            submittedSamples += 1
+            trace.emitEvent("PiP sample")
+            #endif
             submitted = key
             needsResubmission = false
         }

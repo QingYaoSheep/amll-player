@@ -1,3 +1,4 @@
+import os
 @preconcurrency import ActivityKit
 import Foundation
 import UIKit
@@ -101,7 +102,15 @@ import UIKit
         backdrop = nil
     }
 
+    #if DEBUG
+    private let trace = OSSignposter(subsystem: "AMLLPlayer", category: "LockScreenLyrics")
+    #endif
+
     private func refresh(_ model: AppModel) {
+        #if DEBUG
+        let interval = trace.beginInterval("Live Activity evaluation")
+        defer { trace.endInterval("Live Activity evaluation", interval) }
+        #endif
         let uptime = ProcessInfo.processInfo.systemUptime
         let frame = model.lyricsPlaybackFrame(at: uptime)
         guard let snapshot = frame.snapshot, let item = snapshot.item, let identity = TrackIdentity(item) else {
@@ -200,7 +209,13 @@ import UIKit
             while !Task.isCancelled, activity?.id == live.id, let content = pending {
                 pending = nil
                 sent = content.state
+                #if DEBUG
+                let update = trace.beginInterval("ActivityKit update", id: trace.makeSignpostID())
+                #endif
                 await live.update(content)
+                #if DEBUG
+                trace.endInterval("ActivityKit update", update)
+                #endif
             }
             writeTask = nil
         }

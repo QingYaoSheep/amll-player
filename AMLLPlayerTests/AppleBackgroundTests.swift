@@ -58,6 +58,16 @@ final class AppleBackgroundTests: XCTestCase {
         }
     }
 
+    func testPaletteRetargetsFromVisibleColors() {
+        let a = ArtworkPalette(rgba: [255, 0, 0, 255])
+        let b = ArtworkPalette(rgba: [0, 255, 0, 255])
+        let c = ArtworkPalette(rgba: [0, 0, 255, 255])
+        let visible = a.mixed(with: b, fraction: 0.25)
+        XCTAssertEqual(visible.primary, SIMD3(0.75, 0.25, 0))
+        XCTAssertEqual(visible.mixed(with: c, fraction: 0), visible)
+        XCTAssertEqual(visible.mixed(with: c, fraction: 1), c)
+    }
+
     func testPaletteIsDeterministicAndRejectsIsolatedGlints() {
         func cover(_ pixel: [UInt8], _ count: Int = 16384) -> [UInt8] {
             Array(repeating: pixel, count: count).flatMap { $0 }

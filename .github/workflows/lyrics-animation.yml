@@ -71,6 +71,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Optional compiler check independent of the Xcode 27 simulator pool.
+  background-compiler:
+    if: github.event_name == 'push' && contains(github.event.head_commit.message, '[background-check]')
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile palette and verify frame state
+        working-directory: AMLLPlayer/Rendering
+        run: |
+          xcodebuild -version
+          cat > "$RUNNER_TEMP/main.swift" <<'SWIFT'
+          import Foundation
+          let red = ArtworkPalette(rgba: [255,0,0,255])
+          let green = ArtworkPalette(rgba: [0,255,0,255])
+          precondition(red.mixed(with: green, fraction: 0.25).primary == SIMD3(0.75,0.25,0))
+          var config = AppleMusicBackgroundConfiguration()
+          var frame = AppleBackgroundFrame()
+          for index in 0...72 {
+              config.usesRefinedColors = index > 0 && index <= 36
+              frame.advance(ms: 1000.0/120, size: CGSize(width: 1366, height: 1024),
+                            settings: config, visible: true, playing: true, reduced: false, bands: nil)
+              if index == 36 { precondition(frame.refinement == 1) }
+          }
+          precondition(frame.refinement == 0)
+          SWIFT
+          xcrun swiftc -swift-version 6 ArtworkPalette.swift AppleMusicBackgroundState.swift "$RUNNER_TEMP/main.swift" -o "$RUNNER_TEMP/probe"
+          "$RUNNER_TEMP/probe"
+          xcrun --sdk iphonesimulator swiftc -swift-version 6 -typecheck -target arm64-apple-ios18.0-simulator -sdk "$(xcrun --sdk iphonesimulator --show-sdk-path)" ArtworkPalette.swift AppleMusicBackgroundState.swift AppleBackgroundRenderer.swift
+      - name: Compile background shader
+        working-directory: AMLLPlayer/Rendering
+        run: |
+          xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
+          xcrun --sdk iphoneos metal -c AppleBackground.metal -o "$RUNNER_TEMP/AppleBackground.air"
+
   regression:
     runs-on: xcode-27
     timeout-minutes: 35

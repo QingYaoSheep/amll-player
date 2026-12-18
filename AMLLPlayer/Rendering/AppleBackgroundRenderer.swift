@@ -128,7 +128,14 @@ struct ArtworkKernel: Decodable {
         blit.generateMipmaps(for: texture)
         blit.endEncoding()
         cmd.commit()
-        previous = artwork
+        // A new song can arrive before the previous crossfade has finished.
+        // Carry the displayed colors forward without retaining a third cover.
+        if let current = artwork, let old = previous {
+            let visible = old.palette.mixed(with: current.palette, fraction: Float(frame.blend))
+            previous = Cover(texture: current.texture, black: current.black, palette: visible)
+        } else {
+            previous = artwork
+        }
         artwork = Cover(texture: texture, black: black, palette: palette)
         frame.blend = previous == nil ? 1 : 0
     }
@@ -208,17 +215,13 @@ struct ArtworkKernel: Decodable {
               let e = encoder(cmd,raw,layers) else { failed = true; return nil }
         let old = previous ?? artwork
         let black = old.black + (artwork.black - old.black) * Float(frame.blend)
-        func color(_ key: KeyPath<ArtworkPalette, SIMD3<Float>>) -> SIMD4<Float> {
-            let start = old.palette[keyPath: key]
-            let end = artwork.palette[keyPath: key]
-            return SIMD4(start + (end - start) * Float(frame.blend), 0)
-        }
+        let colors = old.palette.mixed(with: artwork.palette, fraction: Float(frame.blend))
         let params: [SIMD4<Float>] = [
             [Float(w),Float(h),Float(frame.time/60),Float(frame.blend)],
             [Float(frame.phase),Float(frame.lyric*c.distortion),Float(frame.zoom),Float(frame.refinement)],
             [black,Float(frame.contrast),Float(frame.saturation),wide ? 65 : 41],
             [Float(frame.pulse.x), Float(frame.pulse.y), 0, 0],
-            color(\.primary), color(\.secondary), color(\.accent), color(\.shadow)
+            SIMD4(colors.primary, 0), SIMD4(colors.secondary, 0), SIMD4(colors.accent, 0), SIMD4(colors.shadow, 0)
         ]
         let index = wide ? large : small
         let offset = wide ? 5*41*41+Self.sessionVariant*65*65 : Self.sessionVariant*41*41

@@ -23,7 +23,18 @@ actor ArtworkPaletteCache {
 
 struct ArtworkPalette: Sendable, Equatable {
     typealias Color = SIMD3<Float>
-    let primary, secondary, accent, shadow: Color
+    private(set) var primary, secondary, accent, shadow: Color
+
+    func mixed(with next: ArtworkPalette, fraction: Float) -> ArtworkPalette {
+        if fraction <= 0 { return self }
+        if fraction >= 1 { return next }
+        var value = self
+        value.primary += (next.primary - primary) * fraction
+        value.secondary += (next.secondary - secondary) * fraction
+        value.accent += (next.accent - accent) * fraction
+        value.shadow += (next.shadow - shadow) * fraction
+        return value
+    }
 
     private struct Cluster {
         var weight: Float = 0

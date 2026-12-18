@@ -59,6 +59,11 @@ struct AppleBackgroundSettings: View {
                 .padding(.horizontal,16)
                 ScrollView {
                     VStack(spacing: 24) {
+                        SettingsGroup {
+                            Toggle("启用微调后版本", isOn: values.usesRefinedColors.hapticSelection())
+                                .padding(.horizontal, 18).padding(.vertical, 12)
+                                .accessibilityIdentifier("appleBackgroundRefined")
+                        }
                         SettingsSection("背景流动") {
                             SettingsGroup {
                                 slider("旋转速度",\.rotation,0...3)

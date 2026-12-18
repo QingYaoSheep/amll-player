@@ -11,6 +11,12 @@ struct AppleMusicBackgroundConfiguration: Codable, Equatable, Sendable {
         get { brightnessMultiplier ?? 1 }
         set { brightnessMultiplier = newValue == 1 ? nil : newValue }
     }
+    // Absent in v2 exports. Keep the default encoding unchanged.
+    private var refined: Bool?
+    var usesRefinedColors: Bool {
+        get { refined ?? false }
+        set { refined = newValue ? true : nil }
+    }
     var enabled = true
     var strength = 1.0, low = 1.0, mid = 1.0, high = 1.0
     var period = 4.0, amplitude = 0.0, transition = 1.0
@@ -60,6 +66,30 @@ struct AppleBackgroundFrame {
     var time = 0.0, grid = 0.0, breathing = 0.0
     var phase = 0.5, zoom = 1.0, contrast = 1.0, saturation = 2.0
     var blur = 80.0, blend = 1.0, lyric = 0.0
+    private(set) var refinement = 0.0
+    private(set) var pulse = SIMD2<Double>.zero
+    private var refinementStart = 0.0, refinementGoal = 0.0, refinementElapsed = 300.0
+    private var initialized = false
+
+    private mutating func updateRefinement(_ enabled: Bool, dt: Double) {
+        let goal = enabled ? 1.0 : 0.0
+        if !initialized {
+            refinement = goal
+            refinementGoal = goal
+            initialized = true
+        }
+        if goal != refinementGoal {
+            refinementStart = refinement
+            refinementGoal = goal
+            refinementElapsed = 0
+        }
+        guard refinementElapsed < 300 else { return }
+        refinementElapsed = min(300, refinementElapsed + dt)
+        let t = refinementElapsed / 300
+        refinement = refinementStart + (goal - refinementStart) * t * t * (3 - 2*t)
+        if refinementElapsed >= 300 - 1e-8 { refinementElapsed = 300; refinement = goal }
+    }
+
     private var target = 0.0, origin = 0.0, elapsed = 400.0
     private var gain = 0.0, audioMix = 0.0
     private var previous = SIMD3<Double>.zero
@@ -81,6 +111,7 @@ struct AppleBackgroundFrame {
     mutating func advance(ms: Double, size: CGSize, settings c: AppleMusicBackgroundConfiguration,
                           visible: Bool, playing: Bool, reduced: Bool, bands: SIMD3<Double>?) {
         let dt = ms > 0 ? min(100,ms) : 16.667
+        updateRefinement(c.usesRefinedColors, dt: dt)
         let wide = size.width >= 1.3 * size.height
         let delta = dt * (reduced ? 0.05 : 0.13) * (wide ? 1 : 0.7)
         time += delta * c.rotation
@@ -117,6 +148,7 @@ struct AppleBackgroundFrame {
         let breath = (1-cos(2 * Double.pi * breathing))*0.5*c.amplitude*gain
         let mixed = 0.9*l + 0.1*m
         let intensity = live ? c.strength : 0
+        pulse = SIMD2(l, m) * (intensity * audioMix)
         zoom = (1 + intensity*(audioMix*0.33*mixed*mixed + (1-audioMix)*breath)) * (1+0.25*(1-lyric))
         contrast = c.contrast + intensity*audioMix*l*0.076
         saturation = c.saturation * (2 + (1-lyric)*0.5 + intensity*audioMix*h*0.166)

@@ -152,10 +152,11 @@ struct AppleMusicBackground: UIViewRepresentable {
                     try Task.checkCancellation()
                     let result = await Task.detached(priority: .utility) { ArtworkPixels(data) }.value
                     guard let result else { throw URLError(.cannotDecodeContentData) }
+                    let palette = try await ArtworkPaletteCache.shared.palette(for: result.rgba)
                     guard let self, !Task.isCancelled, current == url else { return }
                     fallbackImage = result.fallback
                     applyFallbackBrightness()
-                    renderer?.install(result.rgba,black: result.black)
+                    renderer?.install(result.rgba, black: result.black, palette: palette)
                     renderer?.frame.resetAudio()
                     if let surface {
                         surface.metal.isHidden = surface.metal.isPaused

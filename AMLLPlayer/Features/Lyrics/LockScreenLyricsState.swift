@@ -188,7 +188,7 @@ enum LockScreenLyricsState {
             + (source.next?.text.utf8.count ?? 0)
             + (source.translation?.utf8.count ?? 0)
             + (source.romanization?.utf8.count ?? 0)
-        if fastByteEstimate <= 2_400 {
+        if fastByteEstimate <= 600 {
             return source
         }
 

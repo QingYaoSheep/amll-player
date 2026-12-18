@@ -11,7 +11,7 @@ struct LockScreenLyricsWidget: Widget {
                 .widgetURL(LockScreenLyricsAttributes.playerURL)
         } dynamicIsland: { context in
             let alignment = context.state.alignment
-            DynamicIsland {
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) { lyricsIcon }
                 DynamicIslandExpandedRegion(.bottom) {
                     VStack(alignment: alignment.horizontalAlignment, spacing: 3) {

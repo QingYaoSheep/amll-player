@@ -7,6 +7,8 @@ struct NativeAppleMusicBackgroundConfiguration: Codable, Equatable, Sendable {
 }
 
 struct NativeAppleBackdropModeProfile: Equatable, Sendable {
+    static let saturationCalibrationOffset = 0.4
+
     let wide: Bool
     let saturation: Double
     let blurTarget: Double
@@ -16,12 +18,12 @@ struct NativeAppleBackdropModeProfile: Equatable, Sendable {
         let wide = width > height
         if wide {
             return behindLyrics
-                ? Self(wide: true, saturation: 2.4, blurTarget: 120, intensity: 1.0)
-                : Self(wide: true, saturation: 2.9, blurTarget: 200, intensity: 0.2)
+                ? Self(wide: true, saturation: 2.4 + saturationCalibrationOffset, blurTarget: 120, intensity: 1.0)
+                : Self(wide: true, saturation: 2.9 + saturationCalibrationOffset, blurTarget: 200, intensity: 0.2)
         } else {
             return behindLyrics
-                ? Self(wide: false, saturation: 2.0, blurTarget: 85, intensity: 1.0)
-                : Self(wide: false, saturation: 2.4, blurTarget: 160, intensity: 0.2)
+                ? Self(wide: false, saturation: 2.0 + saturationCalibrationOffset, blurTarget: 85, intensity: 1.0)
+                : Self(wide: false, saturation: 2.4 + saturationCalibrationOffset, blurTarget: 160, intensity: 0.2)
         }
     }
 }
@@ -31,6 +33,8 @@ struct NativeAppleBackdropModeProfile: Equatable, Sendable {
 struct NativeAppleBackdropFrame: Sendable {
     static let uniformsByteCount = 368
     static let defaultCrossfadeDuration = 0.8
+    static let calibratedBlackScrimAlpha: Float = 0.45
+    static let calibratedWhiteScrimAlpha: Float = 0.07
     static let lightBlackScrimAlpha: Float = 0.35
     static let darkBlackScrimAlpha: Float = 0.5
     static let whiteScrimAlpha: Float = 0.1
@@ -48,7 +52,7 @@ struct NativeAppleBackdropFrame: Sendable {
     private(set) var width: Int16 = 390
     private(set) var height: Int16 = 844
     private(set) var displayScale = 3.0
-    private(set) var saturation: Float = 2.0
+    private(set) var saturation: Float = 2.4
     private(set) var textureTransitionMix: Float = 1.0
     private(set) var warpMix: Float = 0.5
     private(set) var pinchMix: Float = 1.0
@@ -211,8 +215,8 @@ struct NativeAppleBackdropFrame: Sendable {
         writeInt16(width, at: 336)
         writeInt16(height, at: 338)
         writeFloat(saturation, at: 340)
-        writeFloat(Self.whiteScrimAlpha, at: 344)
-        writeFloat(Self.lightBlackScrimAlpha, at: 348)
+        writeFloat(Self.calibratedWhiteScrimAlpha, at: 344)
+        writeFloat(Self.calibratedBlackScrimAlpha, at: 348)
         writeFloat(spectrumPower.x, at: 352)
         writeFloat(spectrumPower.y, at: 356)
         writeFloat(spectrumPower.z, at: 360)

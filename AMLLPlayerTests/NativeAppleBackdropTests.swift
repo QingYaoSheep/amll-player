@@ -6,10 +6,10 @@ import XCTest
 final class NativeAppleBackdropTests: XCTestCase {
     func testModeProfilesAndSigmaMatchReverseEngineeredTable() {
         let cases: [(CGSize, Bool, Double, Double, Double, Double)] = [
-            (CGSize(width: 390, height: 844), true, 2.0, 85, 1.0, 63.75),
-            (CGSize(width: 390, height: 844), false, 2.4, 160, 0.2, 120.0),
-            (CGSize(width: 1366, height: 1024), true, 2.4, 120, 1.0, 90.0),
-            (CGSize(width: 1366, height: 1024), false, 2.9, 200, 0.2, 150.0),
+            (CGSize(width: 390, height: 844), true, 2.4, 85, 1.0, 63.75),
+            (CGSize(width: 390, height: 844), false, 2.8, 160, 0.2, 120.0),
+            (CGSize(width: 1366, height: 1024), true, 2.8, 120, 1.0, 90.0),
+            (CGSize(width: 1366, height: 1024), false, 3.3, 200, 0.2, 150.0),
         ]
         for (size, behindLyrics, expectedSat, expectedBlur, expectedIntensity, expectedSigma) in cases {
             let profile = NativeAppleBackdropModeProfile.resolve(
@@ -74,6 +74,8 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertEqual(normal.blurRadius, 85.0, accuracy: 1e-4)
         XCTAssertEqual(normal.time / 10.0, reduced.time, accuracy: 1e-6)
         XCTAssertEqual(normal.postPinchSigma, 5.25, accuracy: 1e-4)
+        XCTAssertEqual(NativeAppleBackdropFrame.calibratedBlackScrimAlpha, 0.45, accuracy: 1e-6)
+        XCTAssertEqual(NativeAppleBackdropFrame.calibratedWhiteScrimAlpha, 0.07, accuracy: 1e-6)
         XCTAssertEqual(NativeAppleBackdropFrame.lightBlackScrimAlpha, 0.35, accuracy: 1e-6)
         XCTAssertEqual(NativeAppleBackdropFrame.darkBlackScrimAlpha, 0.5, accuracy: 1e-6)
     }
@@ -121,9 +123,9 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertEqual(readFloat(332), 4.0, accuracy: 1e-6)
         XCTAssertEqual(readInt16(336), 390)
         XCTAssertEqual(readInt16(338), 844)
-        XCTAssertEqual(readFloat(340), 2.0, accuracy: 1e-6)
-        XCTAssertEqual(readFloat(344), 0.1, accuracy: 1e-6)
-        XCTAssertEqual(readFloat(348), 0.35, accuracy: 1e-6)
+        XCTAssertEqual(readFloat(340), 2.4, accuracy: 1e-6)
+        XCTAssertEqual(readFloat(344), 0.07, accuracy: 1e-6)
+        XCTAssertEqual(readFloat(348), 0.45, accuracy: 1e-6)
         XCTAssertEqual(readFloat(352), 1.0, accuracy: 1e-6)
         XCTAssertEqual(readFloat(356), 0.5, accuracy: 1e-6)
         XCTAssertEqual(readFloat(360), 0.25, accuracy: 1e-6)
@@ -358,6 +360,61 @@ final class NativeAppleBackdropTests: XCTestCase {
             }
         }
         XCTAssertLessThan(maxStep, 40)
+    }
+
+    @MainActor
+    func testMetalPipelineCalibratedWarmCoverProducesRichSaturation() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(NativeAppleBackdropRenderer())
+        let pixel: [UInt8] = [91, 46, 10, 255]
+        let cover = Array(repeating: pixel, count: 128 * 128).flatMap { $0 }
+        renderer.install(cover)
+
+        let w = 144
+        let h = 288
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.storageMode = .shared
+        desc.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+        renderer.frame.advance(
+            dtSeconds: 1.0 / 60.0,
+            size: CGSize(width: w, height: h),
+            displayScale: 3.0,
+            behindLyrics: true,
+            playing: false,
+            reducedMotion: false,
+            audioReactive: false,
+            bands: nil
+        )
+        let command = try XCTUnwrap(renderer.render(to: target, suppressBlur: false))
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status, .completed)
+
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            target.getBytes(
+                raw.baseAddress!,
+                bytesPerRow: w * 4,
+                from: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0
+            )
+        }
+        let centerOffset = ((h / 2) * w + (w / 2)) * 4
+        let b = Int(bytes[centerOffset])
+        let g = Int(bytes[centerOffset + 1])
+        let r = Int(bytes[centerOffset + 2])
+        let a = Int(bytes[centerOffset + 3])
+        XCTAssertEqual(a, 255)
+        XCTAssertGreaterThan(r, g)
+        XCTAssertGreaterThan(g, b)
+        XCTAssertGreaterThanOrEqual(r, 50)
+        XCTAssertLessThan(b, 40)
+        XCTAssertGreaterThanOrEqual(Double(r - b) / Double(max(1, r)), 0.65)
     }
 
     @MainActor

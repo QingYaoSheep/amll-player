@@ -31,9 +31,11 @@ struct NativeAppleBackdropModeProfile: Equatable, Sendable {
 struct NativeAppleBackdropFrame: Sendable {
     static let uniformsByteCount = 368
     static let defaultCrossfadeDuration = 0.8
+    static let lightBlackScrimAlpha: Float = 0.35
     static let darkBlackScrimAlpha: Float = 0.5
     static let whiteScrimAlpha: Float = 0.1
     static let downsampleFactor: Float = 4.0
+    static let postPinchBlurRadiusPoints: Float = 3.5
 
     var time = 0.0
     var blurRadius = 80.0
@@ -51,6 +53,7 @@ struct NativeAppleBackdropFrame: Sendable {
     private(set) var warpMix: Float = 0.5
     private(set) var pinchMix: Float = 1.0
     private(set) var sigma: Float = 60.0
+    private(set) var postPinchSigma: Float = 5.25
     var spectrumPower = SIMD4<Float>.zero
 
     var zoom: Double {
@@ -160,6 +163,7 @@ struct NativeAppleBackdropFrame: Sendable {
         warpMix = Float((sin(time / 3.5) + 1.0) * 0.5)
         pinchMix = Float(Self.timing(pinch, 0.42, 0.58))
         sigma = Float(blurRadius * safeScale / 4.0)
+        postPinchSigma = Float(Double(Self.postPinchBlurRadiusPoints) * safeScale / 2.0)
     }
 
     /// Encodes exact 368-byte Metal AIR Uniforms layout without relying on Swift struct packing.
@@ -208,7 +212,7 @@ struct NativeAppleBackdropFrame: Sendable {
         writeInt16(height, at: 338)
         writeFloat(saturation, at: 340)
         writeFloat(Self.whiteScrimAlpha, at: 344)
-        writeFloat(Self.darkBlackScrimAlpha, at: 348)
+        writeFloat(Self.lightBlackScrimAlpha, at: 348)
         writeFloat(spectrumPower.x, at: 352)
         writeFloat(spectrumPower.y, at: 356)
         writeFloat(spectrumPower.z, at: 360)

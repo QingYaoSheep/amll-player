@@ -19,9 +19,154 @@ struct NativeAppleBackdropMeshAsset: Decodable, Sendable {
     let wide: [Pair]
     let compact: [Pair]
 
+    static let subdivisionLevel = 2
+
     static func load(from url: URL) throws -> Self {
         let data = try Data(contentsOf: url)
         return try JSONDecoder().decode(Self.self, from: data)
+    }
+
+    static func subdividedGrid(
+        points: [[Float]],
+        side: Int,
+        levels: Int = subdivisionLevel,
+        relaxFolds: Bool = true
+    ) -> (side: Int, points: [SIMD2<Float>])? {
+        let count = (side + 1) * (side + 1)
+        guard side >= 1, points.count == count else { return nil }
+        let n = side + 1
+        var grid: [[SIMD2<Float>]] = []
+        grid.reserveCapacity(n)
+        for y in 0..<n {
+            var row: [SIMD2<Float>] = []
+            row.reserveCapacity(n)
+            for x in 0..<n {
+                let p = points[y * n + x]
+                guard p.count == 2 else { return nil }
+                row.append(SIMD2<Float>(p[0], p[1]))
+            }
+            grid.append(row)
+        }
+
+        let levelCount = max(0, levels)
+        for _ in 0..<levelCount {
+            let h = grid.count
+            let w = grid[0].count
+            let newH = 2 * h - 1
+            let newW = 2 * w - 1
+            var out = Array(repeating: Array(repeating: SIMD2<Float>.zero, count: newW), count: newH)
+
+            var face = Array(repeating: Array(repeating: SIMD2<Float>.zero, count: w - 1), count: h - 1)
+            for y in 0..<(h - 1) {
+                for x in 0..<(w - 1) {
+                    let fp = (grid[y][x] + grid[y][x + 1] + grid[y + 1][x] + grid[y + 1][x + 1]) * 0.25
+                    face[y][x] = fp
+                    out[2 * y + 1][2 * x + 1] = fp
+                }
+            }
+
+            // Horizontal edge points.
+            for y in 0..<h {
+                for x in 0..<(w - 1) {
+                    if y == 0 || y == h - 1 {
+                        out[2 * y][2 * x + 1] = (grid[y][x] + grid[y][x + 1]) * 0.5
+                    } else {
+                        out[2 * y][2 * x + 1] = (grid[y][x] + grid[y][x + 1] + face[y - 1][x] + face[y][x]) * 0.25
+                    }
+                }
+            }
+
+            // Vertical edge points.
+            for y in 0..<(h - 1) {
+                for x in 0..<w {
+                    if x == 0 || x == w - 1 {
+                        out[2 * y + 1][2 * x] = (grid[y][x] + grid[y + 1][x]) * 0.5
+                    } else {
+                        out[2 * y + 1][2 * x] = (grid[y][x] + grid[y + 1][x] + face[y][x - 1] + face[y][x]) * 0.25
+                    }
+                }
+            }
+
+            // Vertex points.
+            for y in 0..<h {
+                for x in 0..<w {
+                    let isTopOrBottom = (y == 0 || y == h - 1)
+                    let isLeftOrRight = (x == 0 || x == w - 1)
+                    if isTopOrBottom && isLeftOrRight {
+                        out[2 * y][2 * x] = grid[y][x]
+                    } else if isTopOrBottom {
+                        out[2 * y][2 * x] = (grid[y][x - 1] + 6.0 * grid[y][x] + grid[y][x + 1]) * 0.125
+                    } else if isLeftOrRight {
+                        out[2 * y][2 * x] = (grid[y - 1][x] + 6.0 * grid[y][x] + grid[y + 1][x]) * 0.125
+                    } else {
+                        let fAvg = (face[y - 1][x - 1] + face[y - 1][x] + face[y][x - 1] + face[y][x]) * 0.25
+                        let rAvg = (grid[y][x - 1] + grid[y][x + 1] + grid[y - 1][x] + grid[y + 1][x] + 4.0 * grid[y][x]) * 0.125
+                        out[2 * y][2 * x] = (fAvg + 2.0 * rAvg + grid[y][x]) * 0.25
+                    }
+                }
+            }
+            grid = out
+        }
+
+        if relaxFolds {
+            let h = grid.count
+            let w = grid[0].count
+            @inline(__always)
+            func cross(_ u: SIMD2<Float>, _ v: SIMD2<Float>) -> Float {
+                u.x * v.y - u.y * v.x
+            }
+            for _ in 0..<16 {
+                var dirty = Array(repeating: Array(repeating: false, count: w), count: h)
+                var hasFold = false
+                for y in 0..<(h - 1) {
+                    for x in 0..<(w - 1) {
+                        let a = grid[y][x]
+                        let b = grid[y][x + 1]
+                        let c = grid[y + 1][x]
+                        let d = grid[y + 1][x + 1]
+                        if cross(b - a, c - a) <= 1e-6 || cross(d - b, c - b) <= 1e-6 {
+                            hasFold = true
+                            for dy in -1...2 {
+                                let ny = y + dy
+                                guard ny >= 0 && ny < h else { continue }
+                                for dx in -1...2 {
+                                    let nx = x + dx
+                                    guard nx >= 0 && nx < w else { continue }
+                                    dirty[ny][nx] = true
+                                }
+                            }
+                        }
+                    }
+                }
+                if !hasFold { break }
+                var next = grid
+                for y in 0..<h {
+                    for x in 0..<w {
+                        guard dirty[y][x] else { continue }
+                        let isTopOrBottom = (y == 0 || y == h - 1)
+                        let isLeftOrRight = (x == 0 || x == w - 1)
+                        if isTopOrBottom && isLeftOrRight { continue }
+                        let avg: SIMD2<Float>
+                        if isTopOrBottom {
+                            avg = (grid[y][x - 1] + grid[y][x + 1]) * 0.5
+                        } else if isLeftOrRight {
+                            avg = (grid[y - 1][x] + grid[y + 1][x]) * 0.5
+                        } else {
+                            avg = (grid[y - 1][x] + grid[y + 1][x] + grid[y][x - 1] + grid[y][x + 1]) * 0.25
+                        }
+                        next[y][x] = grid[y][x] * 0.5 + avg * 0.5
+                    }
+                }
+                grid = next
+            }
+        }
+
+        var flattened: [SIMD2<Float>] = []
+        flattened.reserveCapacity(grid.count * grid[0].count)
+        for row in grid {
+            flattened.append(contentsOf: row)
+        }
+        return (side: grid.count - 1, points: flattened)
     }
 
     static func decodeLUT(from url: URL) -> [UInt8]? {
@@ -74,6 +219,9 @@ final class NativeAppleBackdropRenderer {
     private let rotationPipeline: any MTLRenderPipelineState
     private let pinchBasePipeline: any MTLRenderPipelineState
     private let pinchMeshPipeline: any MTLRenderPipelineState
+    private let pinchOffscreenBasePipeline: any MTLRenderPipelineState
+    private let pinchOffscreenMeshPipeline: any MTLRenderPipelineState
+    private let blitPipeline: any MTLRenderPipelineState
 
     private var artwork: (any MTLTexture)?
     private var previousArtwork: (any MTLTexture)?
@@ -83,6 +231,8 @@ final class NativeAppleBackdropRenderer {
     private let slots = DispatchSemaphore(value: 2)
     private var cachedBlurSigma: Float = -1
     private var cachedBlurKernel: MPSImageGaussianBlur?
+    private var cachedPostBlurSigma: Float = -1
+    private var cachedPostBlurKernel: MPSImageGaussianBlur?
     private(set) var failed = false
     var frame = NativeAppleBackdropFrame()
 
@@ -112,7 +262,7 @@ final class NativeAppleBackdropRenderer {
         guard let blendPipeline = makePipeline(
             vertex: "nativeAppleBackdropIdentityVertex",
             fragment: "nativeAppleBackdropBlendedFragment",
-            format: .rgba8Unorm
+            format: .rgba16Float
         ), let rotationPipeline = makePipeline(
             vertex: "nativeAppleBackdropRotationVertex",
             fragment: "nativeAppleBackdropRotationFragment",
@@ -124,6 +274,18 @@ final class NativeAppleBackdropRenderer {
         ), let pinchMeshPipeline = makePipeline(
             vertex: "nativeAppleBackdropPinchVertex",
             fragment: "nativeAppleBackdropPinchFragment",
+            format: .bgra8Unorm
+        ), let pinchOffscreenBasePipeline = makePipeline(
+            vertex: "nativeAppleBackdropIdentityVertex",
+            fragment: "nativeAppleBackdropPinchFragment",
+            format: .rgba16Float
+        ), let pinchOffscreenMeshPipeline = makePipeline(
+            vertex: "nativeAppleBackdropPinchVertex",
+            fragment: "nativeAppleBackdropPinchFragment",
+            format: .rgba16Float
+        ), let blitPipeline = makePipeline(
+            vertex: "nativeAppleBackdropIdentityVertex",
+            fragment: "nativeAppleBackdropTexturedFragment",
             format: .bgra8Unorm
         ) else {
             return nil
@@ -150,9 +312,11 @@ final class NativeAppleBackdropRenderer {
             )
         }
 
+        let wideSide = 8 << NativeAppleBackdropMeshAsset.subdivisionLevel
+        let compactSide = 5 << NativeAppleBackdropMeshAsset.subdivisionLevel
         guard let quadBuffer = Self.makeQuadBuffer(device: device),
-              let wideIndices = Self.makeGridIndices(device: device, side: 8),
-              let compactIndices = Self.makeGridIndices(device: device, side: 5) else {
+              let wideIndices = Self.makeGridIndices(device: device, side: wideSide),
+              let compactIndices = Self.makeGridIndices(device: device, side: compactSide) else {
             return nil
         }
 
@@ -180,6 +344,9 @@ final class NativeAppleBackdropRenderer {
         self.rotationPipeline = rotationPipeline
         self.pinchBasePipeline = pinchBasePipeline
         self.pinchMeshPipeline = pinchMeshPipeline
+        self.pinchOffscreenBasePipeline = pinchOffscreenBasePipeline
+        self.pinchOffscreenMeshPipeline = pinchOffscreenMeshPipeline
+        self.blitPipeline = blitPipeline
     }
 
     func clear() {
@@ -188,6 +355,8 @@ final class NativeAppleBackdropRenderer {
         pool.removeAll()
         cachedBlurKernel = nil
         cachedBlurSigma = -1
+        cachedPostBlurKernel = nil
+        cachedPostBlurSigma = -1
     }
 
     func install(_ pixels: [UInt8]) {
@@ -273,6 +442,19 @@ final class NativeAppleBackdropRenderer {
         return kernel
     }
 
+    private func postBlurKernel(for sigma: Float) -> MPSImageGaussianBlur? {
+        guard sigma >= 0.5 else { return nil }
+        let quantized = (sigma * 4.0).rounded() / 4.0
+        if quantized == cachedPostBlurSigma, let cachedPostBlurKernel {
+            return cachedPostBlurKernel
+        }
+        let kernel = MPSImageGaussianBlur(device: device, sigma: quantized)
+        kernel.edgeMode = .clamp
+        cachedPostBlurSigma = quantized
+        cachedPostBlurKernel = kernel
+        return kernel
+    }
+
     func draw(_ view: MTKView, suppressBlur: Bool = false) {
         guard let drawable = view.currentDrawable else { return }
         _ = render(to: drawable.texture, suppressBlur: suppressBlur, drawable: drawable)
@@ -295,7 +477,7 @@ final class NativeAppleBackdropRenderer {
         // Pass 1: TextureBlender (only active during 0.8s cover crossfade)
         let sourceTexture: any MTLTexture
         if let previousArtwork, frame.textureTransitionMix < 0.999 {
-            guard let blended = target(width: 128, height: 128, format: .rgba8Unorm, slot: 0),
+            guard let blended = target(width: 128, height: 128, format: .rgba16Float, slot: 0),
                   let encoder = makeEncoder(command: command, texture: blended, pipeline: blendPipeline) else {
                 failed = true
                 return nil
@@ -339,38 +521,82 @@ final class NativeAppleBackdropRenderer {
             finalSource = blurred
         }
 
+        // Pass 3 & 4: PinchRenderer (subdivided mesh warp with optional half-res soft post-blur + blit)
+        let meshBuffer = frame.wide ? wideBuffers[meshVariant] : compactBuffers[meshVariant]
+        let indexBuffer = frame.wide ? wideIndices : compactIndices
+
+        if !suppressBlur, let postKernel = postBlurKernel(for: frame.postPinchSigma) {
+            let pinchW = max(16, (destination.width + 1) / 2)
+            let pinchH = max(16, (destination.height + 1) / 2)
+            guard let pinchRaw = target(width: pinchW, height: pinchH, format: .rgba16Float, slot: 3),
+                  let pinchSoft = target(width: pinchW, height: pinchH, format: .rgba16Float, slot: 4),
+                  let pinchEncoder = makeEncoder(command: command, texture: pinchRaw, pipeline: pinchOffscreenBasePipeline) else {
+                failed = true
+                return nil
+            }
+            pinchEncoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
+            uniforms.withUnsafeBytes { raw in
+                pinchEncoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
+            pinchEncoder.setFragmentTexture(finalSource, index: 0)
+            pinchEncoder.setFragmentTexture(lutTexture, index: 1)
+            pinchEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+
+            pinchEncoder.setRenderPipelineState(pinchOffscreenMeshPipeline)
+            pinchEncoder.setVertexBuffer(meshBuffer, offset: 0, index: 0)
+            uniforms.withUnsafeBytes { raw in
+                pinchEncoder.setVertexBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
+            pinchEncoder.drawIndexedPrimitives(
+                type: .triangle,
+                indexCount: indexBuffer.length / MemoryLayout<UInt16>.stride,
+                indexType: .uint16,
+                indexBuffer: indexBuffer,
+                indexBufferOffset: 0
+            )
+            pinchEncoder.endEncoding()
+
+            postKernel.encode(commandBuffer: command, sourceTexture: pinchRaw, destinationTexture: pinchSoft)
+
+            guard let blitEncoder = makeEncoder(command: command, texture: destination, pipeline: blitPipeline) else {
+                failed = true
+                return nil
+            }
+            blitEncoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
+            blitEncoder.setFragmentTexture(pinchSoft, index: 0)
+            blitEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+            blitEncoder.endEncoding()
+        } else {
+            guard let outEncoder = makeEncoder(command: command, texture: destination, pipeline: pinchBasePipeline) else {
+                failed = true
+                return nil
+            }
+            outEncoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
+            uniforms.withUnsafeBytes { raw in
+                outEncoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
+            outEncoder.setFragmentTexture(finalSource, index: 0)
+            outEncoder.setFragmentTexture(lutTexture, index: 1)
+            outEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
+
+            outEncoder.setRenderPipelineState(pinchMeshPipeline)
+            outEncoder.setVertexBuffer(meshBuffer, offset: 0, index: 0)
+            uniforms.withUnsafeBytes { raw in
+                outEncoder.setVertexBytes(raw.baseAddress!, length: raw.count, index: 1)
+            }
+            outEncoder.drawIndexedPrimitives(
+                type: .triangle,
+                indexCount: indexBuffer.length / MemoryLayout<UInt16>.stride,
+                indexType: .uint16,
+                indexBuffer: indexBuffer,
+                indexBufferOffset: 0
+            )
+            outEncoder.endEncoding()
+        }
+
         if pool.count > used.count {
             pool = pool.filter { used.contains($0.key) }
         }
-
-        // Pass 3: PinchRenderer (base LUT quad eliminates compact[4] edge gaps, then exact original mesh warp)
-        guard let outEncoder = makeEncoder(command: command, texture: destination, pipeline: pinchBasePipeline) else {
-            failed = true
-            return nil
-        }
-        outEncoder.setVertexBuffer(quadBuffer, offset: 0, index: 0)
-        uniforms.withUnsafeBytes { raw in
-            outEncoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
-        }
-        outEncoder.setFragmentTexture(finalSource, index: 0)
-        outEncoder.setFragmentTexture(lutTexture, index: 1)
-        outEncoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
-
-        let meshBuffer = frame.wide ? wideBuffers[meshVariant] : compactBuffers[meshVariant]
-        let indexBuffer = frame.wide ? wideIndices : compactIndices
-        outEncoder.setRenderPipelineState(pinchMeshPipeline)
-        outEncoder.setVertexBuffer(meshBuffer, offset: 0, index: 0)
-        uniforms.withUnsafeBytes { raw in
-            outEncoder.setVertexBytes(raw.baseAddress!, length: raw.count, index: 1)
-        }
-        outEncoder.drawIndexedPrimitives(
-            type: .triangle,
-            indexCount: indexBuffer.length / MemoryLayout<UInt16>.stride,
-            indexType: .uint16,
-            indexBuffer: indexBuffer,
-            indexBufferOffset: 0
-        )
-        outEncoder.endEncoding()
 
         if let drawable { command.present(drawable) }
         command.addCompletedHandler { [weak self, slots] result in
@@ -432,26 +658,37 @@ final class NativeAppleBackdropRenderer {
     }
 
     private static func makeMeshBuffer(device: any MTLDevice, pair: NativeAppleBackdropMeshAsset.Pair) -> (any MTLBuffer)? {
-        let count = (pair.side + 1) * (pair.side + 1)
-        guard pair.from.points.count == count, pair.to.points.count == count else { return nil }
+        guard let fromSub = NativeAppleBackdropMeshAsset.subdividedGrid(
+            points: pair.from.points,
+            side: pair.side,
+            levels: NativeAppleBackdropMeshAsset.subdivisionLevel,
+            relaxFolds: true
+        ), let toSub = NativeAppleBackdropMeshAsset.subdividedGrid(
+            points: pair.to.points,
+            side: pair.side,
+            levels: NativeAppleBackdropMeshAsset.subdivisionLevel,
+            relaxFolds: true
+        ), fromSub.side == toSub.side else {
+            return nil
+        }
+        let subSide = fromSub.side
+        let n = subSide + 1
+        let denom = Float(subSide)
         var vertices: [Float] = []
-        vertices.reserveCapacity(count * 16)
-        let n = pair.side + 1
-        let denom = Float(pair.side)
+        vertices.reserveCapacity(n * n * 16)
         for iy in 0..<n {
             let v = Float(iy) / denom
             for ix in 0..<n {
                 let u = Float(ix) / denom
                 let k = iy * n + ix
-                let fp = pair.from.points[k]
-                let tp = pair.to.points[k]
-                guard fp.count == 2, tp.count == 2 else { return nil }
+                let fp = fromSub.points[k]
+                let tp = toSub.points[k]
                 appendVertex(
                     into: &vertices,
                     px: u, py: v,
                     u: u, v: 1.0 - v,
-                    fx: 2.0 * fp[0] - 1.0, fy: 2.0 * fp[1] - 1.0,
-                    tx: 2.0 * tp[0] - 1.0, ty: 2.0 * tp[1] - 1.0
+                    fx: 2.0 * fp.x - 1.0, fy: 2.0 * fp.y - 1.0,
+                    tx: 2.0 * tp.x - 1.0, ty: 2.0 * tp.y - 1.0
                 )
             }
         }

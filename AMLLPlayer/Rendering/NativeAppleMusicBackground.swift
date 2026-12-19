@@ -1,5 +1,43 @@
+import CoreImage
+import ImageIO
 import MetalKit
 import SwiftUI
+
+private struct NativeAppleArtworkPixels: Sendable {
+    let rgba: [UInt8]
+    let fallback: CGImage
+
+    init?(_ data: Data) {
+        let colorSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 256
+              ] as CFDictionary),
+              let ctx = CGContext(
+                  data: nil,
+                  width: 128,
+                  height: 128,
+                  bitsPerComponent: 8,
+                  bytesPerRow: 512,
+                  space: colorSpace,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ),
+              let bytes = ctx.data else {
+            return nil
+        }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 128))
+        rgba = Array(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: 128 * 512))
+        guard let small = ctx.makeImage() else { return nil }
+        let input = CIImage(cgImage: small)
+        let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 12])
+        fallback = Self.context.createCGImage(blurred, from: input.extent) ?? small
+    }
+
+    private static let context = CIContext(options: [.cacheIntermediates: false])
+}
 
 struct NativeAppleMusicBackground: UIViewRepresentable {
     let url: URL?
@@ -20,6 +58,8 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
     func makeUIView(context: Context) -> AMLLFlowingBackgroundSurface {
         let driver = context.coordinator
         let surface = AMLLFlowingBackgroundSurface(device: driver.renderer?.device)
+        // Unlock Display P3 output exclusively for Native Apple Music Backdrop.
+        (surface.metal.layer as? CAMetalLayer)?.colorspace = nil
         configureComposition(surface)
         surface.metal.preferredFramesPerSecond = preferredFramesPerSecond ?? 60
         driver.surface = surface
@@ -112,7 +152,7 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
                 do {
                     let data = try await ArtworkImageData.load(url)
                     try Task.checkCancellation()
-                    let result = await Task.detached(priority: .utility) { ArtworkPixels(data) }.value
+                    let result = await Task.detached(priority: .utility) { NativeAppleArtworkPixels(data) }.value
                     guard let result else { throw URLError(.cannotDecodeContentData) }
                     guard let self, !Task.isCancelled, current == url else { return }
                     fallbackImage = result.fallback

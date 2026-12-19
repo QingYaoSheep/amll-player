@@ -73,6 +73,8 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertEqual(normal.pinchMix, 1.0, accuracy: 1e-5)
         XCTAssertEqual(normal.blurRadius, 85.0, accuracy: 1e-4)
         XCTAssertEqual(normal.time / 10.0, reduced.time, accuracy: 1e-6)
+        XCTAssertEqual(normal.postPinchSigma, 5.25, accuracy: 1e-4)
+        XCTAssertEqual(NativeAppleBackdropFrame.lightBlackScrimAlpha, 0.35, accuracy: 1e-6)
         XCTAssertEqual(NativeAppleBackdropFrame.darkBlackScrimAlpha, 0.5, accuracy: 1e-6)
     }
 
@@ -121,7 +123,7 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertEqual(readInt16(338), 844)
         XCTAssertEqual(readFloat(340), 2.0, accuracy: 1e-6)
         XCTAssertEqual(readFloat(344), 0.1, accuracy: 1e-6)
-        XCTAssertEqual(readFloat(348), 0.5, accuracy: 1e-6)
+        XCTAssertEqual(readFloat(348), 0.35, accuracy: 1e-6)
         XCTAssertEqual(readFloat(352), 1.0, accuracy: 1e-6)
         XCTAssertEqual(readFloat(356), 0.5, accuracy: 1e-6)
         XCTAssertEqual(readFloat(360), 0.25, accuracy: 1e-6)
@@ -191,6 +193,171 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertEqual(pixel(x: 0, y: 31, z: 0), [0, 254, 0])
         XCTAssertEqual(pixel(x: 0, y: 0, z: 31), [9, 9, 181])
         XCTAssertEqual(pixel(x: 31, y: 31, z: 31), [255, 255, 255])
+    }
+
+    func testCatmullClarkSubdivisionAndFoldRelaxationEliminatePortraitFolds() throws {
+        let meshURL = try XCTUnwrap(Bundle.main.url(forResource: "AppleMusicNativeMeshes", withExtension: "json"))
+        let asset = try NativeAppleBackdropMeshAsset.load(from: meshURL)
+
+        func assertCornersPreserved(raw: [[Float]], side: Int, sub: (side: Int, points: [SIMD2<Float>])) {
+            let nRaw = side + 1
+            let nSub = sub.side + 1
+            let corners = [
+                (0, 0),
+                (side, 0),
+                (0, side),
+                (side, side),
+            ]
+            for (cx, cy) in corners {
+                let rawPt = raw[cy * nRaw + cx]
+                let subX = cx == 0 ? 0 : sub.side
+                let subY = cy == 0 ? 0 : sub.side
+                let subPt = sub.points[subY * nSub + subX]
+                XCTAssertEqual(subPt.x, rawPt[0], accuracy: 1e-5)
+                XCTAssertEqual(subPt.y, rawPt[1], accuracy: 1e-5)
+            }
+        }
+
+        func invertedCount(from: [SIMD2<Float>], to: [SIMD2<Float>], side: Int, warpMix: Float) -> Int {
+            let n = side + 1
+            @inline(__always)
+            func pos(_ x: Int, _ y: Int) -> SIMD2<Float> {
+                let k = y * n + x
+                return from[k] * (1.0 - warpMix) + to[k] * warpMix
+            }
+            @inline(__always)
+            func cross(_ u: SIMD2<Float>, _ v: SIMD2<Float>) -> Float {
+                u.x * v.y - u.y * v.x
+            }
+            var count = 0
+            for y in 0..<side {
+                for x in 0..<side {
+                    let a = pos(x, y)
+                    let b = pos(x + 1, y)
+                    let c = pos(x, y + 1)
+                    let d = pos(x + 1, y + 1)
+                    if cross(b - a, c - a) < 0 { count += 1 }
+                    if cross(d - b, c - b) < 0 { count += 1 }
+                }
+            }
+            return count
+        }
+
+        for pair in asset.compact {
+            let fromSub = try XCTUnwrap(NativeAppleBackdropMeshAsset.subdividedGrid(
+                points: pair.from.points,
+                side: pair.side,
+                levels: 2,
+                relaxFolds: true
+            ))
+            let toSub = try XCTUnwrap(NativeAppleBackdropMeshAsset.subdividedGrid(
+                points: pair.to.points,
+                side: pair.side,
+                levels: 2,
+                relaxFolds: true
+            ))
+            XCTAssertEqual(fromSub.side, 20)
+            XCTAssertEqual(fromSub.points.count, 441)
+            XCTAssertEqual(toSub.side, 20)
+            XCTAssertEqual(toSub.points.count, 441)
+            assertCornersPreserved(raw: pair.from.points, side: pair.side, sub: fromSub)
+            assertCornersPreserved(raw: pair.to.points, side: pair.side, sub: toSub)
+            for w in [Float(0.0), 0.25, 0.5, 0.75, 1.0] {
+                XCTAssertEqual(invertedCount(from: fromSub.points, to: toSub.points, side: fromSub.side, warpMix: w), 0)
+            }
+        }
+
+        for pair in asset.wide {
+            let fromSub = try XCTUnwrap(NativeAppleBackdropMeshAsset.subdividedGrid(
+                points: pair.from.points,
+                side: pair.side,
+                levels: 2,
+                relaxFolds: true
+            ))
+            let toSub = try XCTUnwrap(NativeAppleBackdropMeshAsset.subdividedGrid(
+                points: pair.to.points,
+                side: pair.side,
+                levels: 2,
+                relaxFolds: true
+            ))
+            XCTAssertEqual(fromSub.side, 32)
+            XCTAssertEqual(fromSub.points.count, 1089)
+            XCTAssertEqual(toSub.side, 32)
+            XCTAssertEqual(toSub.points.count, 1089)
+            assertCornersPreserved(raw: pair.from.points, side: pair.side, sub: fromSub)
+            assertCornersPreserved(raw: pair.to.points, side: pair.side, sub: toSub)
+        }
+    }
+
+    @MainActor
+    func testMetalPipelineSoftPostBlurAndLightScrimOutput() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(NativeAppleBackdropRenderer())
+        let topPixel: [UInt8] = [40, 80, 140, 255]
+        let bottomPixel: [UInt8] = [210, 180, 150, 255]
+        var cover: [UInt8] = []
+        cover.reserveCapacity(128 * 128 * 4)
+        for y in 0..<128 {
+            let px = y < 64 ? topPixel : bottomPixel
+            for _ in 0..<128 {
+                cover.append(contentsOf: px)
+            }
+        }
+        renderer.install(cover)
+
+        let w = 144
+        let h = 288
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.storageMode = .shared
+        desc.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+        renderer.frame.advance(
+            dtSeconds: 1.0 / 60.0,
+            size: CGSize(width: w, height: h),
+            displayScale: 3.0,
+            behindLyrics: true,
+            playing: true,
+            reducedMotion: false,
+            audioReactive: false,
+            bands: nil
+        )
+        let command = try XCTUnwrap(renderer.render(to: target, suppressBlur: false))
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status, .completed)
+
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            target.getBytes(
+                raw.baseAddress!,
+                bytesPerRow: w * 4,
+                from: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0
+            )
+        }
+        for i in [0, w - 1, w * (h - 1), w * h - 1, (h / 2) * w + (w / 2)] {
+            let sum = Int(bytes[i * 4]) + Int(bytes[i * 4 + 1]) + Int(bytes[i * 4 + 2])
+            XCTAssertGreaterThan(sum, 30)
+            XCTAssertEqual(bytes[i * 4 + 3], 255)
+        }
+        var maxStep = 0
+        for y in 8..<(h - 8) {
+            for x in 8..<(w - 8) {
+                let idx = (y * w + x) * 4
+                let rightIdx = (y * w + x + 1) * 4
+                let downIdx = ((y + 1) * w + x) * 4
+                for c in 0..<3 {
+                    let dx = abs(Int(bytes[rightIdx + c]) - Int(bytes[idx + c]))
+                    let dy = abs(Int(bytes[downIdx + c]) - Int(bytes[idx + c]))
+                    maxStep = max(maxStep, max(dx, dy))
+                }
+            }
+        }
+        XCTAssertLessThan(maxStep, 40)
     }
 
     @MainActor

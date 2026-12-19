@@ -19,6 +19,7 @@ private struct CatalogDetailContent: View {
     let spotifyID: String
     let scope: MusicResourceScope
     @Bindable var state: MusicCatalogDetailState
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorScheme) private var colorScheme
@@ -29,31 +30,80 @@ private struct CatalogDetailContent: View {
     @State private var heroTheme: MusicArtworkTheme = .defaultTheme
 
     var body: some View {
-        Group {
-            if kind == .artist, let detail = state.value {
-                ArtistHeroDetailView(
-                    model: model,
-                    store: store,
-                    detail: detail,
-                    scope: scope,
-                    theme: heroTheme,
-                    width: width,
-                    onFailure: { failure = $0 }
-                ) {
-                    if let query = detail.children {
-                        CatalogDetailChildren(model: model, store: store, query: query, state: store.page(query), parent: detail.item)
+        ZStack(alignment: .top) {
+            Group {
+                if kind == .artist, let detail = state.value {
+                    ArtistHeroDetailView(
+                        model: model,
+                        store: store,
+                        detail: detail,
+                        scope: scope,
+                        theme: heroTheme,
+                        width: width,
+                        onFailure: { failure = $0 }
+                    ) {
+                        if let query = detail.children {
+                            CatalogDetailChildren(model: model, store: store, query: query, state: store.page(query), parent: detail.item)
+                        }
                     }
-                }
-                .refreshable {
-                    await load(force: true)
-                    if let query = state.value?.children {
-                        await store.page(query).load(query: query, provider: store.provider, force: true)
+                    .refreshable {
+                        await load(force: true)
+                        if let query = state.value?.children {
+                            await store.page(query).load(query: query, provider: store.provider, force: true)
+                        }
                     }
+                } else {
+                    collectionDetailScrollView
                 }
-            } else {
-                collectionDetailScrollView
             }
+
+            // Borderless floating Liquid Glass top navigation controls (zero SwiftUI nav bar).
+            HStack(spacing: 12) {
+                Button {
+                    AppHaptics.shared.play(.selection)
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                .musicLiquidGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("返回")
+                .accessibilityIdentifier("catalogDetailBack")
+
+                Spacer(minLength: 8)
+
+                if let detail = state.value {
+                    Menu {
+                        if let url = detail.item.externalURL { ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") } }
+                        CatalogExternalLink(item: detail.item)
+                        if detail.item.service == .netease {
+                            NetEaseItemActions(model: model, item: detail.item,
+                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
+                        } else if detail.item.service == .appleMusic {
+                            AppleMusicItemActions(model: model, item: detail.item,
+                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
+                        }
+                        if detail.item.editablePlaylist { Button("编辑歌单", systemImage: "pencil") { editingPlaylist = detail.item } }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .musicLiquidGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("更多操作")
+                    .accessibilityIdentifier("catalogDetailActions")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
         }
+        .background { MusicInteractivePopEnabler() }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { measured in
             if measured > 0 { width = measured }
         }
@@ -66,29 +116,9 @@ private struct CatalogDetailContent: View {
                 heroTheme = extracted
             }
         }
-        .navigationTitle(state.value?.item.name ?? kind.title)
-        .navigationBarTitleDisplayMode(.inline)
+        .musicBorderlessNavigation()
         .accessibilityIdentifier("catalogDetail")
         .animation(reduceMotion ? nil : MusicProductMotion.change, value: state.value == nil)
-        .toolbar {
-            if let detail = state.value {
-                ToolbarItem(placement: .primaryAction) {
-                    Menu {
-                        if let url = detail.item.externalURL { ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") } }
-                        CatalogExternalLink(item: detail.item)
-                        if detail.item.service == .netease {
-                            NetEaseItemActions(model: model, item: detail.item,
-                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
-                        } else if detail.item.service == .appleMusic {
-                            AppleMusicItemActions(model: model, item: detail.item,
-                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
-                        }
-                        if detail.item.editablePlaylist { Button("编辑歌单", systemImage: "pencil") { editingPlaylist = detail.item } }
-                    } label: { Label("更多操作", systemImage: "ellipsis") }
-                        .accessibilityIdentifier("catalogDetailActions")
-                }
-            }
-        }
         .sheet(item: $editingPlaylist) { item in
             if item.service == .netease { NetEasePlaylistEditor(model: model, playlist: item) }
             else { AppleMusicPlaylistEditor(model: model, playlist: item) }
@@ -158,12 +188,16 @@ private struct CatalogDetailContent: View {
                     }
                 }
             }
-            .padding(20)
+            .padding(.horizontal, 20)
+            .padding(.top, 60)
+            .padding(.bottom, 28)
             .frame(maxWidth: MusicCatalogLayout.maximumWidth)
             .frame(maxWidth: .infinity)
         }
+        .scrollIndicators(.hidden)
+        .musicHideTopScrollEdge()
         .background {
-            MusicAmbientCanvas(theme: heroTheme, height: 520, intensity: 1.0)
+            MusicAmbientCanvas(theme: heroTheme, height: 640, intensity: 1.0)
         }
         .refreshable {
             await load(force: true)
@@ -220,6 +254,7 @@ private struct CatalogDetailContent: View {
                 .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
+                .accessibilityIdentifier("catalogDetailTitle")
 
             if kind != .artist, let artist = detail.item.artists.first {
                 NavigationLink(artist.name, value: related(.artist, artist.id))

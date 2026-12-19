@@ -47,7 +47,7 @@ struct ArtistHeroDetailView<Children: View>: View {
         let meltColor = colorScheme == .dark ? heroFloor : theme.bottomBleedColor(for: .dark)
 
         ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: theme, height: max(620, baseHeroHeight + 240), intensity: 1.0)
+            MusicAmbientCanvas(theme: theme, height: max(700, baseHeroHeight + 300), intensity: 1.0)
 
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 28) {
@@ -89,6 +89,8 @@ struct ArtistHeroDetailView<Children: View>: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .musicHideTopScrollEdge()
+            .contentMargins(.top, 0, for: .scrollContent)
             .onScrollGeometryChange(for: CGFloat.self) { geometry in
                 geometry.contentOffset.y + geometry.contentInsets.top
             } action: { _, next in
@@ -96,13 +98,13 @@ struct ArtistHeroDetailView<Children: View>: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            // Floating compact Liquid Glass header that materializes once the hero scrolls past.
+            // Floating compact Liquid Glass header centered between the borderless back & more buttons.
             if compactHeaderOpacity > 0.02 {
                 floatingCompactHeader(accentGlow: accentGlow)
                     .opacity(compactHeaderOpacity)
                     .offset(y: reduceMotion ? 0 : (1.0 - compactHeaderOpacity) * -10)
                     .allowsHitTesting(compactHeaderOpacity > 0.5)
-                    .padding(.horizontal, 20)
+                    .padding(.horizontal, 74)
                     .padding(.top, 8)
             }
         }
@@ -128,32 +130,33 @@ struct ArtistHeroDetailView<Children: View>: View {
         let totalHeight = baseHeroHeight + stretch
 
         return ZStack(alignment: .bottomLeading) {
-            // Stretchy full-bleed portrait with seamless progressive bottom blur & sampled color melt.
+            // Stretchy full-bleed portrait dissolving smoothly to clear alpha directly onto `MusicAmbientCanvas`.
             SeamlessArtworkBleed(
                 image: loadedHeroURL == heroURL ? heroImage : nil,
                 placeholderSymbol: "person.fill",
                 theme: theme,
-                bleedColor: colorScheme == .dark ? heroFloor : meltColor,
+                bleedColor: .clear,
                 blurStart: 0.42,
-                blurRadius: 30,
-                alignment: .top
+                blurRadius: 34,
+                alignment: .top,
+                dissolvesToClear: true
             )
             .frame(width: width, height: totalHeight)
             .offset(y: -stretch + parallax)
             .clipped()
 
-            // Seamless atmospheric wash connecting bottom of hero into page canvas.
+            // Soft vignette behind display text that fades to clear at BOTH top and bottom (zero seam).
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: (colorScheme == .dark ? heroFloor : meltColor).opacity(0.32), location: 0.45),
-                    .init(color: (colorScheme == .dark ? heroFloor : meltColor).opacity(0.86), location: 0.85),
-                    .init(color: colorScheme == .dark ? heroFloor : meltColor, location: 1.0),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.28), location: 0.42),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.16), location: 0.72),
+                    .init(color: .clear, location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 220)
+            .frame(height: 260)
             .allowsHitTesting(false)
 
             // Display title, genre pills & floating Liquid Glass action controls.
@@ -177,6 +180,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                     alignment: isWide ? .leading : .center,
                     foreground: .white
                 )
+                .accessibilityIdentifier("catalogDetailTitle")
 
                 if !detail.genres.isEmpty {
                     ScrollView(.horizontal) {
@@ -193,6 +197,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                         }
                     }
                     .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
                     .frame(maxWidth: isWide ? nil : .infinity, alignment: isWide ? .leading : .center)
                 }
 
@@ -200,24 +205,11 @@ struct ArtistHeroDetailView<Children: View>: View {
                     .padding(.top, 2)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 26)
+            .padding(.bottom, 30)
             .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: isWide ? .leading : .center)
             .frame(maxWidth: .infinity, alignment: isWide ? .leading : .center)
         }
         .frame(width: width, height: baseHeroHeight, alignment: .bottom)
-        .overlay(alignment: .bottom) {
-            // Subtle feather fading light-mode hero floor into the light page canvas underneath.
-            if colorScheme == .light {
-                LinearGradient(
-                    colors: [meltColor.opacity(0.0), heroFloor.opacity(0.25)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 18)
-                .offset(y: 18)
-                .allowsHitTesting(false)
-            }
-        }
     }
 
     private func heroActions(accentGlow: Color) -> some View {
@@ -412,6 +404,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                 .scrollTargetLayout()
             }
             .scrollIndicators(.hidden)
+            .scrollClipDisabled()
         }
     }
 
@@ -488,6 +481,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                 }
             }
             .scrollIndicators(.hidden)
+            .scrollClipDisabled()
         }
     }
 }

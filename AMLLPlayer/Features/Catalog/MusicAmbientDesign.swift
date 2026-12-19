@@ -71,9 +71,9 @@ struct MusicArtworkTheme: Sendable, Equatable {
             let midRight = Self.color(Self.adaptDark(Self.mix(accent, shadow, 0.45), minL: 0.12, maxL: 0.30))
 
             let darkFloor = RGB(0.03, 0.03, 0.04)
-            let botLeft = Self.color(Self.mix(Self.adaptDark(bottomEdge, minL: 0.08, maxL: 0.22), darkFloor, 0.65))
-            let botCenter = Self.color(Self.mix(Self.adaptDark(bottomEdge, minL: 0.07, maxL: 0.20), darkFloor, 0.72))
-            let botRight = Self.color(Self.mix(Self.adaptDark(shadow, minL: 0.06, maxL: 0.18), darkFloor, 0.74))
+            let botLeft = Self.color(darkFloor)
+            let botCenter = Self.color(darkFloor)
+            let botRight = Self.color(darkFloor)
             return [topLeft, topCenter, topRight, midLeft, midCenter, midRight, botLeft, botCenter, botRight]
         } else {
             let white = RGB(0.99, 0.99, 1.0)
@@ -85,9 +85,9 @@ struct MusicArtworkTheme: Sendable, Equatable {
             let midCenter = Self.color(Self.adaptLight(Self.mix(primary, bottomEdge, 0.4), whiteMix: 0.85))
             let midRight = Self.color(Self.adaptLight(accent, whiteMix: 0.88))
 
-            let botLeft = Self.color(Self.mix(bottomEdge, white, 0.93))
-            let botCenter = Self.color(Self.mix(bottomEdge, white, 0.96))
-            let botRight = Self.color(white)
+            let botLeft = Color(uiColor: .systemBackground)
+            let botCenter = Color(uiColor: .systemBackground)
+            let botRight = Color(uiColor: .systemBackground)
             return [topLeft, topCenter, topRight, midLeft, midCenter, midRight, botLeft, botCenter, botRight]
         }
     }
@@ -232,7 +232,7 @@ final class MusicArtworkThemeCache {
 /// Adaptive full-bleed `MeshGradient` ambient aurora canvas that seamlessly fades into system background.
 struct MusicAmbientCanvas: View {
     let theme: MusicArtworkTheme
-    var height: CGFloat = 520
+    var height: CGFloat = 620
     var intensity: Double = 1.0
     var animated = false
 
@@ -242,7 +242,7 @@ struct MusicAmbientCanvas: View {
 
     private static let restingPoints: [SIMD2<Float>] = [
         SIMD2(0.0, 0.0), SIMD2(0.5, 0.0), SIMD2(1.0, 0.0),
-        SIMD2(0.0, 0.48), SIMD2(0.52, 0.44), SIMD2(1.0, 0.52),
+        SIMD2(0.0, 0.44), SIMD2(0.52, 0.40), SIMD2(1.0, 0.48),
         SIMD2(0.0, 1.0), SIMD2(0.5, 1.0), SIMD2(1.0, 1.0),
     ]
 
@@ -252,14 +252,15 @@ struct MusicAmbientCanvas: View {
 
             if reduceTransparency {
                 LinearGradient(
-                    colors: [
-                        theme.accentGlow(for: colorScheme).opacity(colorScheme == .dark ? 0.20 * intensity : 0.10 * intensity),
-                        .clear,
+                    stops: [
+                        .init(color: theme.accentGlow(for: colorScheme).opacity(colorScheme == .dark ? 0.20 * intensity : 0.10 * intensity), location: 0.0),
+                        .init(color: theme.accentGlow(for: colorScheme).opacity(colorScheme == .dark ? 0.06 * intensity : 0.03 * intensity), location: 0.55),
+                        .init(color: .clear, location: 1.0),
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
-                .frame(height: height)
+                .frame(height: max(620, height))
                 .ignoresSafeArea(edges: .top)
             } else {
                 MeshGradient(
@@ -274,15 +275,19 @@ struct MusicAmbientCanvas: View {
                     LinearGradient(
                         stops: [
                             .init(color: .white, location: 0.0),
-                            .init(color: .white.opacity(0.95), location: 0.42),
-                            .init(color: .white.opacity(0.52), location: 0.72),
+                            .init(color: .white.opacity(0.96), location: 0.24),
+                            .init(color: .white.opacity(0.76), location: 0.44),
+                            .init(color: .white.opacity(0.44), location: 0.62),
+                            .init(color: .white.opacity(0.18), location: 0.78),
+                            .init(color: .white.opacity(0.05), location: 0.90),
+                            .init(color: .white.opacity(0.01), location: 0.96),
                             .init(color: .clear, location: 1.0),
                         ],
                         startPoint: .top,
                         endPoint: .bottom
                     )
                 }
-                .frame(height: height)
+                .frame(height: max(620, height))
                 .ignoresSafeArea(edges: .top)
             }
         }
@@ -300,7 +305,7 @@ struct MusicAmbientCanvas: View {
 }
 
 /// Melts the lower portion of an album cover or artist portrait into a progressive blur + sampled bleed color,
-/// completely eliminating any hard bottom cutoff line.
+/// or dissolves smoothly to clear alpha (`dissolvesToClear`) so full-bleed hero portraits merge seamlessly with zero boundary.
 struct SeamlessArtworkBleed: View {
     let image: UIImage?
     var placeholderSymbol: String = "music.note"
@@ -310,53 +315,117 @@ struct SeamlessArtworkBleed: View {
     var blurRadius: CGFloat = 26
     var parallaxOffsetX: CGFloat = 0
     var alignment: Alignment = .center
+    var dissolvesToClear: Bool = false
 
     var body: some View {
         GeometryReader { geometry in
             let size = geometry.size
             let oversizeW = size.width + abs(parallaxOffsetX) * 2 + 24
             ZStack {
-                LinearGradient(
-                    colors: [
-                        theme.accentGlow(for: .dark).opacity(0.85),
-                        bleedColor,
-                    ],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+                if !dissolvesToClear {
+                    LinearGradient(
+                        colors: [
+                            theme.accentGlow(for: .dark).opacity(0.85),
+                            bleedColor,
+                        ],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    )
+                } else if image == nil {
+                    LinearGradient(
+                        stops: [
+                            .init(color: theme.accentGlow(for: .dark).opacity(0.55), location: 0.0),
+                            .init(color: theme.accentGlow(for: .dark).opacity(0.20), location: 0.6),
+                            .init(color: .clear, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
 
                 if let image {
-                    // Layer 1: Crisp hero artwork.
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: oversizeW, height: size.height, alignment: alignment)
-                        .offset(x: parallaxOffsetX)
-                        .clipped()
+                    if dissolvesToClear {
+                        // Layer 1: Crisp portrait fading cleanly to clear alpha before reaching hero bottom.
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: oversizeW, height: size.height, alignment: alignment)
+                            .offset(x: parallaxOffsetX)
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .white, location: 0.0),
+                                        .init(color: .white, location: 0.38),
+                                        .init(color: .white.opacity(0.78), location: 0.54),
+                                        .init(color: .white.opacity(0.24), location: 0.70),
+                                        .init(color: .clear, location: 0.84),
+                                        .init(color: .clear, location: 1.0),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
 
-                    // Layer 2: Progressive blurred lower melt layer.
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: oversizeW * 1.08, height: size.height * 1.06, alignment: alignment)
-                        .offset(x: parallaxOffsetX)
-                        .saturation(1.22)
-                        .blur(radius: blurRadius, opaque: false)
-                        .mask {
-                            LinearGradient(
-                                stops: [
-                                    .init(color: .clear, location: 0.0),
-                                    .init(color: .clear, location: max(0.0, blurStart - 0.06)),
-                                    .init(color: .white.opacity(0.45), location: min(0.95, blurStart + 0.16)),
-                                    .init(color: .white.opacity(0.92), location: min(0.98, blurStart + 0.34)),
-                                    .init(color: .white, location: 1.0),
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        }
-                        .frame(width: size.width, height: size.height)
-                        .clipped()
+                        // Layer 2: Bell-curved blurred & saturated echo dissolving gently to transparent at bottom.
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: oversizeW * 1.12, height: size.height * 1.10, alignment: alignment)
+                            .offset(x: parallaxOffsetX)
+                            .saturation(1.25)
+                            .blur(radius: max(blurRadius, 34), opaque: false)
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .clear, location: 0.24),
+                                        .init(color: .white.opacity(0.55), location: 0.44),
+                                        .init(color: .white.opacity(0.95), location: 0.60),
+                                        .init(color: .white.opacity(0.58), location: 0.78),
+                                        .init(color: .white.opacity(0.16), location: 0.91),
+                                        .init(color: .clear, location: 1.0),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
+                    } else {
+                        // Layer 1: Crisp hero artwork.
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: oversizeW, height: size.height, alignment: alignment)
+                            .offset(x: parallaxOffsetX)
+                            .clipped()
+
+                        // Layer 2: Progressive blurred lower melt layer.
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: oversizeW * 1.08, height: size.height * 1.06, alignment: alignment)
+                            .offset(x: parallaxOffsetX)
+                            .saturation(1.22)
+                            .blur(radius: blurRadius, opaque: false)
+                            .mask {
+                                LinearGradient(
+                                    stops: [
+                                        .init(color: .clear, location: 0.0),
+                                        .init(color: .clear, location: max(0.0, blurStart - 0.06)),
+                                        .init(color: .white.opacity(0.45), location: min(0.95, blurStart + 0.16)),
+                                        .init(color: .white.opacity(0.92), location: min(0.98, blurStart + 0.34)),
+                                        .init(color: .white, location: 1.0),
+                                    ],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                            }
+                            .frame(width: size.width, height: size.height)
+                            .clipped()
+                    }
                 } else {
                     Image(systemName: placeholderSymbol)
                         .font(.system(size: 72, weight: .light))
@@ -365,18 +434,20 @@ struct SeamlessArtworkBleed: View {
                         .padding(.top, max(24, size.height * 0.18))
                 }
 
-                // Layer 3: Sampled bottom-edge color seamless bleed into the surface beneath.
-                LinearGradient(
-                    stops: [
-                        .init(color: .clear, location: 0.0),
-                        .init(color: .clear, location: max(0.0, blurStart)),
-                        .init(color: bleedColor.opacity(0.34), location: min(0.95, blurStart + 0.22)),
-                        .init(color: bleedColor.opacity(0.76), location: min(0.98, blurStart + 0.42)),
-                        .init(color: bleedColor, location: 1.0),
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
+                // Layer 3: Sampled bottom-edge color melt (omitted when dissolving straight onto ambient canvas).
+                if !dissolvesToClear {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0.0),
+                            .init(color: .clear, location: max(0.0, blurStart)),
+                            .init(color: bleedColor.opacity(0.34), location: min(0.95, blurStart + 0.22)),
+                            .init(color: bleedColor.opacity(0.76), location: min(0.98, blurStart + 0.42)),
+                            .init(color: bleedColor, location: 1.0),
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
             }
             .frame(width: size.width, height: size.height)
             .clipped()
@@ -472,6 +543,146 @@ struct MusicScrollBlurRevealModifier: ViewModifier {
 extension View {
     func musicScrollBlurReveal() -> some View {
         modifier(MusicScrollBlurRevealModifier())
+    }
+
+    /// Suppresses iOS 26/27 automatic frosted scroll-edge pocket bars at the top of borderless pages.
+    @ViewBuilder
+    func musicHideTopScrollEdge() -> some View {
+        if #available(iOS 26.0, *) {
+            scrollEdgeEffectHidden(true, for: .top)
+        } else {
+            self
+        }
+    }
+
+    /// Removes SwiftUI's built-in navigation bar chrome for fully custom borderless floating headers.
+    func musicBorderlessNavigation() -> some View {
+        toolbar(.hidden, for: .navigationBar)
+            .navigationBarBackButtonHidden(true)
+            .toolbarTitleDisplayMode(.inline)
+    }
+}
+
+/// Re-enables UIKit's native interactive edge-swipe-back gesture when SwiftUI hides the navigation bar.
+struct MusicInteractivePopEnabler: UIViewControllerRepresentable {
+    func makeUIViewController(context _: Context) -> PopEnablerController {
+        PopEnablerController()
+    }
+
+    func updateUIViewController(_ uiViewController: PopEnablerController, context _: Context) {
+        uiViewController.enablePopGesture()
+    }
+
+    @MainActor
+    final class PopEnablerController: UIViewController {
+        override func didMove(toParent parent: UIViewController?) {
+            super.didMove(toParent: parent)
+            enablePopGesture()
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            enablePopGesture()
+        }
+
+        func enablePopGesture() {
+            guard let nav = navigationController else { return }
+            nav.interactivePopGestureRecognizer?.isEnabled = true
+            nav.interactivePopGestureRecognizer?.delegate = nil
+        }
+    }
+}
+
+/// Native `UISearchTextField` embedded cleanly inside a borderless Liquid Glass capsule without any SwiftUI nav bar.
+/// Preserves native `XCUIElement.ElementType.searchField` accessibility for UI tests.
+struct MusicLiquidGlassSearchField: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var isFocused: Bool
+    var prompt: String
+    var onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(self)
+    }
+
+    func makeUIView(context: Context) -> UISearchTextField {
+        let field = UISearchTextField(frame: .zero)
+        field.delegate = context.coordinator
+        field.placeholder = prompt
+        field.borderStyle = .none
+        field.backgroundColor = .clear
+        field.background = nil
+        field.clearButtonMode = .whileEditing
+        field.returnKeyType = .search
+        field.autocorrectionType = .no
+        field.autocapitalizationType = .none
+        field.leftView = nil
+        field.leftViewMode = .never
+        field.font = UIFont.preferredFont(forTextStyle: .body)
+        field.adjustsFontForContentSizeCategory = true
+        field.textColor = .label
+        field.tintColor = UIColor(named: "MusicAccent") ?? .systemPink
+        field.addTarget(context.coordinator, action: #selector(Coordinator.textDidChange(_:)), for: .editingChanged)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        return field
+    }
+
+    func updateUIView(_ field: UISearchTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.text != text {
+            field.text = text
+        }
+        if field.placeholder != prompt {
+            field.placeholder = prompt
+        }
+        if isFocused, !field.isFirstResponder {
+            Task { @MainActor [weak field] in
+                if let field, field.window != nil, !field.isFirstResponder {
+                    field.becomeFirstResponder()
+                }
+            }
+        } else if !isFocused, field.isFirstResponder {
+            Task { @MainActor [weak field] in
+                if let field, field.isFirstResponder {
+                    field.resignFirstResponder()
+                }
+            }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, UITextFieldDelegate {
+        var parent: MusicLiquidGlassSearchField
+
+        init(_ parent: MusicLiquidGlassSearchField) {
+            self.parent = parent
+        }
+
+        @objc func textDidChange(_ sender: UITextField) {
+            let next = sender.text ?? ""
+            if parent.text != next {
+                parent.text = next
+            }
+        }
+
+        func textFieldDidBeginEditing(_: UITextField) {
+            if !parent.isFocused {
+                parent.isFocused = true
+            }
+        }
+
+        func textFieldDidEndEditing(_: UITextField) {
+            if parent.isFocused {
+                parent.isFocused = false
+            }
+        }
+
+        func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+            parent.onSubmit()
+            textField.resignFirstResponder()
+            return true
+        }
     }
 }
 

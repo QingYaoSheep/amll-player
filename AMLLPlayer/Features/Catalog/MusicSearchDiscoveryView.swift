@@ -230,6 +230,7 @@ struct MusicSearchDiscoveryLanding: View {
                             }
                         }
                         .scrollIndicators(.hidden)
+                        .scrollClipDisabled()
                     }
                     .musicScrollBlurReveal()
                 }
@@ -262,6 +263,7 @@ struct MusicSearchDiscoveryLanding: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .musicHideTopScrollEdge()
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { measured in
             if measured > 0 { width = measured }
         }

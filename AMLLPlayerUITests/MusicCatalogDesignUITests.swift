@@ -198,9 +198,9 @@ final class MusicCatalogDesignUITests: XCTestCase {
         XCTAssertTrue(play.isHittable)
         XCTAssertGreaterThanOrEqual(play.frame.width, 44)
         play.tap()
-        XCTAssertFalse(app.navigationBars["Test Playlist"].exists, "Play must not navigate the surrounding card")
+        XCTAssertFalse(app.descendants(matching: .any)["catalogDetail"].firstMatch.exists, "Play must not navigate the surrounding card")
         card.tap()
-        XCTAssertTrue(app.navigationBars["Test Playlist"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["catalogDetail"].firstMatch.waitForExistence(timeout: 5))
         capture(app, "WWDC-playlist-header")
         let expand = app.buttons["catalogExpandDescription"]
         reveal(expand, app)
@@ -279,7 +279,9 @@ final class MusicCatalogDesignUITests: XCTestCase {
         let artist = app.staticTexts["Test Artist"].firstMatch
         XCTAssertTrue(artist.waitForExistence(timeout: 5))
         artist.tap()
-        XCTAssertTrue(app.navigationBars["Test Artist"].waitForExistence(timeout: 5))
+        let artistTitle = app.descendants(matching: .any)["catalogDetailTitle"].firstMatch
+        XCTAssertTrue(artistTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(artistTitle.label, "Test Artist")
         reveal(app.buttons["catalogPlay-track:song0"], app)
         capture(app, "WWDC-artist-highlights")
         let album = app.staticTexts["Test Album 1"].firstMatch
@@ -289,7 +291,9 @@ final class MusicCatalogDesignUITests: XCTestCase {
         XCTAssertTrue(app.buttons["catalogPrimaryArtist"].waitForExistence(timeout: 5))
         capture(app, "WWDC-album-header")
         app.buttons["catalogPrimaryArtist"].tap()
-        XCTAssertTrue(app.navigationBars["Test Artist"].waitForExistence(timeout: 5))
+        let returnedArtistTitle = app.descendants(matching: .any)["catalogDetailTitle"].firstMatch
+        XCTAssertTrue(returnedArtistTitle.waitForExistence(timeout: 5))
+        XCTAssertEqual(returnedArtistTitle.label, "Test Artist")
     }
 
     @MainActor func testSearchFailureRetainsRecoveryAndSourceSwitchResetsNavigation() {

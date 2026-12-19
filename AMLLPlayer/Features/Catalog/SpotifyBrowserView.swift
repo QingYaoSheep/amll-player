@@ -49,9 +49,13 @@ struct MusicBrowserView: View {
         }
     }
     private var tabs: some View {
-        TabView(selection: $selectedTab) {
+        let openDevices: () -> Void = {
+            showingDevices = true
+            Task { await model.loadDevices() }
+        }
+        return TabView(selection: $selectedTab) {
             Tab("catalog.home", systemImage: "house", value: MusicBrowserTab.home) {
-                navigation(home: true) {
+                navigation {
                     CatalogHomeView(
                         model: model,
                         store: model.catalog,
@@ -60,12 +64,15 @@ struct MusicBrowserView: View {
                             pendingSearchQuery = prefill
                             selectedTab = .search
                             searchFocusToken += 1
-                        }
+                        },
+                        onOpenDevices: openDevices
                     )
                 }
             }
             Tab("catalog.library", systemImage: "square.stack", value: MusicBrowserTab.library) {
-                navigation { MusicLibraryView(model: model, store: model.catalog) }
+                navigation {
+                    MusicLibraryView(model: model, store: model.catalog, onOpenDevices: openDevices)
+                }
             }
             Tab("catalog.search", systemImage: "magnifyingglass", value: MusicBrowserTab.search) {
                 navigation {
@@ -73,14 +80,15 @@ struct MusicBrowserView: View {
                         model: model,
                         store: model.catalog,
                         searchFocusToken: searchFocusToken,
-                        pendingSearchQuery: $pendingSearchQuery
+                        pendingSearchQuery: $pendingSearchQuery,
+                        onOpenDevices: openDevices
                     )
                 }
             }
         }
         .tabViewStyle(.sidebarAdaptable)
     }
-    private func navigation(home: Bool = false, @ViewBuilder content: () -> some View) -> some View {
+    private func navigation(@ViewBuilder content: () -> some View) -> some View {
         NavigationStack {
             content()
                 .navigationDestination(for: CatalogRoute.self) { route in
@@ -95,19 +103,6 @@ struct MusicBrowserView: View {
                         CatalogDetailView(model: model, store: model.catalog, kind: kind, spotifyID: id)
                     case let .resource(resource):
                         CatalogDetailView(model: model, store: model.catalog, kind: resource.kind, spotifyID: resource.rawValue, scope: resource.scope)
-                    }
-                }
-                .toolbar {
-                    if home, model.selectedMusicService == .netease {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            NetEaseFriendsButton(model: model)
-                        }
-                    }
-                    ToolbarItem(placement: .topBarTrailing) {
-                        MusicHomeAccountMenu(model: model, profile: model.catalog.profile) {
-                            showingDevices = true
-                            Task { await model.loadDevices() }
-                        }
                     }
                 }
         }
@@ -129,6 +124,7 @@ struct MusicBrowserView: View {
 struct MusicLibraryView: View {
     @Bindable var model: AppModel
     @Bindable var store: MusicCatalogStore
+    var onOpenDevices: () -> Void = {}
     @State private var selection: MusicLibrarySection = .playlists
     @AppStorage("music.library.viewStyle.v1") private var uses3DShelf = true
     @State private var libraryTheme: MusicArtworkTheme = .defaultTheme
@@ -140,49 +136,39 @@ struct MusicLibraryView: View {
 
     var body: some View {
         ZStack {
-            MusicAmbientCanvas(theme: libraryTheme, height: 420, intensity: 0.90)
+            MusicAmbientCanvas(theme: libraryTheme, height: 620, intensity: 0.90)
 
             Group {
                 if !model.currentServiceConnected || !model.canBrowseCurrentService {
-                    ScrollView { MusicConnectionCard(model: model).padding(20) }
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 20) {
+                            libraryHeader
+                            MusicConnectionCard(model: model)
+                        }
+                        .padding(20)
+                    }
+                    .musicHideTopScrollEdge()
                 } else {
                     VStack(spacing: 0) {
-                        HStack(spacing: 8) {
-                            ScrollView(.horizontal) {
-                                HStack(spacing: 8) {
-                                    ForEach(sections, id: \.self) { section in
-                                        MusicFilterPill(title: section.title, symbol: section.symbol,
-                                            selected: current == section, selectionNamespace: categorySelection) { selection = section }
-                                    }
-                                }
-                                .padding(.leading, 20)
-                                .padding(.trailing, supports3DShelf ? 4 : 20)
-                            }
-                            .scrollIndicators(.hidden)
-                            .animation(reduceMotion ? nil : MusicProductMotion.change, value: current)
-                            .accessibilityIdentifier("catalogLibraryCategories")
+                        libraryHeader
+                            .padding(.horizontal, 20)
+                            .padding(.top, 8)
+                            .padding(.bottom, 6)
 
-                            if supports3DShelf {
-                                Button {
-                                    AppHaptics.shared.play(.controlTap)
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
-                                        uses3DShelf.toggle()
-                                    }
-                                } label: {
-                                    Image(systemName: uses3DShelf ? "square.grid.2x2" : "square.stack.3d.up")
-                                        .font(.system(size: 15, weight: .semibold))
-                                        .foregroundStyle(.primary)
-                                        .frame(width: 44, height: 44)
-                                        .contentShape(Circle())
+                        ScrollView(.horizontal) {
+                            HStack(spacing: 8) {
+                                ForEach(sections, id: \.self) { section in
+                                    MusicFilterPill(title: section.title, symbol: section.symbol,
+                                        selected: current == section, selectionNamespace: categorySelection) { selection = section }
                                 }
-                                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
-                                .musicLiquidGlass(in: Circle(), interactive: true)
-                                .padding(.trailing, 16)
-                                .accessibilityLabel(uses3DShelf ? String(localized: "切换为网格视图") : String(localized: "切换为 3D 歌单架"))
-                                .accessibilityIdentifier("libraryViewStyleToggle")
                             }
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 6)
                         }
-                        .padding(.vertical, 8)
+                        .scrollIndicators(.hidden)
+                        .scrollClipDisabled()
+                        .animation(reduceMotion ? nil : MusicProductMotion.change, value: current)
+                        .accessibilityIdentifier("catalogLibraryCategories")
 
                         CatalogCollectionView(
                             model: model,
@@ -200,15 +186,57 @@ struct MusicLibraryView: View {
                 }
             }
         }
-        .navigationTitle("catalog.library")
-        .navigationBarTitleDisplayMode(.large)
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                if model.currentServiceConnected {
-                    if model.selectedMusicService == .netease { NetEasePlaylistEditorButton(model: model) }
-                    if model.selectedMusicService == .appleMusic, model.appleMusicState.capabilities.canModifyLibrary {
-                        AppleMusicCreatePlaylistButton(model: model)
+        .toolbar(.hidden, for: .navigationBar)
+        .accessibilityIdentifier("catalogLibrary")
+    }
+
+    private var libraryHeader: some View {
+        HStack(spacing: 12) {
+            Text(model.selectedMusicService.title)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .musicLiquidGlass(in: Capsule())
+            Spacer(minLength: 8)
+            MusicLiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    if supports3DShelf {
+                        Button {
+                            AppHaptics.shared.play(.controlTap)
+                            withAnimation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.86)) {
+                                uses3DShelf.toggle()
+                            }
+                        } label: {
+                            Image(systemName: uses3DShelf ? "square.grid.2x2" : "square.stack.3d.up")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(.primary)
+                                .frame(width: 44, height: 44)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                        .musicLiquidGlass(in: Circle(), interactive: true)
+                        .accessibilityLabel(uses3DShelf ? String(localized: "切换为网格视图") : String(localized: "切换为 3D 歌单架"))
+                        .accessibilityIdentifier("libraryViewStyleToggle")
                     }
+                    if model.currentServiceConnected {
+                        if model.selectedMusicService == .netease {
+                            NetEasePlaylistEditorButton(model: model)
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .musicLiquidGlass(in: Circle(), interactive: true)
+                        }
+                        if model.selectedMusicService == .appleMusic, model.appleMusicState.capabilities.canModifyLibrary {
+                            AppleMusicCreatePlaylistButton(model: model)
+                                .labelStyle(.iconOnly)
+                                .font(.system(size: 16, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .musicLiquidGlass(in: Circle(), interactive: true)
+                        }
+                    }
+                    MusicHomeAccountMenu(model: model, profile: store.profile, devices: onOpenDevices)
+                        .musicLiquidGlass(in: Circle(), interactive: true)
                 }
             }
         }
@@ -245,6 +273,7 @@ struct CatalogCollectionView: View {
             onFocusedThemeChange: onFocusedThemeChange
         )
         .navigationTitle(showsTitle ? section.title : String(localized: "catalog.library"))
+        .toolbar(showsTitle ? .visible : .hidden, for: .navigationBar)
         .safeAreaInset(edge: .top) {
             if usesLibrarySort {
                 Picker("名称排序", selection: $alphabetical) { Text("名称 A–Z").tag(true); Text("名称 Z–A").tag(false) }
@@ -289,6 +318,7 @@ struct CatalogSearchView: View {
     @Bindable var store: MusicCatalogStore
     var searchFocusToken = 0
     @Binding var pendingSearchQuery: String?
+    var onOpenDevices: () -> Void = {}
 
     @State private var displayedRequest: MusicSearchRequest?
     @State private var searchPresented = false
@@ -301,26 +331,36 @@ struct CatalogSearchView: View {
         model: AppModel,
         store: MusicCatalogStore,
         searchFocusToken: Int = 0,
-        pendingSearchQuery: Binding<String?> = .constant(nil)
+        pendingSearchQuery: Binding<String?> = .constant(nil),
+        onOpenDevices: @escaping () -> Void = {}
     ) {
         self.model = model
         self.store = store
         self.searchFocusToken = searchFocusToken
         self._pendingSearchQuery = pendingSearchQuery
+        self.onOpenDevices = onOpenDevices
     }
 
-    private var searchPlacement: SearchFieldPlacement {
-        .navigationBarDrawer(displayMode: .always)
-    }
     private var request: MusicSearchRequest {
         .init(term: store.searchText.trimmingCharacters(in: .whitespacesAndNewlines),
               library: store.searchLibrary, kind: store.searchFilter)
     }
     var body: some View {
-        ZStack {
-            MusicAmbientCanvas(theme: request.term.isEmpty ? .defaultTheme : searchTheme, height: 380, intensity: request.term.isEmpty ? 0.55 : 0.85)
+        ZStack(alignment: .top) {
+            MusicAmbientCanvas(theme: request.term.isEmpty ? .defaultTheme : searchTheme, height: 620, intensity: request.term.isEmpty ? 0.65 : 0.90)
 
             VStack(spacing: 0) {
+                borderlessSearchHeader
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
+
+                if searchPresented, !store.suggestions.isEmpty, !store.searchLibrary {
+                    suggestionsCard
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 8)
+                }
+
                 if model.canBrowseCurrentService {
                     if store.provider.service == .appleMusic {
                         Picker("搜索范围", selection: $store.searchLibrary) {
@@ -392,6 +432,7 @@ struct CatalogSearchView: View {
                                 }
                             }
                             .scrollDismissesKeyboard(.interactively)
+                            .musicHideTopScrollEdge()
                             .refreshable {
                                 let tasks = queries.map { query in
                                     Task { await store.page(query).load(query: query, provider: store.provider, force: true) }
@@ -405,20 +446,12 @@ struct CatalogSearchView: View {
                     }
                 } else {
                     ScrollView { MusicConnectionCard(model: model).padding(20) }
+                        .musicHideTopScrollEdge()
                 }
             }
         }
-        .navigationTitle("catalog.search")
-        .navigationBarTitleDisplayMode(.large)
-        // Keep the input visible on the landing page without relying on search-tab activation.
-        .searchable(text: $store.searchText, isPresented: $searchPresented, placement: searchPlacement, prompt: "catalog.searchPrompt")
-        .onSubmit(of: .search) { store.rememberSearch(request.term) }
-        .searchSuggestions {
-            ForEach(store.suggestions, id: \.self) { term in
-                Button { store.searchText = term; store.rememberSearch(term) } label: { Label(term, systemImage: "magnifyingglass") }
-                    .searchCompletion(term)
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
+        .accessibilityIdentifier("catalogSearch")
         .onChange(of: searchFocusToken, initial: true) { _, token in
             guard token > handledFocusToken else { return }
             handledFocusToken = token
@@ -463,6 +496,79 @@ struct CatalogSearchView: View {
         }
     }
 
+    private var borderlessSearchHeader: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 14)
+
+                MusicLiquidGlassSearchField(
+                    text: $store.searchText,
+                    isFocused: $searchPresented,
+                    prompt: String(localized: "catalog.searchPrompt"),
+                    onSubmit: { store.rememberSearch(request.term) }
+                )
+                .frame(height: 44)
+                .padding(.trailing, 8)
+            }
+            .musicLiquidGlass(in: Capsule(), interactive: true)
+
+            if searchPresented || !store.searchText.isEmpty {
+                Button("取消") {
+                    AppHaptics.shared.play(.selection)
+                    store.searchText = ""
+                    searchPresented = false
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(MusicProductStyle.accent)
+                .frame(minHeight: 44)
+                .transition(.opacity.combined(with: .move(edge: .trailing)))
+            } else {
+                MusicHomeAccountMenu(model: model, profile: store.profile, devices: onOpenDevices)
+                    .musicLiquidGlass(in: Circle(), interactive: true)
+            }
+        }
+        .animation(reduceMotion ? nil : MusicProductMotion.change, value: searchPresented || !store.searchText.isEmpty)
+    }
+
+    private var suggestionsCard: some View {
+        VStack(spacing: 0) {
+            ForEach(Array(store.suggestions.prefix(6).enumerated()), id: \.offset) { index, term in
+                if index > 0 {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.08))
+                        .frame(height: 0.5)
+                        .padding(.leading, 40)
+                }
+                Button {
+                    AppHaptics.shared.play(.selection)
+                    store.searchText = term
+                    store.rememberSearch(term)
+                    searchPresented = false
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                            .frame(width: 20)
+                        Text(term)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.99))
+            }
+        }
+        .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+    }
+
     private func currentTopHit(queries: [MusicCatalogQuery]) -> MusicCatalogRow? {
         var map: [MusicCatalogKind: [MusicCatalogRow]] = [:]
         for query in queries {
@@ -488,6 +594,7 @@ struct CatalogSearchView: View {
             .padding(.horizontal, 20)
         }
         .scrollIndicators(.hidden)
+        .scrollClipDisabled()
         .padding(.vertical, 8)
         .animation(reduceMotion ? nil : MusicProductMotion.change, value: store.searchFilter)
     }
@@ -547,6 +654,7 @@ private struct MusicSearchGroup: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             } else if preview, [.album, .playlist].contains(kind), !state.rows.isEmpty {
                 ScrollView(.horizontal) {
                     LazyHStack(alignment: .top, spacing: 14) {
@@ -556,6 +664,7 @@ private struct MusicSearchGroup: View {
                     }
                 }
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             } else if [.artist, .album, .playlist].contains(kind), !state.rows.isEmpty {
                 MusicCatalogGrid(model: model, rows: state.rows, onSelect: onSelect)
             } else if !state.rows.isEmpty {
@@ -609,6 +718,7 @@ struct CatalogRowsScrollView: View {
                     )
                 } else if libraryShelf || (!state.rows.isEmpty && state.rows.allSatisfy({ [.album, .playlist, .artist].contains($0.item.kind) })) {
                     MusicCatalogGrid(model: model, rows: state.rows, libraryShelf: libraryShelf)
+                        .padding(.horizontal, 20)
                 } else if !state.rows.isEmpty {
                     LazyVStack(spacing: 0) {
                         ForEach(Array(state.rows.enumerated()), id: \.element.id) { index, row in
@@ -626,14 +736,16 @@ struct CatalogRowsScrollView: View {
                     .padding(.horizontal, 14)
                     .padding(.vertical, 6)
                     .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
+                    .padding(.horizontal, 20)
                 }
             }
             .scrollTargetLayout()
-            .padding(.horizontal, 20).padding(.top, 12)
+            .padding(.top, 8)
             .frame(maxWidth: MusicCatalogLayout.maximumWidth).frame(maxWidth: .infinity)
             CatalogPageFooter(state: state, load: load).padding(20)
         }
         .scrollPosition(id: $state.scrollAnchor, anchor: .top)
         .scrollIndicators(.hidden)
+        .musicHideTopScrollEdge()
     }
 }

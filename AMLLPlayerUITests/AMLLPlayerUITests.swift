@@ -126,7 +126,7 @@ final class AMLLPlayerUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["--skip-welcome-ui-testing", "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
-        XCTAssertTrue(app.navigationBars["Home"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.descendants(matching: .any)["catalogHome"].firstMatch.waitForExistence(timeout: 5))
         XCTAssertTrue(app.buttons["connectCurrentMusic"].exists)
         openHomeSettings(app)
         XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 3))
@@ -254,8 +254,8 @@ final class AMLLPlayerUITests: XCTestCase {
         let result = app.staticTexts["Test Result"].firstMatch
         XCTAssertTrue(result.waitForExistence(timeout: 4))
         result.tap()
-        XCTAssertTrue(app.navigationBars["Test Album"].waitForExistence(timeout: 3))
-        app.navigationBars["Test Album"].buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(app.staticTexts["Test Album"].firstMatch.waitForExistence(timeout: 3))
+        app.buttons["catalogDetailBack"].tap()
         XCTAssertTrue(result.waitForExistence(timeout: 3))
         XCTAssertEqual(field.value as? String, "Test")
     }

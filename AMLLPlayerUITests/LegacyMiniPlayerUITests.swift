@@ -16,12 +16,12 @@ final class LegacyMiniPlayerUITests: XCTestCase {
         screenshot.name = "Legacy-mini-player-tabs"; screenshot.lifetime = .keepAlways; add(screenshot)
         XCTAssertLessThanOrEqual(mini.frame.maxY, tabBar.frame.minY + 1,
             "The legacy mini player must be above the native tab bar, never over or below it.")
-        for name in ["Search", "Library", "Home"] {
+        for (name, identifier) in [("Search", "catalogSearch"), ("Library", "catalogLibrary"), ("Home", "catalogHome")] {
             let button = tabBar.buttons[name]
             XCTAssertTrue(button.isHittable, "Tab must remain usable: " + name)
             XCTAssertTrue(mini.frame.intersection(button.frame).isNull)
             button.tap()
-            XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 3))
+            XCTAssertTrue(app.descendants(matching: .any)[identifier].firstMatch.waitForExistence(timeout: 3))
         }
         app.buttons["openNowPlaying"].tap()
         XCTAssertTrue(app.buttons["closeLyricsPlayer"].waitForExistence(timeout: 5))

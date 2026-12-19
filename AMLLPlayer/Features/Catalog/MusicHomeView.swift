@@ -4,6 +4,9 @@ struct MusicHomeAccountMenu: View {
     @Bindable var model: AppModel
     let profile: MusicProfile?
     let devices: () -> Void
+    @State private var showingAccounts = false
+    @State private var showingSettings = false
+
     var body: some View {
         Menu {
             Text(model.selectedMusicService.title + " · " + model.connectionSummary(model.selectedMusicService))
@@ -14,14 +17,18 @@ struct MusicHomeAccountMenu: View {
                 }
             }
             Divider()
-            NavigationLink { MusicAccountsView(model: model) } label: { Label("管理音乐来源", systemImage: "person.crop.circle") }
-            NavigationLink { SettingsView(model: model) } label: { Label("settings.open", systemImage: "gearshape") }
-                .accessibilityIdentifier("openSettings")
+            Button { showingAccounts = true } label: {
+                Label("管理音乐来源", systemImage: "person.crop.circle")
+            }
+            Button { showingSettings = true } label: {
+                Label("settings.open", systemImage: "gearshape")
+            }
+            .accessibilityIdentifier("openSettings")
             if model.currentServiceConnected { Button("player.devices", systemImage: "airplayaudio", action: devices) }
         } label: {
             Group {
                 if let url = profile?.avatarURL {
-                    CatalogArtwork(url: url, size: 38, isArtist: true)
+                    CatalogArtwork(url: url, size: 36, isArtist: true)
                         .overlay {
                             Circle().strokeBorder(.white.opacity(0.32), lineWidth: 0.75)
                         }
@@ -41,6 +48,14 @@ struct MusicHomeAccountMenu: View {
         }
         .accessibilityLabel(Text("账户与音乐来源，\(model.selectedMusicService.title)"))
         .accessibilityIdentifier("musicSourceMenu")
+        .navigationDestination(isPresented: $showingAccounts) {
+            MusicAccountsView(model: model)
+                .toolbar(.visible, for: .navigationBar)
+        }
+        .navigationDestination(isPresented: $showingSettings) {
+            SettingsView(model: model)
+                .toolbar(.visible, for: .navigationBar)
+        }
     }
 }
 
@@ -49,6 +64,7 @@ struct CatalogHomeView: View {
     @Bindable var store: MusicCatalogStore
     let openPlayer: () -> Void
     var onOpenSearch: (String?) -> Void = { _ in }
+    var onOpenDevices: () -> Void = {}
 
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.colorScheme) private var colorScheme
@@ -94,11 +110,12 @@ struct CatalogHomeView: View {
         GeometryReader { geometry in
             let ambientAccent = activeTheme.accentGlow(for: colorScheme)
             ZStack {
-                MusicAmbientCanvas(theme: activeTheme, height: 540, intensity: 1.0)
+                MusicAmbientCanvas(theme: activeTheme, height: 640, intensity: 1.0)
 
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 30) {
+                        LazyVStack(alignment: .leading, spacing: 28) {
+                            borderlessHeader
                             if !model.currentServiceConnected || !model.canBrowseCurrentService {
                                 MusicConnectionCard(model: model).padding(.horizontal, 20)
                             }
@@ -137,10 +154,11 @@ struct CatalogHomeView: View {
                         }
                         .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
                         .frame(maxWidth: .infinity)
-                        .padding(.top, 4)
+                        .padding(.top, 8)
                         .padding(.bottom, 36)
                     }
                     .scrollIndicators(.hidden)
+                    .musicHideTopScrollEdge()
                     .refreshable {
                         await store.home.refresh()
                         if model.currentServiceConnected { await store.loadProfile(force: true) }
@@ -148,8 +166,7 @@ struct CatalogHomeView: View {
                 }
             }
         }
-        .navigationTitle("catalog.home")
-        .navigationBarTitleDisplayMode(.large)
+        .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("catalogHome")
         .task(id: context) {
             store.home.configure(connected: model.currentServiceConnected, browsing: model.canBrowseCurrentService)
@@ -167,6 +184,30 @@ struct CatalogHomeView: View {
         } message: { Text(fmFailure ?? "") }
     }
 
+    private var borderlessHeader: some View {
+        HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(MusicHomeGreeting.text())
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            MusicLiquidGlassGroup(spacing: 8) {
+                HStack(spacing: 8) {
+                    if model.selectedMusicService == .netease {
+                        NetEaseFriendsButton(model: model)
+                            .musicLiquidGlass(in: Circle(), interactive: true)
+                    }
+                    MusicHomeAccountMenu(model: model, profile: store.profile, devices: onOpenDevices)
+                        .musicLiquidGlass(in: Circle(), interactive: true)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 2)
+    }
+
     @ViewBuilder
     private func discoveryHeader(accentColor: Color, proxy: ScrollViewProxy) -> some View {
         let pills = MusicHomeMoodPillsStrip.make(
@@ -175,11 +216,6 @@ struct CatalogHomeView: View {
             connected: model.currentServiceConnected
         )
         VStack(alignment: .leading, spacing: 12) {
-            Text(MusicHomeGreeting.text())
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 22)
-
             MusicHomeDiscoveryBar(
                 serviceTitle: model.selectedMusicService.title,
                 accentColor: accentColor
@@ -266,12 +302,13 @@ struct CatalogHomeView: View {
                         }
                     }
                     .scrollTargetLayout()
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 12)
                 }
                 .contentMargins(.horizontal, 20, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollPosition(id: $focusedFeaturedID)
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
                 .accessibilityIdentifier("musicHomeFeatured")
             }
         }
@@ -384,6 +421,7 @@ private struct MusicHomeShelf: View {
                         .scrollTargetBehavior(.viewAligned)
                         .scrollPosition(id: $state.scrollAnchor)
                         .scrollIndicators(.hidden)
+                        .scrollClipDisabled()
                     }
                 }
             }
@@ -715,6 +753,7 @@ struct MusicHomeCollectionView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(section.title)
+        .toolbar(.visible, for: .navigationBar)
         .task { await home.load(section.query) }
         .refreshable { await home.load(section.query, force: true) }
     }
@@ -744,6 +783,7 @@ struct MusicReplayView: View {
         }
         .listStyle(.insetGrouped)
         .navigationTitle(state.replay.map { String(localized: "\($0.year) 年度回顾") } ?? String(localized: "年度回顾"))
+        .toolbar(.visible, for: .navigationBar)
         .task { await home.load(.replay) }
         .refreshable { await home.load(.replay, force: true) }
     }

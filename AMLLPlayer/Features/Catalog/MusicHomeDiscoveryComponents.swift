@@ -99,6 +99,8 @@ struct MusicHomeMoodPillsStrip: View {
                                 Text(pill.title)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                             .padding(.horizontal, 14)
                             .frame(minHeight: 38)
@@ -110,9 +112,10 @@ struct MusicHomeMoodPillsStrip: View {
                 }
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 4)
+            .padding(.vertical, 6)
         }
         .scrollIndicators(.hidden)
+        .scrollClipDisabled()
     }
 
     static func make(service: MusicServiceID, sections: [MusicHomeSection], connected: Bool) -> [MusicHomeMoodPill] {
@@ -187,6 +190,7 @@ struct MusicHomeQuickPicksShelf: View {
                 .contentMargins(.horizontal, 20, for: .scrollContent)
                 .scrollTargetBehavior(.viewAligned)
                 .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             }
             .sheet(isPresented: $login) { MusicLoginSheet(model: model, service: model.selectedMusicService) }
             .alert("播放未完成", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
@@ -286,6 +290,7 @@ struct MusicHomeSongColumnsShelf: View {
         .contentMargins(.horizontal, 20, for: .scrollContent)
         .scrollTargetBehavior(.viewAligned)
         .scrollIndicators(.hidden)
+        .scrollClipDisabled()
         .sheet(isPresented: $login) { MusicLoginSheet(model: model, service: model.selectedMusicService) }
         .sheet(item: $choosing) { item in
             if item.service == .netease { NetEasePlaylistChooser(model: model, item: item) }

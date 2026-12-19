@@ -26,6 +26,11 @@ final class MusicRedesignEngineTests: XCTestCase {
         let lightMesh = theme.meshColors(for: .light)
         XCTAssertEqual(darkMesh.count, 9)
         XCTAssertEqual(lightMesh.count, 9)
+        // Bottom mesh row must converge identically to the ambient canvas floor colors to prevent edge seams.
+        XCTAssertEqual(darkMesh[6], darkMesh[7])
+        XCTAssertEqual(darkMesh[7], darkMesh[8])
+        XCTAssertEqual(lightMesh[6], lightMesh[7])
+        XCTAssertEqual(lightMesh[7], lightMesh[8])
     }
 
     func testArtistDisplayTypographySelectsExpandedForLatinAndBalancedForCJK() {

@@ -81,6 +81,7 @@ struct Library3DPlaylistShelf: View {
                 coverFlowStage
             }
             glassShelfTiers
+                .padding(.horizontal, 20)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { measured in
@@ -112,10 +113,10 @@ struct Library3DPlaylistShelf: View {
     private var coverFlowStage: some View {
         let motionDisabled = reduceMotion
         let cardSize: CGFloat = min(206, max(168, width * 0.48))
-        let stagePadding = max(20, (width - cardSize) / 2 - 20)
+        let stagePadding = max(20, (width - cardSize - 24) / 2)
         let activeAccent = (focusedRow.flatMap { themes[$0.item.id] } ?? .defaultTheme).accentGlow(for: colorScheme)
 
-        return VStack(spacing: 14) {
+        return VStack(spacing: 10) {
             ScrollView(.horizontal) {
                 LazyHStack(spacing: 18) {
                     ForEach(stageRows) { row in
@@ -137,17 +138,18 @@ struct Library3DPlaylistShelf: View {
                     }
                 }
                 .scrollTargetLayout()
-                .padding(.vertical, 14)
+                .padding(.top, 22)
+                .padding(.bottom, 28)
             }
             .contentMargins(.horizontal, stagePadding, for: .scrollContent)
             .scrollTargetBehavior(.viewAligned)
             .scrollPosition(id: $focusedID)
             .scrollIndicators(.hidden)
-            .frame(height: cardSize + 44)
+            .scrollClipDisabled()
 
             if let current = focusedRow {
                 stageFocusPill(row: current, accent: activeAccent)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, 24)
             }
         }
         .accessibilityElement(children: .contain)
@@ -285,7 +287,8 @@ struct Library3DPlaylistShelf: View {
             Array(rows[start ..< min(rows.count, start + count)])
         }
         let spacing: CGFloat = 16
-        let sleeveWidth = max(1, (width - CGFloat(count - 1) * spacing - 16) / CGFloat(count))
+        let innerWidth = max(1, width - 40)
+        let sleeveWidth = max(1, (innerWidth - CGFloat(count - 1) * spacing - 16) / CGFloat(count))
         let motionDisabled = reduceMotion
         let activeStageID = showsStage ? focusedRow?.id : nil
 

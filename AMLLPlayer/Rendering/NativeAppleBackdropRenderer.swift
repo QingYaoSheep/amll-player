@@ -190,7 +190,7 @@ final class NativeAppleBackdropLUTCache {
     private var cachedURL: URL?
     private var cachedPlanes: [Data]?
 
-    static func extractPlanes(from url: URL) -> [Data]? {
+    nonisolated static func extractPlanes(from url: URL) -> [Data]? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               image.width == 32,
@@ -411,6 +411,16 @@ final class NativeAppleBackdropRenderer {
         cachedPostBlurSigma = -1
     }
 
+    @discardableResult
+    func install(cgImage: CGImage) -> Bool {
+        let loader = MTKTextureLoader(device: device)
+        guard let texture = try? loader.newTexture(cgImage: cgImage, options: [.SRGB: false]) else {
+            return false
+        }
+        install(texture: texture)
+        return true
+    }
+
     func install(texture: any MTLTexture) {
         let hadPrevious = artwork != nil
         artwork = texture
@@ -530,7 +540,7 @@ final class NativeAppleBackdropRenderer {
         guard let command = queue.makeCommandBuffer() else { return nil }
 
         used.removeAll(keepingCapacity: true)
-        var uniforms = frame.encodeUniforms()
+        let uniforms = frame.encodeUniforms()
 
         // Pass 1: Persistent dual 128×128 RGBA16Float TextureBlender with blit copy on track switch
         if pendingBlendCopy || !hasBlendOutput || frame.textureTransitionMix < 0.999 {

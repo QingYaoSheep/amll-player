@@ -185,13 +185,7 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
                     guard let self, !Task.isCancelled, current == url else { return }
                     fallbackImage = result.fallback
                     surface?.fallback.image = UIImage(cgImage: result.fallback)
-                    if let renderer,
-                       let texture = try? MTKTextureLoader(device: renderer.device).newTexture(
-                           cgImage: result.uploadImage,
-                           options: [.SRGB: false]
-                       ) {
-                        renderer.install(texture: texture)
-                    } else {
+                    if renderer?.install(cgImage: result.uploadImage) != true {
                         renderer?.install(result.rgba)
                     }
                     renderer?.frame.resetAudio()

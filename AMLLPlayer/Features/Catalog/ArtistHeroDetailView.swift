@@ -112,11 +112,9 @@ struct ArtistHeroDetailView<Children: View>: View {
 
                         if !detail.highlights.isEmpty {
                             topSongsSection
-                                .musicScrollBlurReveal()
                         }
 
                         childrenContent()
-                            .musicScrollBlurReveal()
 
                         if !detail.featuredCollections.isEmpty {
                             featuredCollectionsSection

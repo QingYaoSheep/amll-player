@@ -497,30 +497,21 @@ enum MusicCardScrollRevealCurve {
 
     static func evaluate(phase: Double, reduceMotion: Bool) -> State {
         let clamped = max(-1.0, min(1.0, phase))
-        if clamped > 0 {
-            let eased = clamped * clamped * (3.0 - 2.0 * clamped)
-            if reduceMotion {
-                return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0 - eased * 0.25)
-            }
-            return State(
-                blurRadius: eased * 10.0,
-                offsetY: eased * 38.0,
-                scale: 1.0 - eased * 0.055,
-                opacity: 1.0 - eased * 0.62
-            )
-        } else if clamped < 0 {
-            let exit = min(1.0, abs(clamped))
-            if reduceMotion {
-                return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0 - exit * 0.12)
-            }
-            return State(
-                blurRadius: exit * 2.5,
-                offsetY: 0,
-                scale: 1.0 - exit * 0.02,
-                opacity: 1.0 - exit * 0.16
-            )
+        let deadZone = 0.35
+        guard clamped > deadZone else {
+            return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
         }
-        return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
+        let normalized = (clamped - deadZone) / (1.0 - deadZone)
+        let eased = normalized * normalized * (3.0 - 2.0 * normalized)
+        if reduceMotion {
+            return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0 - eased * 0.14)
+        }
+        return State(
+            blurRadius: eased * 3.5,
+            offsetY: eased * 14.0,
+            scale: 1.0 - eased * 0.02,
+            opacity: 1.0 - eased * 0.26
+        )
     }
 }
 

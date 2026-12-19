@@ -244,10 +244,10 @@ struct MusicSearchDiscoveryLanding: View {
                     LazyVGrid(columns: moodColumns, spacing: 12) {
                         ForEach(SearchMoodCategory.defaults) { category in
                             moodTile(category)
+                                .musicScrollBlurReveal()
                         }
                     }
                 }
-                .musicScrollBlurReveal()
 
                 // Quick kind browse tiles.
                 VStack(alignment: .leading, spacing: 12) {
@@ -256,7 +256,6 @@ struct MusicSearchDiscoveryLanding: View {
                         .accessibilityAddTraits(.isHeader)
                     searchKindTiles
                 }
-                .musicScrollBlurReveal()
             }
             .padding(20)
             .frame(maxWidth: MusicCatalogLayout.maximumWidth)
@@ -398,6 +397,7 @@ struct MusicSearchDiscoveryLanding: View {
                     tint: selected ? MusicProductStyle.accent.opacity(0.20) : nil
                 )
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .musicScrollBlurReveal()
             }
         }
     }

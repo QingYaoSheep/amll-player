@@ -109,61 +109,60 @@ struct CatalogHomeView: View {
     var body: some View {
         GeometryReader { geometry in
             let ambientAccent = activeTheme.accentGlow(for: colorScheme)
-            ZStack {
-                MusicAmbientCanvas(theme: activeTheme, height: 640, intensity: 1.0)
-
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 28) {
-                            borderlessHeader
-                            if !model.currentServiceConnected || !model.canBrowseCurrentService {
-                                MusicConnectionCard(model: model).padding(.horizontal, 20)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 28) {
+                        borderlessHeader
+                        if !model.currentServiceConnected || !model.canBrowseCurrentService {
+                            MusicConnectionCard(model: model).padding(.horizontal, 20)
+                        }
+                        if model.currentServiceConnected && !model.canBrowseCurrentService, let item = model.playbackSnapshot?.item {
+                            Button(action: openPlayer) {
+                                Label("打开 \(item.title) 的歌词", systemImage: "quote.bubble")
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
                             }
-                            if model.currentServiceConnected && !model.canBrowseCurrentService, let item = model.playbackSnapshot?.item {
-                                Button(action: openPlayer) {
-                                    Label("打开 \(item.title) 的歌词", systemImage: "quote.bubble")
-                                        .font(.subheadline.weight(.semibold))
-                                        .padding(.horizontal, 16)
-                                        .frame(minHeight: 44)
-                                }
-                                .buttonStyle(MusicTactilePressStyle())
-                                .musicLiquidGlass(in: Capsule(), interactive: true)
-                                .padding(.horizontal, 20)
-                            }
-                            if model.canBrowseCurrentService {
-                                discoveryHeader(accentColor: ambientAccent, proxy: proxy)
-                                featured(width: MusicHomeLayout.featuredWidth(in: geometry.size.width, largeText: typeSize.isAccessibilitySize))
-                                if !quickPickRows.isEmpty {
-                                    MusicHomeQuickPicksShelf(model: model, rows: quickPickRows, width: geometry.size.width)
-                                        .musicScrollBlurReveal()
-                                }
-                                ForEach(store.home.sections) { section in
-                                    MusicHomeShelf(
-                                        model: model,
-                                        home: store.home,
-                                        section: section,
-                                        state: store.home.state(section.query),
-                                        width: MusicHomeLayout.coverWidth(in: geometry.size.width, largeText: typeSize.isAccessibilitySize),
-                                        viewportWidth: geometry.size.width,
-                                        accentColor: ambientAccent
-                                    )
+                            .buttonStyle(MusicTactilePressStyle())
+                            .musicLiquidGlass(in: Capsule(), interactive: true)
+                            .padding(.horizontal, 20)
+                        }
+                        if model.canBrowseCurrentService {
+                            discoveryHeader(accentColor: ambientAccent, proxy: proxy)
+                            featured(width: MusicHomeLayout.featuredWidth(in: geometry.size.width, largeText: typeSize.isAccessibilitySize))
+                            if !quickPickRows.isEmpty {
+                                MusicHomeQuickPicksShelf(model: model, rows: quickPickRows, width: geometry.size.width)
                                     .musicScrollBlurReveal()
-                                    .id(section.id)
-                                }
+                            }
+                            ForEach(store.home.sections) { section in
+                                MusicHomeShelf(
+                                    model: model,
+                                    home: store.home,
+                                    section: section,
+                                    state: store.home.state(section.query),
+                                    width: MusicHomeLayout.coverWidth(in: geometry.size.width, largeText: typeSize.isAccessibilitySize),
+                                    viewportWidth: geometry.size.width,
+                                    accentColor: ambientAccent
+                                )
+                                .id(section.id)
                             }
                         }
-                        .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 8)
-                        .padding(.bottom, 36)
                     }
-                    .scrollIndicators(.hidden)
-                    .musicHideTopScrollEdge()
-                    .refreshable {
-                        await store.home.refresh()
-                        if model.currentServiceConnected { await store.loadProfile(force: true) }
-                    }
+                    .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 8)
+                    .padding(.bottom, 36)
                 }
+                .scrollIndicators(.hidden)
+                .musicHideTopScrollEdge()
+                .refreshable {
+                    await store.home.refresh()
+                    if model.currentServiceConnected { await store.loadProfile(force: true) }
+                }
+            }
+            .background {
+                MusicAmbientCanvas(theme: activeTheme, height: 640, intensity: 1.0)
+                    .ignoresSafeArea(.keyboard)
             }
         }
         .toolbar(.hidden, for: .navigationBar)
@@ -380,6 +379,7 @@ private struct MusicHomeShelf: View {
                 }
             } else if let replay = state.replay {
                 replayHeroCard(replay)
+                    .musicScrollBlurReveal()
             } else if !state.rows.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
                     NavigationLink(value: CatalogRoute.home(section)) {
@@ -424,6 +424,7 @@ private struct MusicHomeShelf: View {
                         .scrollClipDisabled()
                     }
                 }
+                .musicScrollBlurReveal()
             }
             if state.loadedAt == nil && state.error == nil { MusicSkeleton().padding(.horizontal, 20) }
             if let error = state.error {

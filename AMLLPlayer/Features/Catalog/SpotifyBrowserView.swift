@@ -162,56 +162,57 @@ struct MusicLibraryView: View {
     private var supports3DShelf: Bool { current == .playlists || current == .savedAlbums }
 
     var body: some View {
-        ZStack {
-            MusicAmbientCanvas(theme: libraryTheme, height: 620, intensity: 0.90)
-
-            Group {
-                if !model.currentServiceConnected || !model.canBrowseCurrentService {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 20) {
-                            libraryHeader
-                            MusicConnectionCard(model: model)
-                        }
-                        .padding(20)
-                    }
-                    .musicHideTopScrollEdge()
-                } else {
-                    VStack(spacing: 0) {
+        Group {
+            if !model.currentServiceConnected || !model.canBrowseCurrentService {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
                         libraryHeader
-                            .padding(.horizontal, 20)
-                            .padding(.top, 8)
-                            .padding(.bottom, 6)
-
-                        ScrollView(.horizontal) {
-                            HStack(spacing: 8) {
-                                ForEach(sections, id: \.self) { section in
-                                    MusicFilterPill(title: section.title, symbol: section.symbol,
-                                        selected: current == section, selectionNamespace: categorySelection) { selection = section }
-                                }
-                            }
-                            .padding(.horizontal, 20)
-                            .padding(.vertical, 6)
-                        }
-                        .scrollIndicators(.hidden)
-                        .scrollClipDisabled()
-                        .animation(reduceMotion ? nil : MusicProductMotion.change, value: current)
-                        .accessibilityIdentifier("catalogLibraryCategories")
-
-                        CatalogCollectionView(
-                            model: model,
-                            store: store,
-                            section: current,
-                            showsTitle: false,
-                            libraryPresentation: true,
-                            uses3DShelf: uses3DShelf && supports3DShelf,
-                            onFocusedThemeChange: { extracted in
-                                libraryTheme = extracted
-                            }
-                        )
-                        .id(current)
+                        MusicConnectionCard(model: model)
                     }
+                    .padding(20)
+                }
+                .musicHideTopScrollEdge()
+            } else {
+                VStack(spacing: 0) {
+                    libraryHeader
+                        .padding(.horizontal, 20)
+                        .padding(.top, 8)
+                        .padding(.bottom, 6)
+
+                    ScrollView(.horizontal) {
+                        HStack(spacing: 8) {
+                            ForEach(sections, id: \.self) { section in
+                                MusicFilterPill(title: section.title, symbol: section.symbol,
+                                    selected: current == section, selectionNamespace: categorySelection) { selection = section }
+                            }
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 6)
+                    }
+                    .scrollIndicators(.hidden)
+                    .scrollClipDisabled()
+                    .animation(reduceMotion ? nil : MusicProductMotion.change, value: current)
+                    .accessibilityIdentifier("catalogLibraryCategories")
+
+                    CatalogCollectionView(
+                        model: model,
+                        store: store,
+                        section: current,
+                        showsTitle: false,
+                        libraryPresentation: true,
+                        uses3DShelf: uses3DShelf && supports3DShelf,
+                        onFocusedThemeChange: { extracted in
+                            libraryTheme = extracted
+                        }
+                    )
+                    .id(current)
                 }
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            MusicAmbientCanvas(theme: libraryTheme, height: 620, intensity: 0.90)
+                .ignoresSafeArea(.keyboard)
         }
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("catalogLibrary")
@@ -373,14 +374,11 @@ struct CatalogSearchView: View {
               library: store.searchLibrary, kind: store.searchFilter)
     }
     var body: some View {
-        ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: request.term.isEmpty ? .defaultTheme : searchTheme, height: 620, intensity: request.term.isEmpty ? 0.65 : 0.90)
-
-            VStack(spacing: 0) {
-                borderlessSearchHeader
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
-                    .padding(.bottom, 8)
+        VStack(spacing: 0) {
+            borderlessSearchHeader
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
 
                 if searchPresented, !store.suggestions.isEmpty, !store.searchLibrary {
                     suggestionsCard
@@ -449,7 +447,6 @@ struct CatalogSearchView: View {
                                                 onSelect: { store.rememberSearch(request.term) },
                                                 seeAll: { kind in store.rememberSearch(request.term); store.searchFilter = kind }
                                             )
-                                            .musicScrollBlurReveal()
                                         }
                                     }
                                     .padding(.horizontal, 20)
@@ -471,11 +468,19 @@ struct CatalogSearchView: View {
                                 .padding(.top, 16)
                         }
                     }
-                } else {
-                    ScrollView { MusicConnectionCard(model: model).padding(20) }
-                        .musicHideTopScrollEdge()
-                }
+            } else {
+                ScrollView { MusicConnectionCard(model: model).padding(20) }
+                    .musicHideTopScrollEdge()
             }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .background {
+            MusicAmbientCanvas(
+                theme: request.term.isEmpty ? .defaultTheme : searchTheme,
+                height: 620,
+                intensity: request.term.isEmpty ? 0.65 : 0.90
+            )
+            .ignoresSafeArea(.keyboard)
         }
         .toolbar(.hidden, for: .navigationBar)
         .accessibilityIdentifier("catalogSearch")
@@ -525,11 +530,11 @@ struct CatalogSearchView: View {
 
     private var borderlessSearchHeader: some View {
         HStack(spacing: 10) {
-            HStack(spacing: 8) {
+            HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass")
-                    .font(.system(size: 16, weight: .semibold))
+                    .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 14)
+                    .padding(.leading, 12)
 
                 MusicLiquidGlassSearchField(
                     text: $store.searchText,
@@ -537,7 +542,7 @@ struct CatalogSearchView: View {
                     prompt: String(localized: "catalog.searchPrompt"),
                     onSubmit: { store.rememberSearch(request.term) }
                 )
-                .frame(height: 44)
+                .frame(height: 38)
                 .padding(.trailing, 8)
             }
             .musicLiquidGlass(in: Capsule(), interactive: true)
@@ -550,10 +555,12 @@ struct CatalogSearchView: View {
                 }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(MusicProductStyle.accent)
-                .frame(minHeight: 44)
+                .frame(minHeight: 38)
                 .transition(.opacity.combined(with: .move(edge: .trailing)))
             } else {
                 MusicHomeAccountMenu(model: model, profile: store.profile, devices: onOpenDevices)
+                    .scaleEffect(0.92)
+                    .frame(width: 40, height: 40)
                     .musicLiquidGlass(in: Circle(), interactive: true)
             }
         }

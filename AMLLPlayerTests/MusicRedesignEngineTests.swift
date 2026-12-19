@@ -220,10 +220,17 @@ final class MusicRedesignEngineTests: XCTestCase {
 
     func testScrollBlurRevealCurveBlursAndSlidesUpFromBottomOnly() {
         let entering = MusicCardScrollRevealCurve.evaluate(phase: 1.0, reduceMotion: false)
-        XCTAssertEqual(entering.blurRadius, 10.0, accuracy: 0.001)
-        XCTAssertEqual(entering.offsetY, 38.0, accuracy: 0.001)
-        XCTAssertEqual(entering.scale, 0.945, accuracy: 0.001)
-        XCTAssertEqual(entering.opacity, 0.38, accuracy: 0.001)
+        XCTAssertEqual(entering.blurRadius, 3.5, accuracy: 0.001)
+        XCTAssertEqual(entering.offsetY, 14.0, accuracy: 0.001)
+        XCTAssertEqual(entering.scale, 0.98, accuracy: 0.001)
+        XCTAssertEqual(entering.opacity, 0.74, accuracy: 0.001)
+
+        // Inside the viewport dead-zone: completely crisp with zero transform.
+        let visible = MusicCardScrollRevealCurve.evaluate(phase: 0.30, reduceMotion: false)
+        XCTAssertEqual(visible.blurRadius, 0.0, accuracy: 0.001)
+        XCTAssertEqual(visible.offsetY, 0.0, accuracy: 0.001)
+        XCTAssertEqual(visible.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(visible.opacity, 1.0, accuracy: 0.001)
 
         let settled = MusicCardScrollRevealCurve.evaluate(phase: 0.0, reduceMotion: false)
         XCTAssertEqual(settled.blurRadius, 0.0, accuracy: 0.001)
@@ -232,14 +239,16 @@ final class MusicRedesignEngineTests: XCTestCase {
         XCTAssertEqual(settled.opacity, 1.0, accuracy: 0.001)
 
         let exitingTop = MusicCardScrollRevealCurve.evaluate(phase: -1.0, reduceMotion: false)
+        XCTAssertEqual(exitingTop.blurRadius, 0.0, accuracy: 0.001)
         XCTAssertEqual(exitingTop.offsetY, 0.0, accuracy: 0.001)
-        XCTAssertLessThanOrEqual(exitingTop.blurRadius, 2.5)
-        XCTAssertGreaterThanOrEqual(exitingTop.opacity, 0.84)
+        XCTAssertEqual(exitingTop.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(exitingTop.opacity, 1.0, accuracy: 0.001)
 
         let reduced = MusicCardScrollRevealCurve.evaluate(phase: 1.0, reduceMotion: true)
         XCTAssertEqual(reduced.blurRadius, 0.0)
         XCTAssertEqual(reduced.offsetY, 0.0)
         XCTAssertEqual(reduced.scale, 1.0)
+        XCTAssertEqual(reduced.opacity, 0.86, accuracy: 0.001)
     }
 
     func testAppleMusicDecoderExtractsAlbumTrackCountAlbumNameAndArtistFavorite() throws {

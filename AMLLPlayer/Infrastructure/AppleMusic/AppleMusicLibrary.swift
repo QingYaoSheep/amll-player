@@ -14,11 +14,13 @@ final class AppleMusicLibrary: MusicLibraryMutating {
     func favorite(_ item: MusicCatalogItem) async throws {
         try requireLibrary()
         guard item.service == .appleMusic, session.currentState.capabilities.canFavorite, let kind = item.kind,
-              [.track, .album, .playlist].contains(kind) else { throw MusicServiceError.unsupportedOperation }
+              [.track, .album, .playlist, .artist].contains(kind) else { throw MusicServiceError.unsupportedOperation }
         let context = session.connectionID
-        let type = (item.scope == .library ? "library-" : "") + kind.appleType
+        let targetScope: MusicResourceScope = (kind == .artist && item.scope == .library && item.catalogID != nil) ? .catalog : item.scope
+        let targetID = (kind == .artist && item.scope == .library) ? (item.catalogID ?? item.spotifyID) : item.spotifyID
+        let type = (targetScope == .library ? "library-" : "") + kind.appleType
         _ = try await session.api.send(AppleMusicAPI.request("/v1/me/favorites", parameters: [
-            .init(name: "ids[\(type)]", value: item.spotifyID),
+            .init(name: "ids[\(type)]", value: targetID),
         ], method: "POST"))
         try check(context)
         // Do not fabricate inFavorites from an accepted response. The UI reloads

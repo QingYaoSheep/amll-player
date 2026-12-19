@@ -124,7 +124,9 @@ enum SpotifyCatalogDecoder {
             name: (value["name"] as? String) ?? String(localized: "catalog.unknown"),
             subtitle: subtitle, artworkURL: imageURL,
             availability: unsupported ? .unsupported : restricted ? .restricted : .available,
-            artists: artists, releaseDate: value["release_date"] as? String
+            artists: artists, releaseDate: value["release_date"] as? String,
+            albumName: albumObject?["name"] as? String,
+            albumTrackCount: kind == .album ? (value["total_tracks"] as? Int) : nil
         )
         if kind == .track {
             let album: SpotifyAlbum? = if let albumID = albumObject?["id"] as? String, validID(albumID) {

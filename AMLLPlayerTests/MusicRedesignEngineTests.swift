@@ -241,6 +241,289 @@ final class MusicRedesignEngineTests: XCTestCase {
         XCTAssertEqual(reduced.offsetY, 0.0)
         XCTAssertEqual(reduced.scale, 1.0)
     }
+
+    func testAppleMusicDecoderExtractsAlbumTrackCountAlbumNameAndArtistFavorite() throws {
+        let raw: [String: Any] = [
+            "id": "12345",
+            "type": "artists",
+            "attributes": [
+                "name": "Laufey",
+                "inFavorites": true,
+            ],
+            "views": [
+                "latest-release": [
+                    "data": [[
+                        "id": "999",
+                        "type": "albums",
+                        "attributes": [
+                            "name": "Have Yourself a Merry Little Christmas",
+                            "artistName": "Laufey",
+                            "releaseDate": "2026-11-13",
+                            "trackCount": 1,
+                        ],
+                    ]],
+                ],
+                "top-songs": [
+                    "data": [[
+                        "id": "555",
+                        "type": "songs",
+                        "attributes": [
+                            "name": "From The Start",
+                            "artistName": "Laufey",
+                            "albumName": "Bewitched",
+                            "releaseDate": "2023-09-08",
+                            "playParams": ["id": "555"],
+                        ],
+                    ]],
+                ],
+            ],
+        ]
+        let resource = MusicResourceID(service: .appleMusic, kind: .artist, scope: .catalog, rawValue: "12345")
+        let detail = try XCTUnwrap(AppleMusicCatalogDecoder.detail(raw, resource: resource))
+        XCTAssertEqual(detail.item.inFavorites, true)
+        XCTAssertEqual(detail.latestRelease?.item.albumTrackCount, 1)
+        XCTAssertEqual(detail.latestRelease?.item.releaseDate, "2026-11-13")
+        XCTAssertEqual(detail.highlights.first?.item.albumName, "Bewitched")
+        XCTAssertEqual(detail.highlights.first?.item.releaseDate, "2023-09-08")
+    }
+
+    func testNetEaseDecoderExtractsArtistFollowedAlbumSizeAndPublishDate() throws {
+        let artist = try XCTUnwrap(NetEaseDecoder.item(["id": 77, "name": "Singer", "followed": true], kind: .artist))
+        XCTAssertEqual(artist.inFavorites, true)
+
+        let album = try XCTUnwrap(NetEaseDecoder.item([
+            "id": 88,
+            "name": "Album",
+            "size": 12,
+            "publishTime": 1_704_067_200_000.0, // 2024-01-01T00:00:00Z
+        ], kind: .album))
+        XCTAssertEqual(album.albumTrackCount, 12)
+        XCTAssertEqual(album.releaseDate, "2024-01-01")
+
+        let track = try XCTUnwrap(NetEaseDecoder.item([
+            "id": 99,
+            "name": "Song",
+            "dt": 180_000,
+            "al": ["id": 88, "name": "Album"],
+            "ar": [["id": 77, "name": "Singer"]],
+        ], kind: .track))
+        XCTAssertEqual(track.albumName, "Album")
+    }
+
+    func testAppleMusicLibraryFavoritesArtistEndpoint() async throws {
+        let api = StubAppleMusicAPI()
+        let account = StubAppleMusicAccount()
+        let session = AppleMusicSession(api: api, defaults: UserDefaults(suiteName: "am-fav-\(UUID().uuidString)")!, account: account)
+        await session.connect()
+        let catalog = AppleMusicCatalog(session: session, defaults: UserDefaults(suiteName: "am-cat-\(UUID().uuidString)")!)
+        let library = AppleMusicLibrary(session: session, playback: AppleMusicPlayback(session: session), catalog: catalog)
+
+        let artist = MusicCatalogItem(
+            spotifyID: "1527622854",
+            kind: .artist,
+            name: "Laufey",
+            subtitle: "",
+            artworkURL: nil,
+            availability: .metadataOnly,
+            service: .appleMusic,
+            scope: .catalog,
+            catalogID: "1527622854"
+        )
+        try await library.favorite(artist)
+
+        let favRequest = try XCTUnwrap(api.requests.first { $0.url?.path == "/v1/me/favorites" })
+        XCTAssertEqual(favRequest.httpMethod, "POST")
+        let query = URLComponents(url: favRequest.url!, resolvingAgainstBaseURL: false)?.queryItems
+        XCTAssertEqual(query?.first { $0.name == "ids[artists]" }?.value, "1527622854")
+    }
+
+    func testNetEaseLibraryFollowsAndUnfollowsArtist() async throws {
+        let api = StubNetEaseFollowAPI()
+        let session = NetEaseSession(api: api, store: StubSessionDataStore())
+        try await session.importCookie("MUSIC_U=x")
+        let catalog = NetEaseCatalog(session: session)
+        let library = NetEaseLibrary(session: session, catalog: catalog)
+
+        let artist = MusicCatalogItem(
+            spotifyID: "77",
+            kind: .artist,
+            name: "Singer",
+            subtitle: "",
+            artworkURL: nil,
+            availability: .metadataOnly,
+            service: .netease,
+            catalogID: "77"
+        )
+        try await library.setFavorite(artist, enabled: true)
+        XCTAssertTrue(api.paths.contains("/artist/sub"))
+        XCTAssertTrue(api.followed)
+
+        try await library.setFavorite(artist, enabled: false)
+        XCTAssertTrue(api.paths.contains("/artist/unsub"))
+        XCTAssertFalse(api.followed)
+    }
+
+    func testTrackActionResolverUsesEmbeddedMetadataAndResolvesMissingAppleIDsOnDemand() async {
+        let resolver = MusicTrackActionResolver()
+        let provider = StubTrackResolverProvider()
+
+        let embeddedTrack = MusicCatalogItem(
+            spotifyID: "t-embedded",
+            kind: .track,
+            name: "Embedded",
+            subtitle: "Known",
+            artworkURL: nil,
+            availability: .available,
+            track: MusicTrack(durationMS: 1000, artists: [.init(id: "ar1", name: "Known")], album: .init(id: "al1", name: "Album"), isrc: nil),
+            artists: [.init(id: "ar1", name: "Known")],
+            service: .appleMusic,
+            scope: .catalog
+        )
+        let fast = await resolver.resolve(item: embeddedTrack, provider: provider)
+        XCTAssertEqual(fast.artists.first?.id, "ar1")
+        XCTAssertEqual(fast.album?.id, "al1")
+        XCTAssertEqual(provider.detailCalls, 0)
+
+        let missingIDs = MusicCatalogItem(
+            spotifyID: "t-missing",
+            kind: .track,
+            name: "Missing",
+            subtitle: "Laufey",
+            artworkURL: nil,
+            availability: .available,
+            track: MusicTrack(durationMS: 1000, artists: [.init(id: "", name: "Laufey")], album: nil, isrc: nil),
+            artists: [],
+            service: .appleMusic,
+            scope: .catalog
+        )
+        let resolved = await resolver.resolve(item: missingIDs, provider: provider)
+        XCTAssertEqual(resolved.artists.first?.id, "resolved-ar")
+        XCTAssertEqual(resolved.album?.id, "resolved-al")
+        XCTAssertEqual(provider.detailCalls, 1)
+
+        // Second call hits LRU cache without issuing a second network call.
+        let cached = await resolver.resolve(item: missingIDs, provider: provider)
+        XCTAssertEqual(cached, resolved)
+        XCTAssertEqual(provider.detailCalls, 1)
+    }
+
+    func testSpotifyWebAPIClientEnqueuesTrackURI() async throws {
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [QueueStubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let client = SpotifyWebAPIClient(session: session, baseURL: URL(string: "https://api.spotify.com/v1/")!)
+
+        QueueStubURLProtocol.captured = nil
+        try await client.enqueue(accessToken: "tok", uri: "spotify:track:abc123", deviceID: "dev1")
+
+        let req = try XCTUnwrap(QueueStubURLProtocol.captured)
+        XCTAssertEqual(req.httpMethod, "POST")
+        XCTAssertEqual(req.url?.path, "/v1/me/player/queue")
+        let items = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "uri" }?.value, "spotify:track:abc123")
+        XCTAssertEqual(items.first { $0.name == "device_id" }?.value, "dev1")
+    }
+}
+
+@MainActor private final class StubAppleMusicAPI: AppleMusicRequesting {
+    var requests: [URLRequest] = []
+    func send(_ request: URLRequest) async throws -> Data {
+        requests.append(request)
+        if request.url?.path == "/v1/me/storefront" {
+            return Data(#"{"data":[{"id":"us"}]}"#.utf8)
+        }
+        return Data("{}".utf8)
+    }
+}
+
+@MainActor private final class StubAppleMusicAccount: AppleMusicAccountChecking {
+    var authorization: MusicAuthorizationState = .authorized
+    var subscriptionUpdates: AsyncStream<MusicServiceCapabilities> { AsyncStream { $0.finish() } }
+    func requestAuthorization() async {}
+    func subscription() async throws -> MusicServiceCapabilities {
+        .init(canBrowse: true, canPlayCatalog: true, canModifyLibrary: true, canFavorite: true)
+    }
+}
+
+@MainActor private final class StubNetEaseFollowAPI: NetEaseRequesting {
+    var paths: [String] = []
+    var followed = false
+    func send(_ path: String, _ parameters: [String: Any], cookie: String?) async throws -> NetEaseResponse {
+        paths.append(path)
+        switch path {
+        case "/w/nuser/account/get", "/nuser/account/get":
+            return .init(object: ["code": 200, "profile": ["userId": 1, "nickname": "Tester"]], cookie: nil)
+        case "/artist/sub":
+            followed = true
+            return .init(object: ["code": 200], cookie: nil)
+        case "/artist/unsub":
+            followed = false
+            return .init(object: ["code": 200], cookie: nil)
+        default:
+            if path.hasPrefix("/v1/artist/") {
+                return .init(object: ["code": 200, "artist": ["id": 77, "name": "Singer", "followed": followed]], cookie: nil)
+            }
+            return .init(object: ["code": 200], cookie: nil)
+        }
+    }
+}
+
+private final class StubSessionDataStore: SpotifySessionDataStoring, @unchecked Sendable {
+    private var storage: Data?
+    private let lock = NSLock()
+    func load() throws -> Data? { lock.withLock { storage } }
+    func save(_ data: Data) throws { lock.withLock { storage = data } }
+    func remove() throws { lock.withLock { storage = nil } }
+}
+
+@MainActor private final class StubTrackResolverProvider: MusicCatalogProviding {
+    var service: MusicServiceID { .appleMusic }
+    var detailCalls = 0
+    func profile() async throws -> MusicProfile { .init(accountID: "t", displayName: "T") }
+    func invalidate() {}
+    func page(_ query: MusicCatalogQuery, next: URL?) async throws -> MusicPage<MusicCatalogRow> { .init(items: [], next: nil, total: 0) }
+    func detail(kind: MusicCatalogKind, id: String) async throws -> MusicCatalogDetail {
+        try await detail(resource: .init(service: .appleMusic, kind: kind, scope: .catalog, rawValue: id))
+    }
+    func detail(resource: MusicResourceID) async throws -> MusicCatalogDetail {
+        detailCalls += 1
+        let enriched = MusicCatalogItem(
+            spotifyID: resource.rawValue,
+            kind: .track,
+            name: "Missing",
+            subtitle: "Laufey",
+            artworkURL: nil,
+            availability: .available,
+            track: MusicTrack(durationMS: 1000, artists: [.init(id: "resolved-ar", name: "Laufey")], album: .init(id: "resolved-al", name: "Bewitched"), isrc: nil),
+            artists: [.init(id: "resolved-ar", name: "Laufey")],
+            service: .appleMusic,
+            scope: .catalog
+        )
+        return .init(item: enriched, children: nil, availability: .available)
+    }
+}
+
+private final class QueueStubURLProtocol: URLProtocol, @unchecked Sendable {
+    private final class Storage: @unchecked Sendable {
+        static let shared = Storage()
+        private let lock = NSLock()
+        private var request: URLRequest?
+        func get() -> URLRequest? { lock.withLock { request } }
+        func set(_ value: URLRequest?) { lock.withLock { request = value } }
+    }
+    static var captured: URLRequest? {
+        get { Storage.shared.get() }
+        set { Storage.shared.set(newValue) }
+    }
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func startLoading() {
+        Self.captured = request
+        let response = HTTPURLResponse(url: request.url!, statusCode: 204, httpVersion: nil, headerFields: nil)!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+    override func stopLoading() {}
 }
 
 @MainActor private final class RecentPriorityFixture: MusicCatalogProviding {

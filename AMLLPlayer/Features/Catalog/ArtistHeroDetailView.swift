@@ -1,8 +1,46 @@
 import SwiftUI
 
-/// Full-bleed immersive Artist profile page with stretchy edge-to-edge hero portrait,
-/// progressive bottom blur + sampled color melt, Apple Music style Expanded Heavy typography,
-/// staggered entrance & shimmer sweep, floating compact glass header, and rich modular sections.
+/// Pure date formatter helper converting ISO `yyyy-MM-dd` strings into concise localized display dates and years.
+enum ArtistReleaseDateFormatter {
+    static func display(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let parts = trimmed.split(separator: "-")
+        if parts.count >= 3,
+           let y = Int(parts[0]), let m = Int(parts[1]), let d = Int(parts[2])
+        {
+            var comps = DateComponents()
+            comps.calendar = Calendar(identifier: .gregorian)
+            comps.year = y
+            comps.month = m
+            comps.day = d
+            if let date = comps.date {
+                let formatter = DateFormatter()
+                formatter.locale = .current
+                formatter.dateStyle = .medium
+                formatter.timeStyle = .none
+                return formatter.string(from: date)
+            }
+        }
+        return trimmed
+    }
+
+    static func year(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 4 else { return nil }
+        let prefix = String(trimmed.prefix(4))
+        return prefix.allSatisfy(\.isNumber) ? prefix : nil
+    }
+}
+
+/// 1:1 Apple Music (iOS 26/27) style Artist Detail page:
+/// - Full-bleed stretchy portrait softly blurred into a deep sampled ambient canvas
+/// - Centered display name + 3-button hero bar (`i` info sheet · large white `▶` · `★` favorite/follow)
+/// - Inline frosted Latest Release card with cover, date, title, track count, and `+` library button
+/// - Borderless `热门歌曲 >` (top 5, tapping header opens full list)
+/// - Horizontal `专辑 >`, `精选歌单`, and `相似艺人`
 struct ArtistHeroDetailView<Children: View>: View {
     @Bindable var model: AppModel
     let store: MusicCatalogStore
@@ -21,6 +59,12 @@ struct ArtistHeroDetailView<Children: View>: View {
     @State private var heroImage: UIImage?
     @State private var loadedHeroURL: URL?
     @State private var scrollY: CGFloat = 0
+    @State private var showingAboutSheet = false
+    @State private var showingLogin = false
+    @State private var isFavorited: Bool?
+    @State private var isUpdatingFavorite = false
+    @State private var latestAdded = false
+    @State private var isAddingLatest = false
 
     private var heroURL: URL? {
         detail.heroArtworkURL ?? detail.item.artworkURL
@@ -31,32 +75,39 @@ struct ArtistHeroDetailView<Children: View>: View {
     }
 
     private var baseHeroHeight: CGFloat {
-        if isWide { return min(470, max(380, width * 0.44)) }
-        return min(520, max(390, width * 1.12))
+        if isWide { return min(480, max(380, width * 0.45)) }
+        return min(540, max(430, width * 1.18))
     }
 
     private var compactHeaderOpacity: Double {
-        let threshold = baseHeroHeight * 0.68
+        let threshold = baseHeroHeight * 0.72
         guard threshold > 0 else { return 0 }
         return min(1, max(0, Double((scrollY - threshold) / 64.0)))
     }
 
+    private var supportsArtistFavorite: Bool {
+        if detail.item.service == .appleMusic {
+            return model.appleMusicState.capabilities.canFavorite
+        }
+        if detail.item.service == .netease {
+            return true
+        }
+        return false
+    }
+
     var body: some View {
-        let heroFloor = theme.heroFloorColor(for: colorScheme)
         let accentGlow = theme.accentGlow(for: colorScheme)
-        let meltColor = colorScheme == .dark ? heroFloor : theme.bottomBleedColor(for: .dark)
 
         ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: theme, height: max(700, baseHeroHeight + 300), intensity: 1.0)
+            MusicAmbientCanvas(theme: theme, height: max(820, baseHeroHeight + 380), intensity: 1.0)
 
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 28) {
-                    heroHeader(meltColor: meltColor, heroFloor: heroFloor, accentGlow: accentGlow)
+                LazyVStack(alignment: .leading, spacing: 26) {
+                    heroHeader(accentGlow: accentGlow)
 
                     VStack(alignment: .leading, spacing: 28) {
                         if let latest = detail.latestRelease {
                             latestReleaseCard(latest, accentGlow: accentGlow)
-                                .musicScrollBlurReveal()
                         }
 
                         if !detail.highlights.isEmpty {
@@ -72,18 +123,13 @@ struct ArtistHeroDetailView<Children: View>: View {
                                 .musicScrollBlurReveal()
                         }
 
-                        if let about = MusicCatalogText.description(detail.about) {
-                            aboutArtistSection(about, accentGlow: accentGlow)
-                                .musicScrollBlurReveal()
-                        }
-
                         if !detail.relatedArtists.isEmpty {
                             relatedArtistsSection
                                 .musicScrollBlurReveal()
                         }
                     }
                     .padding(.horizontal, 20)
-                    .padding(.bottom, 36)
+                    .padding(.bottom, 40)
                     .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
@@ -98,15 +144,24 @@ struct ArtistHeroDetailView<Children: View>: View {
             }
             .ignoresSafeArea(edges: .top)
 
-            // Floating compact Liquid Glass header centered between the borderless back & more buttons.
             if compactHeaderOpacity > 0.02 {
                 floatingCompactHeader(accentGlow: accentGlow)
                     .opacity(compactHeaderOpacity)
                     .offset(y: reduceMotion ? 0 : (1.0 - compactHeaderOpacity) * -10)
                     .allowsHitTesting(compactHeaderOpacity > 0.5)
-                    .padding(.horizontal, 74)
+                    .padding(.horizontal, detail.item.externalURL != nil ? 112 : 74)
                     .padding(.top, 8)
             }
+        }
+        .sheet(isPresented: $showingAboutSheet) {
+            ArtistAboutSheet(detail: detail, heroImage: loadedHeroURL == heroURL ? heroImage : nil, theme: theme)
+        }
+        .sheet(isPresented: $showingLogin) {
+            MusicLoginSheet(model: model, service: detail.item.service)
+        }
+        .task(id: detail.item.id) {
+            isFavorited = detail.item.inFavorites
+            latestAdded = detail.latestRelease?.item.inFavorites == true
         }
         .task(id: "\(heroURL?.absoluteString ?? ""):\(Int(width * scale))") {
             guard let url = heroURL else {
@@ -124,20 +179,20 @@ struct ArtistHeroDetailView<Children: View>: View {
         }
     }
 
-    private func heroHeader(meltColor: Color, heroFloor: Color, accentGlow: Color) -> some View {
+    private func heroHeader(accentGlow: Color) -> some View {
         let stretch = max(0, -scrollY)
-        let parallax = scrollY > 0 && !reduceMotion ? scrollY * 0.38 : 0
+        let parallax = scrollY > 0 && !reduceMotion ? scrollY * 0.36 : 0
         let totalHeight = baseHeroHeight + stretch
 
-        return ZStack(alignment: .bottomLeading) {
-            // Stretchy full-bleed portrait dissolving smoothly to clear alpha directly onto `MusicAmbientCanvas`.
+        return ZStack(alignment: .bottom) {
+            // Full-bleed stretchy portrait dissolving seamlessly into the deep sampled canvas.
             SeamlessArtworkBleed(
                 image: loadedHeroURL == heroURL ? heroImage : nil,
                 placeholderSymbol: "person.fill",
                 theme: theme,
                 bleedColor: .clear,
-                blurStart: 0.42,
-                blurRadius: 34,
+                blurStart: 0.52,
+                blurRadius: 30,
                 alignment: .top,
                 dissolvesToClear: true
             )
@@ -145,147 +200,155 @@ struct ArtistHeroDetailView<Children: View>: View {
             .offset(y: -stretch + parallax)
             .clipped()
 
-            // Soft vignette behind display text that fades to clear at BOTH top and bottom (zero seam).
+            // Dual-clear soft scrim keeping white display text crisp with zero horizontal band.
             LinearGradient(
                 stops: [
                     .init(color: .clear, location: 0.0),
-                    .init(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.28), location: 0.42),
-                    .init(color: .black.opacity(colorScheme == .dark ? 0.24 : 0.16), location: 0.72),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.24), location: 0.46),
+                    .init(color: .black.opacity(colorScheme == .dark ? 0.20 : 0.14), location: 0.78),
                     .init(color: .clear, location: 1.0),
                 ],
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 260)
+            .frame(height: 240)
             .allowsHitTesting(false)
 
-            // Display title, genre pills & floating Liquid Glass action controls.
-            VStack(alignment: isWide ? .leading : .center, spacing: 14) {
-                HStack(spacing: 6) {
-                    Image(systemName: "checkmark.seal.fill")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                    Text("认证艺人")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white.opacity(0.92))
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 4)
-                .background(.white.opacity(0.16), in: Capsule())
-                .overlay { Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.5) }
-
+            // Centered artist name + Apple Music 3-button hero bar (`i` / large white `▶` / `★`).
+            VStack(alignment: .center, spacing: 18) {
                 ArtistDisplayNameView(
                     name: detail.item.name,
-                    baseSize: isWide ? 54 : 42,
-                    alignment: isWide ? .leading : .center,
+                    baseSize: isWide ? 52 : 40,
+                    alignment: .center,
                     foreground: .white
                 )
                 .accessibilityIdentifier("catalogDetailTitle")
 
-                if !detail.genres.isEmpty {
-                    ScrollView(.horizontal) {
-                        HStack(spacing: 8) {
-                            ForEach(detail.genres, id: \.self) { genre in
-                                Text(genre)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .padding(.horizontal, 11)
-                                    .padding(.vertical, 5)
-                                    .background(.white.opacity(0.15), in: Capsule())
-                                    .overlay { Capsule().strokeBorder(.white.opacity(0.26), lineWidth: 0.5) }
-                            }
-                        }
-                    }
-                    .scrollIndicators(.hidden)
-                    .scrollClipDisabled()
-                    .frame(maxWidth: isWide ? nil : .infinity, alignment: isWide ? .leading : .center)
-                }
-
                 heroActions(accentGlow: accentGlow)
-                    .padding(.top, 2)
             }
             .padding(.horizontal, 24)
-            .padding(.bottom, 30)
-            .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: isWide ? .leading : .center)
-            .frame(maxWidth: .infinity, alignment: isWide ? .leading : .center)
+            .padding(.bottom, 18)
+            .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .center)
+            .frame(maxWidth: .infinity, alignment: .center)
         }
         .frame(width: width, height: baseHeroHeight, alignment: .bottom)
     }
 
     private func heroActions(accentGlow: Color) -> some View {
         let primaryPlayItem = detail.highlights.first(where: { $0.item.canPlay })?.item
-        return MusicLiquidGlassGroup(spacing: 12) {
-            HStack(spacing: 12) {
-                if let primaryPlayItem {
-                    Button {
-                        AppHaptics.shared.play(.controlTap)
-                        Task {
-                            do { try await model.playCatalog(primaryPlayItem) }
-                            catch is CancellationError {} catch { onFailure(error.localizedDescription) }
-                        }
-                    } label: {
-                        Label("播放热门歌曲", systemImage: "play.fill")
-                            .font(.subheadline.weight(.bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 22)
-                            .frame(minHeight: 46)
-                            .background(
-                                LinearGradient(
-                                    colors: [accentGlow, MusicProductStyle.filledAccent],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: Capsule()
-                            )
-                            .overlay { Capsule().strokeBorder(.white.opacity(0.32), lineWidth: 0.6) }
-                            .shadow(color: accentGlow.opacity(0.42), radius: 14, y: 6)
-                    }
-                    .buttonStyle(MusicTactilePressStyle())
-                }
+        let starred = isFavorited == true
 
-                if let url = detail.item.externalURL {
-                    ShareLink(item: url) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .contentShape(Circle())
-                    }
-                    .buttonStyle(MusicTactilePressStyle())
-                    .background(.white.opacity(0.18), in: Circle())
-                    .overlay { Circle().strokeBorder(.white.opacity(0.30), lineWidth: 0.6) }
-                    .accessibilityLabel("分享")
+        return MusicLiquidGlassGroup(spacing: 20) {
+            HStack(spacing: 22) {
+                // Left: Info (`i`) opens frosted artist biography sheet.
+                Button {
+                    AppHaptics.shared.play(.selection)
+                    showingAboutSheet = true
+                } label: {
+                    Image(systemName: "info")
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
                 }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                .musicLiquidGlass(in: Circle(), interactive: true, tint: .white.opacity(0.08))
+                .accessibilityLabel("关于歌手")
+                .accessibilityIdentifier("artistInfoButton")
 
-                if detail.item.externalURL != nil {
-                    Button {
-                        if let webURL = detail.item.externalURL {
-                            UIApplication.shared.open(webURL)
-                        }
-                    } label: {
-                        Image(systemName: "arrow.up.right")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .contentShape(Circle())
+                // Center: Large solid white Play button.
+                Button {
+                    guard let primaryPlayItem else { return }
+                    guard model.isConnected(to: primaryPlayItem.service) else { showingLogin = true; return }
+                    AppHaptics.shared.play(.controlTap)
+                    Task {
+                        do { try await model.playCatalog(primaryPlayItem) }
+                        catch is CancellationError {} catch { onFailure(error.localizedDescription) }
                     }
-                    .buttonStyle(MusicTactilePressStyle())
-                    .background(.white.opacity(0.18), in: Circle())
-                    .overlay { Circle().strokeBorder(.white.opacity(0.30), lineWidth: 0.6) }
-                    .accessibilityLabel(Text("在 \(detail.item.service.title) 打开"))
+                } label: {
+                    Image(systemName: "play.fill")
+                        .font(.system(size: 24, weight: .bold))
+                        .foregroundStyle(Color(red: 0.10, green: 0.12, blue: 0.20))
+                        .offset(x: 2)
+                        .frame(width: 62, height: 62)
+                        .background(.white, in: Circle())
+                        .shadow(color: .black.opacity(0.24), radius: 14, y: 6)
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                .disabled(primaryPlayItem == nil || model.isPerformingAction)
+                .opacity(primaryPlayItem == nil ? 0.5 : 1.0)
+                .accessibilityLabel("播放热门歌曲")
+                .accessibilityIdentifier("artistHeroPlay")
+
+                // Right: Favorite / Follow artist (`★`).
+                if supportsArtistFavorite {
+                    Button {
+                        toggleArtistFavorite()
+                    } label: {
+                        Group {
+                            if isUpdatingFavorite {
+                                ProgressView()
+                                    .tint(.white)
+                            } else {
+                                Image(systemName: starred ? "star.fill" : "star")
+                                    .font(.system(size: 18, weight: .semibold))
+                                    .foregroundStyle(starred ? Color.yellow : .white)
+                            }
+                        }
+                        .frame(width: 48, height: 48)
+                        .contentShape(Circle())
+                    }
+                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                    .musicLiquidGlass(in: Circle(), interactive: true, tint: starred ? accentGlow.opacity(0.24) : .white.opacity(0.08))
+                    .disabled(isUpdatingFavorite)
+                    .accessibilityLabel(starred ? String(localized: "已喜爱歌手") : String(localized: "喜爱歌手"))
+                    .accessibilityIdentifier("artistFavoriteButton")
+                } else {
+                    Color.clear
+                        .frame(width: 48, height: 48)
+                        .accessibilityHidden(true)
                 }
             }
         }
     }
 
+    private func toggleArtistFavorite() {
+        guard model.isConnected(to: detail.item.service) else { showingLogin = true; return }
+        if detail.item.service == .appleMusic, isFavorited == true {
+            MusicActionToastCenter.shared.show(String(localized: "已喜爱歌手 \(detail.item.name)"), symbol: "star.fill")
+            return
+        }
+        AppHaptics.shared.play(.controlTap)
+        isUpdatingFavorite = true
+        Task {
+            defer { isUpdatingFavorite = false }
+            do {
+                if detail.item.service == .appleMusic {
+                    try await model.mutateAppleLibrary { try await $0.favorite(detail.item) }
+                    isFavorited = true
+                    MusicActionToastCenter.shared.show(String(localized: "已喜爱歌手 \(detail.item.name)"), symbol: "star.fill")
+                } else if detail.item.service == .netease {
+                    let next = !(isFavorited ?? false)
+                    try await model.mutateNetEase { try await $0.setFavorite(detail.item, enabled: next) }
+                    isFavorited = next
+                    MusicActionToastCenter.shared.show(
+                        next ? String(localized: "已关注歌手 \(detail.item.name)") : String(localized: "已取消关注"),
+                        symbol: next ? "star.fill" : "star"
+                    )
+                }
+            } catch is CancellationError {}
+            catch { onFailure(error.localizedDescription) }
+        }
+    }
+
     private func floatingCompactHeader(accentGlow: Color) -> some View {
         HStack(spacing: 10) {
-            CatalogArtwork(url: detail.item.artworkURL, size: 32, isArtist: true)
+            CatalogArtwork(url: detail.item.artworkURL, size: 30, isArtist: true)
             Text(detail.item.name)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
-            Spacer(minLength: 8)
+            Spacer(minLength: 6)
             if let firstSong = detail.highlights.first(where: { $0.item.canPlay })?.item {
                 Button {
                     AppHaptics.shared.play(.controlTap)
@@ -295,9 +358,9 @@ struct ArtistHeroDetailView<Children: View>: View {
                     }
                 } label: {
                     Image(systemName: "play.fill")
-                        .font(.system(size: 13, weight: .bold))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: 30, height: 30)
                         .background(accentGlow, in: Circle())
                 }
                 .buttonStyle(MusicTactilePressStyle())
@@ -307,84 +370,157 @@ struct ArtistHeroDetailView<Children: View>: View {
         .padding(.vertical, 6)
         .musicLiquidGlass(in: Capsule(), interactive: true)
         .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 12, y: 4)
-        .frame(maxWidth: 460)
+        .frame(maxWidth: 420)
     }
 
     private func latestReleaseCard(_ row: MusicCatalogRow, accentGlow: Color) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("最新发行")
-                .font(.title2.bold())
-                .padding(.horizontal, 4)
-                .accessibilityAddTraits(.isHeader)
-
-            let cardContent = HStack(spacing: 16) {
-                CatalogArtwork(url: row.item.artworkURL, size: 92, isArtist: false)
-                    .shadow(color: accentGlow.opacity(0.32), radius: 14, y: 6)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    Text(row.item.releaseDate ?? String(localized: "最新发布"))
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(accentGlow)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(accentGlow.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Capsule())
-
-                    Text(row.item.name)
-                        .font(.headline.weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-
-                    if !row.item.subtitle.isEmpty {
-                        Text(row.item.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                Image(systemName: "chevron.forward")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
+        let canAddRelease: Bool = {
+            if row.item.service == .appleMusic {
+                return model.appleMusicState.capabilities.canModifyLibrary && row.item.scope == .catalog
             }
-            .padding(14)
-            .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            if row.item.service == .netease {
+                return row.item.kind == .album || row.item.kind == .playlist
+            }
+            return false
+        }()
 
-            Group {
-                if let resource = row.item.resource {
-                    NavigationLink(value: CatalogRoute.resource(resource)) {
-                        cardContent
-                    }
-                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
-                } else {
-                    cardContent
+        let releaseBody = HStack(spacing: 14) {
+            CatalogArtwork(url: row.item.artworkURL, size: 96, isArtist: false)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(.white.opacity(colorScheme == .dark ? 0.22 : 0.50), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.14), radius: 12, y: 6)
+
+            VStack(alignment: .leading, spacing: 4) {
+                if let dateText = ArtistReleaseDateFormatter.display(row.item.releaseDate) {
+                    Text(dateText)
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Text(row.item.name)
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(2)
+
+                if let count = row.item.albumTrackCount, count > 0 {
+                    Text("\(count.formatted()) 首歌曲")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                } else if !row.item.subtitle.isEmpty {
+                    Text(row.item.subtitle)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
                 }
             }
-            .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 26, style: .continuous), interactive: true, tint: accentGlow.opacity(0.14))
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+
+        return HStack(spacing: 12) {
+            if let resource = row.item.resource {
+                NavigationLink(value: CatalogRoute.resource(resource)) {
+                    releaseBody
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
+            } else {
+                releaseBody
+            }
+
+            if canAddRelease {
+                Button {
+                    addLatestRelease(row.item)
+                } label: {
+                    Group {
+                        if isAddingLatest {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: latestAdded ? "checkmark" : "plus")
+                                .font(.system(size: 15, weight: .semibold))
+                                .foregroundStyle(latestAdded ? accentGlow : .primary)
+                        }
+                    }
+                    .frame(width: 36, height: 36)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.90))
+                .musicLiquidGlass(in: Circle(), interactive: true, tint: latestAdded ? accentGlow.opacity(0.18) : nil)
+                .disabled(isAddingLatest || latestAdded)
+                .accessibilityLabel(latestAdded ? String(localized: "已加入资料库") : String(localized: "加入资料库"))
+            }
+        }
+        .padding(14)
+        .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, tint: colorScheme == .dark ? .white.opacity(0.04) : nil)
+    }
+
+    private func addLatestRelease(_ item: MusicCatalogItem) {
+        guard model.isConnected(to: item.service) else { showingLogin = true; return }
+        AppHaptics.shared.play(.controlTap)
+        isAddingLatest = true
+        Task {
+            defer { isAddingLatest = false }
+            do {
+                if item.service == .appleMusic {
+                    try await model.mutateAppleLibrary { try await $0.addToLibrary(item) }
+                    latestAdded = true
+                    MusicActionToastCenter.shared.show(String(localized: "已加入资料库"), symbol: "checkmark.circle.fill")
+                } else if item.service == .netease {
+                    try await model.mutateNetEase { try await $0.setFavorite(item, enabled: true) }
+                    latestAdded = true
+                    MusicActionToastCenter.shared.show(String(localized: "已收藏专辑"), symbol: "checkmark.circle.fill")
+                }
+            } catch is CancellationError {}
+            catch { onFailure(error.localizedDescription) }
         }
     }
 
     private var topSongsSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("热门歌曲")
-                .font(.title2.bold())
-                .padding(.horizontal, 4)
-                .accessibilityAddTraits(.isHeader)
+        let displayed = Array(detail.highlights.prefix(5))
+        return VStack(alignment: .leading, spacing: 8) {
+            Group {
+                if detail.highlights.count > 5 {
+                    NavigationLink(value: CatalogRoute.artistTopSongs(artistName: detail.item.name, rows: detail.highlights)) {
+                        HStack(spacing: 6) {
+                            Text("热门歌曲")
+                                .font(.title2.bold())
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 40, alignment: .leading)
+                    }
+                    .buttonStyle(MusicContentButtonStyle())
+                } else {
+                    Text("热门歌曲")
+                        .font(.title2.bold())
+                }
+            }
+            .accessibilityAddTraits(.isHeader)
 
+            // Native Apple Music borderless track list sitting directly over the ambient canvas.
             VStack(spacing: 0) {
-                ForEach(Array(detail.highlights.enumerated()), id: \.element.id) { index, row in
+                ForEach(Array(displayed.enumerated()), id: \.element.id) { index, row in
                     if index > 0 {
                         Rectangle()
-                            .fill(Color.primary.opacity(0.08))
+                            .fill(Color.primary.opacity(0.09))
                             .frame(height: 0.5)
                             .padding(.leading, 56)
                     }
-                    CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
+                    CatalogRowView(
+                        model: model,
+                        row: row,
+                        tapToPlay: true,
+                        compact: true,
+                        subtitleStyle: .artistTopSong
+                    )
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 6)
-            .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
         }
     }
 
@@ -392,7 +528,6 @@ struct ArtistHeroDetailView<Children: View>: View {
         VStack(alignment: .leading, spacing: 12) {
             Text("精选歌单")
                 .font(.title2.bold())
-                .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
 
             ScrollView(.horizontal) {
@@ -408,44 +543,10 @@ struct ArtistHeroDetailView<Children: View>: View {
         }
     }
 
-    private func aboutArtistSection(_ about: String, accentGlow: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("关于这位歌手")
-                .font(.title2.bold())
-                .padding(.horizontal, 4)
-                .accessibilityAddTraits(.isHeader)
-
-            ZStack(alignment: .topLeading) {
-                if let heroImage {
-                    Image(uiImage: heroImage)
-                        .resizable()
-                        .scaledToFill()
-                        .blur(radius: 36)
-                        .opacity(colorScheme == .dark ? 0.30 : 0.16)
-                        .clipped()
-                }
-
-                VStack(alignment: .leading, spacing: 10) {
-                    Image(systemName: "quote.opening")
-                        .font(.title.weight(.bold))
-                        .foregroundStyle(accentGlow.opacity(0.75))
-                        .accessibilityHidden(true)
-
-                    MusicDetailDescription(text: about)
-                }
-                .padding(20)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            .clipShape(RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
-            .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
-        }
-    }
-
     private var relatedArtistsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("相似艺人")
                 .font(.title2.bold())
-                .padding(.horizontal, 4)
                 .accessibilityAddTraits(.isHeader)
 
             ScrollView(.horizontal) {
@@ -482,6 +583,244 @@ struct ArtistHeroDetailView<Children: View>: View {
             }
             .scrollIndicators(.hidden)
             .scrollClipDisabled()
+        }
+    }
+}
+
+/// Frosted modal biography sheet opened by the `i` button on the Apple Music Artist hero bar.
+struct ArtistAboutSheet: View {
+    let detail: MusicCatalogDetail
+    let heroImage: UIImage?
+    let theme: MusicArtworkTheme
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let accentGlow = theme.accentGlow(for: colorScheme)
+
+        NavigationStack {
+            ZStack(alignment: .top) {
+                MusicAmbientCanvas(theme: theme, height: 520, intensity: 0.95)
+
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 20) {
+                        HStack(spacing: 16) {
+                            CatalogArtwork(url: detail.item.artworkURL, size: 72, isArtist: true)
+                                .shadow(color: accentGlow.opacity(0.35), radius: 12, y: 5)
+
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(detail.item.name)
+                                    .font(.title2.weight(.bold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(2)
+                                Text("关于歌手")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                        }
+
+                        if !detail.genres.isEmpty {
+                            FlowChipLayout(spacing: 8, lineSpacing: 8) {
+                                ForEach(detail.genres, id: \.self) { genre in
+                                    Text(genre)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(accentGlow)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 5)
+                                        .background(accentGlow.opacity(colorScheme == .dark ? 0.22 : 0.12), in: Capsule())
+                                }
+                            }
+                        }
+
+                        if let about = MusicCatalogText.description(detail.about) {
+                            Text(about)
+                                .font(.body)
+                                .lineSpacing(6)
+                                .foregroundStyle(.primary.opacity(0.92))
+                                .textSelection(.enabled)
+                        } else {
+                            ContentUnavailableView(
+                                "暂无歌手简介",
+                                systemImage: "person.text.rectangle",
+                                description: Text("当前音乐服务未提供 \(detail.item.name) 的详细简介。")
+                            )
+                            .padding(.top, 12)
+                        }
+
+                        if detail.item.externalURL != nil {
+                            HStack(spacing: 12) {
+                                if let url = detail.item.externalURL {
+                                    ShareLink(item: url) {
+                                        Label("分享", systemImage: "square.and.arrow.up")
+                                            .font(.subheadline.weight(.semibold))
+                                            .padding(.horizontal, 16)
+                                            .frame(minHeight: 42)
+                                    }
+                                    .musicLiquidGlass(in: Capsule(), interactive: true)
+                                }
+                                CatalogExternalLink(item: detail.item)
+                                    .font(.subheadline.weight(.semibold))
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 42)
+                                    .musicLiquidGlass(in: Capsule(), interactive: true)
+                            }
+                            .padding(.top, 6)
+                        }
+                    }
+                    .padding(22)
+                }
+                .scrollIndicators(.hidden)
+            }
+            .navigationTitle("关于 \(detail.item.name)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+/// Borderless full list of an artist's top songs pushed from `热门歌曲 >`.
+struct ArtistTopSongsView: View {
+    @Bindable var model: AppModel
+    let artistName: String
+    let rows: [MusicCatalogRow]
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artistName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("热门歌曲")
+                            .font(.largeTitle.bold())
+                    }
+                    .padding(.top, 56)
+
+                    LazyVStack(spacing: 0) {
+                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                            if index > 0 {
+                                Rectangle()
+                                    .fill(Color.primary.opacity(0.09))
+                                    .frame(height: 0.5)
+                                    .padding(.leading, 56)
+                            }
+                            CatalogRowView(
+                                model: model,
+                                row: row,
+                                tapToPlay: true,
+                                compact: true,
+                                subtitleStyle: .artistTopSong
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 36)
+                .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .musicHideTopScrollEdge()
+
+            HStack {
+                Button {
+                    AppHaptics.shared.play(.selection)
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                .musicLiquidGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("返回")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+        .background { MusicInteractivePopEnabler() }
+        .musicBorderlessNavigation()
+    }
+}
+
+/// Paginated full album grid pushed from `专辑 >` on the artist page.
+struct ArtistAllAlbumsView: View {
+    @Bindable var model: AppModel
+    let store: MusicCatalogStore
+    let artistName: String
+    let query: MusicCatalogQuery
+
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        let state = store.page(query)
+        ZStack(alignment: .top) {
+            MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(artistName)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.secondary)
+                        Text("catalog.albums")
+                            .font(.largeTitle.bold())
+                    }
+                    .padding(.top, 56)
+
+                    MusicCatalogGrid(model: model, rows: state.rows)
+
+                    CatalogPageFooter(state: state) { more, force in
+                        await state.load(query: query, provider: store.provider, more: more, force: force)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 36)
+                .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.hidden)
+            .musicHideTopScrollEdge()
+
+            HStack {
+                Button {
+                    AppHaptics.shared.play(.selection)
+                    dismiss()
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                .musicLiquidGlass(in: Circle(), interactive: true)
+                .accessibilityLabel("返回")
+                Spacer()
+            }
+            .padding(.horizontal, 16)
+            .padding(.top, 8)
+        }
+        .background { MusicInteractivePopEnabler() }
+        .musicBorderlessNavigation()
+        .task(id: query) {
+            await state.load(query: query, provider: store.provider)
         }
     }
 }

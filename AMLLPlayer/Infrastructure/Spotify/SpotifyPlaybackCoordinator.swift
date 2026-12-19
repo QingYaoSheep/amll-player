@@ -266,6 +266,15 @@ final class SpotifyPlaybackCoordinator: SpotifyPlaybackProviding {
         scheduleRefresh()
     }
 
+    func enqueue(_ item: MusicCatalogItem, next _: Bool) async throws {
+        guard item.service == .spotify, item.kind == .track, let uri = item.uri else {
+            throw MusicServiceError.unsupportedOperation
+        }
+        let token = try await session.validAccessToken()
+        try await webAPI.enqueue(accessToken: token, uri: uri, deviceID: clock.anchor?.device?.id)
+        scheduleRefresh()
+    }
+
     func transferPlayback(to deviceID: String) async throws {
         let token = try await session.validAccessToken()
         try await webAPI.transferPlayback(accessToken: token, deviceID: deviceID)

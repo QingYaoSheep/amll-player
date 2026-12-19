@@ -64,13 +64,18 @@ final class AppleMusicCatalog: MusicCatalogProviding {
         var parameters: [URLQueryItem] = []
         if resource.scope == .catalog, [.track, .album, .musicVideo].contains(resource.kind) {
             parameters.append(.init(name: "include", value: resource.kind == .track ? "artists,albums" : "artists"))
+        } else if resource.scope == .library, resource.kind == .track {
+            parameters.append(.init(name: "include", value: "catalog,artists,albums"))
         }
+        var extendFields: [String] = []
         if resource.scope == .catalog, resource.kind == .artist {
             parameters.append(.init(name: "views", value: "top-songs,latest-release,similar-artists,featured-playlists"))
-            parameters.append(.init(name: "extend", value: "editorialNotes,editorialArtwork"))
+            extendFields.append(contentsOf: ["editorialNotes", "editorialArtwork", "inFavorites"])
+        } else if [.track, .album, .playlist].contains(resource.kind) {
+            extendFields.append("inFavorites")
         }
-        if [.track, .album, .playlist].contains(resource.kind) {
-            parameters.append(.init(name: "extend", value: "inFavorites"))
+        if !extendFields.isEmpty {
+            parameters.append(.init(name: "extend", value: extendFields.joined(separator: ",")))
         }
         let data = try await session.api.send(AppleMusicAPI.request(path, parameters: parameters))
         try check(token, context)

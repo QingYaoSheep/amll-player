@@ -313,6 +313,27 @@ struct AppleMusicQueueView: View {
                             .frame(width: 28, height: 28)
                             .background(MusicProductStyle.accent.opacity(0.12), in: Circle())
                             .accessibilityHidden(true)
+                        if let trackID = item.id, !trackID.isEmpty, !item.isEpisode {
+                            let catalogItem = MusicCatalogItem(
+                                spotifyID: trackID,
+                                kind: .track,
+                                name: item.title,
+                                subtitle: item.artistLine,
+                                artworkURL: item.artworkURL,
+                                availability: .available,
+                                track: MusicTrack(
+                                    durationMS: Int(item.duration * 1000),
+                                    artists: item.artists.map { MusicArtist(id: "", name: $0) },
+                                    album: nil,
+                                    isrc: item.isrc
+                                ),
+                                service: .appleMusic,
+                                scope: item.resourceScope,
+                                catalogID: item.catalogID,
+                                albumName: item.albumTitle
+                            )
+                            TrackMoreMenuButton(model: model, item: catalogItem, compactHeight: 40)
+                        }
                     }
                     .padding(.vertical, 2)
                 }

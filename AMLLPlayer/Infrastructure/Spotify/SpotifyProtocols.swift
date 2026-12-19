@@ -98,10 +98,15 @@ protocol SpotifyWebAPIProviding: Sendable {
     ) async throws
     func transferPlayback(accessToken: String, deviceID: String) async throws
     func play(accessToken: String, contextURI: String, position: Int, deviceID: String?) async throws
+    func enqueue(accessToken: String, uri: String, deviceID: String?) async throws
 }
 
 extension SpotifyWebAPIProviding {
     func play(accessToken _: String, contextURI _: String, position _: Int, deviceID _: String?) async throws {
+        throw SpotifyServiceError.transport
+    }
+
+    func enqueue(accessToken _: String, uri _: String, deviceID _: String?) async throws {
         throw SpotifyServiceError.transport
     }
 }

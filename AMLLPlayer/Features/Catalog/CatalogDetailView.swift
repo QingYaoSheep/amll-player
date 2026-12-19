@@ -77,27 +77,7 @@ private struct CatalogDetailContent: View {
                 Spacer(minLength: 8)
 
                 if let detail = state.value {
-                    Menu {
-                        if let url = detail.item.externalURL { ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") } }
-                        CatalogExternalLink(item: detail.item)
-                        if detail.item.service == .netease {
-                            NetEaseItemActions(model: model, item: detail.item,
-                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
-                        } else if detail.item.service == .appleMusic {
-                            AppleMusicItemActions(model: model, item: detail.item,
-                                onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
-                        }
-                        if detail.item.editablePlaylist { Button("编辑歌单", systemImage: "pencil") { editingPlaylist = detail.item } }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(.primary)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .musicLiquidGlass(in: Circle(), interactive: true)
-                    .accessibilityLabel("更多操作")
-                    .accessibilityIdentifier("catalogDetailActions")
+                    topTrailingControls(for: detail)
                 }
             }
             .padding(.horizontal, 16)
@@ -143,22 +123,18 @@ private struct CatalogDetailContent: View {
                         VStack(alignment: .leading, spacing: 10) {
                             Text("热门歌曲")
                                 .font(.title2.bold())
-                                .padding(.horizontal, 6)
                                 .accessibilityAddTraits(.isHeader)
                             VStack(spacing: 0) {
                                 ForEach(Array(detail.highlights.enumerated()), id: \.element.id) { index, row in
                                     if index > 0 {
                                         Rectangle()
-                                            .fill(Color.primary.opacity(0.08))
+                                            .fill(Color.primary.opacity(0.09))
                                             .frame(height: 0.5)
                                             .padding(.leading, 56)
                                     }
                                     CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
                         }
                     }
                     if let query = detail.children {
@@ -388,6 +364,86 @@ private struct CatalogDetailContent: View {
         }
     }
 
+    @ViewBuilder private func topTrailingControls(for detail: MusicCatalogDetail) -> some View {
+        let menu = Menu {
+            if let url = detail.item.externalURL {
+                ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+            }
+            CatalogExternalLink(item: detail.item)
+            if detail.item.kind == .artist {
+                if detail.item.service == .appleMusic, model.appleMusicState.capabilities.canFavorite {
+                    Button(detail.item.inFavorites == true ? String(localized: "已喜爱歌手") : String(localized: "喜爱歌手"),
+                           systemImage: detail.item.inFavorites == true ? "star.fill" : "star") {
+                        Task {
+                            do {
+                                try await model.mutateAppleLibrary { try await $0.favorite(detail.item) }
+                                MusicActionToastCenter.shared.show(String(localized: "已喜爱歌手 \(detail.item.name)"), symbol: "star.fill")
+                            } catch is CancellationError {}
+                            catch { failure = error.localizedDescription }
+                        }
+                    }
+                    .disabled(detail.item.inFavorites == true)
+                } else if detail.item.service == .netease {
+                    let isFollowed = detail.item.inFavorites == true
+                    Button(isFollowed ? String(localized: "取消关注歌手") : String(localized: "关注歌手"),
+                           systemImage: isFollowed ? "star.fill" : "star") {
+                        Task {
+                            do {
+                                try await model.mutateNetEase { try await $0.setFavorite(detail.item, enabled: !isFollowed) }
+                                MusicActionToastCenter.shared.show(
+                                    !isFollowed ? String(localized: "已关注歌手 \(detail.item.name)") : String(localized: "已取消关注"),
+                                    symbol: !isFollowed ? "star.fill" : "star"
+                                )
+                            } catch is CancellationError {}
+                            catch { failure = error.localizedDescription }
+                        }
+                    }
+                }
+            } else if detail.item.service == .netease {
+                NetEaseItemActions(model: model, item: detail.item,
+                    onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
+            } else if detail.item.service == .appleMusic {
+                AppleMusicItemActions(model: model, item: detail.item,
+                    onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
+            }
+            if detail.item.editablePlaylist {
+                Button("编辑歌单", systemImage: "pencil") { editingPlaylist = detail.item }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("catalogDetailActions")
+
+        if let shareURL = detail.item.externalURL {
+            // Apple Music unified trailing Liquid Glass capsule: `[ Share | ••• ]`
+            HStack(spacing: 0) {
+                ShareLink(item: shareURL) {
+                    Image(systemName: "square.and.arrow.up")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("分享")
+
+                Rectangle()
+                    .fill(Color.primary.opacity(0.14))
+                    .frame(width: 0.5, height: 20)
+
+                menu
+            }
+            .musicLiquidGlass(in: Capsule(), interactive: true)
+        } else {
+            menu
+                .musicLiquidGlass(in: Circle(), interactive: true)
+        }
+    }
+
     private func load(force: Bool) async {
         await state.load(kind: kind, id: spotifyID, scope: scope, provider: store.provider, force: force)
     }
@@ -402,15 +458,31 @@ private struct CatalogDetailChildren: View {
     let query: MusicCatalogQuery
     @Bindable var state: MusicCatalogPageState
     let parent: MusicCatalogItem
+    @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline) {
-                Text(parent.kind == .artist ? String(localized: "catalog.albums") : String(localized: "catalog.tracks"))
-                    .font(.title2.bold())
-                    .padding(.horizontal, 6)
+                if parent.kind == .artist {
+                    NavigationLink(value: CatalogRoute.artistAlbums(artistName: parent.name, query: query)) {
+                        HStack(spacing: 6) {
+                            Text("catalog.albums")
+                                .font(.title2.bold())
+                                .foregroundStyle(.primary)
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                        .frame(minHeight: 40, alignment: .leading)
+                    }
+                    .buttonStyle(MusicContentButtonStyle())
                     .accessibilityAddTraits(.isHeader)
+                } else {
+                    Text("catalog.tracks")
+                        .font(.title2.bold())
+                        .accessibilityAddTraits(.isHeader)
+                }
                 Spacer()
-                if state.next != nil, let total = state.total {
+                if parent.kind != .artist, state.next != nil, let total = state.total {
                     Text("已加载 \(state.rows.count) / \(total)")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -420,14 +492,23 @@ private struct CatalogDetailChildren: View {
                 }
             }
             if parent.kind == .artist {
-                MusicCatalogGrid(model: model, rows: state.rows)
+                ScrollView(.horizontal) {
+                    LazyHStack(alignment: .top, spacing: 14) {
+                        ForEach(Array(state.rows.prefix(10))) { row in
+                            artistAlbumCard(row)
+                        }
+                    }
+                    .scrollTargetLayout()
+                }
+                .scrollIndicators(.hidden)
+                .scrollClipDisabled()
             } else {
-                // Keep exact 52pt vertical row pitch required by repeated-entries UI tests.
+                // Native Apple Music borderless track list maintaining exact 52pt vertical row pitch.
                 LazyVStack(spacing: 0) {
                     ForEach(Array(state.rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 {
                             Rectangle()
-                                .fill(Color.primary.opacity(0.08))
+                                .fill(Color.primary.opacity(0.09))
                                 .frame(height: 0.5)
                                 .padding(.leading, 76)
                         }
@@ -436,18 +517,60 @@ private struct CatalogDetailChildren: View {
                             showsPosition: true, compact: true)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
             }
             if state.error == .forbidden || state.error == .unavailable {
                 Text("catalog.metadataOnly").foregroundStyle(.secondary)
                 CatalogExternalLink(item: parent)
-            } else {
+            } else if parent.kind != .artist {
                 CatalogPageFooter(state: state) { more, force in
                     await state.load(query: query, provider: store.provider, more: more, force: force)
                 }
+            } else if state.isLoading && state.rows.isEmpty {
+                ProgressView().frame(maxWidth: .infinity)
             }
         }.task(id: query) { await state.load(query: query, provider: store.provider) }
+    }
+
+    private func artistAlbumCard(_ row: MusicCatalogRow) -> some View {
+        let card = VStack(alignment: .leading, spacing: 7) {
+            CatalogArtwork(url: row.item.artworkURL, size: 156, isArtist: false)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .strokeBorder(.white.opacity(colorScheme == .dark ? 0.18 : 0.45), lineWidth: 0.5)
+                }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.12), radius: 10, y: 5)
+
+            Text(row.item.name)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+
+            if let year = ArtistReleaseDateFormatter.year(row.item.releaseDate) {
+                Text(year)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            } else if !row.item.subtitle.isEmpty {
+                Text(row.item.subtitle)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+        }
+        .frame(width: 156, alignment: .leading)
+        .contentShape(Rectangle())
+
+        return Group {
+            if let resource = row.item.resource {
+                NavigationLink(value: CatalogRoute.resource(resource)) {
+                    card
+                }
+                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.96))
+            } else {
+                card
+            }
+        }
     }
 }

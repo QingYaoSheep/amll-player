@@ -262,15 +262,38 @@ struct NetEaseSharedSongDetail: View {
     let model: AppModel
     let songID: String
     @Environment(\.dismiss) private var dismiss
+    @State private var path = NavigationPath()
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             CatalogDetailView(model: model, store: model.catalog, kind: .track, spotifyID: songID)
+                .navigationDestination(for: CatalogRoute.self) { route in
+                    switch route {
+                    case let .detail(kind, id):
+                        CatalogDetailView(model: model, store: model.catalog, kind: kind, spotifyID: id)
+                    case let .resource(resource):
+                        CatalogDetailView(model: model, store: model.catalog, kind: resource.kind, spotifyID: resource.rawValue, scope: resource.scope)
+                    case let .artistTopSongs(artistName, rows):
+                        ArtistTopSongsView(model: model, artistName: artistName, rows: rows)
+                    case let .artistAlbums(artistName, query):
+                        ArtistAllAlbumsView(model: model, store: model.catalog, artistName: artistName, query: query)
+                    case let .home(section):
+                        MusicHomeCollectionView(model: model, home: model.catalog.home, section: section)
+                    case .replay:
+                        MusicReplayView(model: model, home: model.catalog.home)
+                    case let .collection(section):
+                        CatalogCollectionView(model: model, store: model.catalog, section: section)
+                    }
+                }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("关闭", systemImage: "xmark") { dismiss() }
                     }
                 }
         }
+        .environment(\.catalogNavigate, CatalogNavigateAction { route in
+            path.append(route)
+        })
+        .overlay(alignment: .top) { MusicActionToastOverlay() }
     }
 }

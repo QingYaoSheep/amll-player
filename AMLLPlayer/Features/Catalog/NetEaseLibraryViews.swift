@@ -279,12 +279,17 @@ struct NetEaseQueueView: View {
         let playback = model.netEasePlayback
         return ForEach(entries) { entry in
             let isCurrent = entry.id == playback.queue.currentID
-            Button {
-                Task {
-                    do { try await playback.selectEntry(entry.id) } catch { failure = error.localizedDescription }
+            HStack(spacing: 4) {
+                Button {
+                    Task {
+                        do { try await playback.selectEntry(entry.id) } catch { failure = error.localizedDescription }
+                    }
+                } label: {
+                    queueRow(entry)
                 }
-            } label: {
-                queueRow(entry)
+                .buttonStyle(MusicContentButtonStyle())
+
+                TrackMoreMenuButton(model: model, item: entry.item, compactHeight: 40)
             }
             .listRowBackground(isCurrent ? MusicProductStyle.accent.opacity(0.08) : nil)
         }

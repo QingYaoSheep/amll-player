@@ -7,6 +7,8 @@ enum CatalogRoute: Hashable {
     case collection(SpotifyLibrarySection)
     case detail(SpotifyCatalogKind, String)
     case resource(MusicResourceID)
+    case artistTopSongs(artistName: String, rows: [MusicCatalogRow])
+    case artistAlbums(artistName: String, query: MusicCatalogQuery)
 }
 
 struct CatalogArtwork: View {
@@ -215,6 +217,7 @@ struct CatalogPlayButton: View {
     var position: Int?
     var compact = true
     var tintedPill = false
+    var minimal = false
     @State private var failure: String?
     @State private var showingLogin = false
 
@@ -229,7 +232,13 @@ struct CatalogPlayButton: View {
         } label: {
             if compact {
                 Group {
-                    if tintedPill {
+                    if minimal {
+                        Image(systemName: "play.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(MusicProductStyle.accent)
+                            .frame(width: 28, height: 28)
+                            .background(MusicProductStyle.accent.opacity(0.12), in: Circle())
+                    } else if tintedPill {
                         Image(systemName: "play.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(MusicProductStyle.accent)
@@ -265,6 +274,11 @@ struct CatalogPlayButton: View {
     }
 }
 
+enum CatalogRowSubtitleStyle {
+    case standard
+    case artistTopSong
+}
+
 struct CatalogRowView: View {
     @Bindable var model: AppModel
     let row: SpotifyCatalogRow
@@ -274,14 +288,31 @@ struct CatalogRowView: View {
     var parentPlaylist: MusicCatalogItem?
     var showsPosition = false
     var compact = false
+    var subtitleStyle: CatalogRowSubtitleStyle = .standard
     @Environment(\.dynamicTypeSize) private var typeSize
     @State private var showingLogin = false
     @State private var netEasePlaylistItem: MusicCatalogItem?
     @State private var playlistItem: MusicCatalogItem?
     @State private var failure: String?
 
+    private var isPlaying: Bool {
+        MusicTrackNowPlayingMatcher.isPlaying(row.item, snapshot: model.playbackSnapshot)
+    }
+
+    private var subtitleText: String {
+        if subtitleStyle == .artistTopSong {
+            let parts = [row.item.albumName, ArtistReleaseDateFormatter.year(row.item.releaseDate)]
+                .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !parts.isEmpty {
+                return parts.joined(separator: " · ")
+            }
+        }
+        return row.item.subtitle
+    }
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 0) {
             if tapToPlay, row.item.kind == .track, row.item.canPlay {
                 Button {
                     onSelect?()
@@ -299,24 +330,42 @@ struct CatalogRowView: View {
             } else {
                 label
             }
-            if row.item.canPlay {
-                CatalogPlayButton(model: model, item: row.item, contextURI: contextURI, position: row.position, tintedPill: true)
-            }
-        }
-        .contextMenu {
-            if row.item.service == .netease {
-                NetEaseItemActions(model: model, item: row.item, onChoosePlaylist: { netEasePlaylistItem = $0 }, onFailure: { failure = $0 })
-                if let parentPlaylist, parentPlaylist.libraryWritable, parentPlaylist.kind == .playlist {
-                    Button("从歌单移除此歌曲", role: .destructive) {
-                        Task { do { try await model.mutateNetEase { try await $0.remove(row.item, from: parentPlaylist) } }
-                            catch is CancellationError {} catch { failure = error.localizedDescription } }
+            if row.item.canPlay || row.item.kind == .track {
+                HStack(spacing: 0) {
+                    if row.item.canPlay {
+                        CatalogPlayButton(model: model, item: row.item, contextURI: contextURI, position: row.position, minimal: true)
+                    }
+                    if row.item.kind == .track {
+                        TrackMoreMenuButton(model: model, item: row.item, parentPlaylist: parentPlaylist, compactHeight: 44)
                     }
                 }
             }
-            CatalogExternalLink(item: row.item)
-            if row.item.service == .appleMusic {
-                AppleMusicItemActions(model: model, item: row.item,
-                                      onChoosePlaylist: { playlistItem = $0 }, onFailure: { failure = $0 })
+        }
+        .contextMenu {
+            if row.item.kind == .track {
+                TrackContextMenuContent(
+                    model: model,
+                    item: row.item,
+                    parentPlaylist: parentPlaylist,
+                    onChoosePlaylist: { item in
+                        if item.service == .netease { netEasePlaylistItem = item }
+                        else { playlistItem = item }
+                    },
+                    onRequireLogin: { showingLogin = true },
+                    onFailure: { failure = $0 }
+                )
+            } else {
+                if row.item.service == .netease {
+                    NetEaseItemActions(model: model, item: row.item, onChoosePlaylist: { netEasePlaylistItem = $0 }, onFailure: { failure = $0 })
+                }
+                if let url = row.item.externalURL {
+                    ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+                }
+                CatalogExternalLink(item: row.item)
+                if row.item.service == .appleMusic {
+                    AppleMusicItemActions(model: model, item: row.item,
+                                          onChoosePlaylist: { playlistItem = $0 }, onFailure: { failure = $0 })
+                }
             }
         }
         .sheet(isPresented: $showingLogin) { MusicLoginSheet(model: model, service: row.item.service) }
@@ -334,14 +383,42 @@ struct CatalogRowView: View {
     private var label: some View {
         HStack(spacing: 12) {
             if showsPosition, let position = row.position {
-                Text(position + 1, format: .number).font(.subheadline.monospacedDigit())
-                    .foregroundStyle(.secondary).frame(minWidth: 24)
+                if isPlaying {
+                    Image(systemName: "waveform")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(MusicProductStyle.accent)
+                        .frame(minWidth: 22)
+                } else {
+                    Text(position + 1, format: .number)
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                        .frame(minWidth: 22)
+                }
             }
-            CatalogArtwork(url: row.item.artworkURL, size: compact ? 44 : 52, isArtist: row.item.kind == .artist)
-            VStack(alignment: .leading, spacing: compact ? 2 : 4) {
-                Text(row.item.name).font(.body.weight(.medium)).lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                if !row.item.subtitle.isEmpty {
-                    Text(row.item.subtitle).font(.caption).foregroundStyle(.secondary)
+            CatalogArtwork(url: row.item.artworkURL, size: compact ? 44 : 48, isArtist: row.item.kind == .artist)
+                .overlay {
+                    if isPlaying && !showsPosition {
+                        RoundedRectangle(cornerRadius: min(16, (compact ? 44 : 48) / 6), style: .continuous)
+                            .fill(.black.opacity(0.38))
+                        Image(systemName: "waveform")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                    }
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 5) {
+                    Text(row.item.name)
+                        .font(.body.weight(isPlaying ? .semibold : .medium))
+                        .foregroundStyle(isPlaying ? MusicProductStyle.accent : .primary)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : (compact ? 1 : 2))
+                    if row.item.isExplicit && !typeSize.isAccessibilitySize {
+                        MusicExplicitBadge()
+                    }
+                }
+                if !subtitleText.isEmpty {
+                    Text(subtitleText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                         .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
                 }
                 if !compact || typeSize.isAccessibilitySize {
@@ -354,11 +431,12 @@ struct CatalogRowView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            if compact && !typeSize.isAccessibilitySize {
+            if compact && !typeSize.isAccessibilitySize && row.item.kind != .track {
                 duration.fixedSize()
             }
         }
-        .padding(.vertical, 4)
+        .padding(.vertical, compact ? 4 : 6)
+        .frame(minHeight: compact ? 52 : 60)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
     }

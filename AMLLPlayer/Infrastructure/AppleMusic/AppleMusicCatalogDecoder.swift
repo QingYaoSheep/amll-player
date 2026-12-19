@@ -44,7 +44,9 @@ enum AppleMusicCatalogDecoder {
             catalogID: catalogID, inFavorites: a["inFavorites"] as? Bool,
             editablePlaylist: scope == .library && kind == .playlist && editableIDs.contains(id),
             libraryWritable: scope == .library && (a["canEdit"] as? Bool == true),
-            isExplicit: a["contentRating"] as? String == "explicit"
+            isExplicit: a["contentRating"] as? String == "explicit",
+            albumName: (a["albumName"] as? String) ?? album?.name,
+            albumTrackCount: kind == .album ? a["trackCount"] as? Int : nil
         )
         if kind == .artist || kind == .musicVideo {
             item = item.withAvailability(.metadataOnly)
@@ -167,6 +169,7 @@ private extension MusicCatalogItem {
         Self(spotifyID: spotifyID, kind: kind, name: name, subtitle: subtitle, artworkURL: artworkURL,
              availability: value, track: track, artists: artists, playlist: playlist, releaseDate: releaseDate,
              service: service, scope: scope, publicURL: publicURL, catalogID: catalogID, inFavorites: inFavorites,
-             editablePlaylist: editablePlaylist, libraryWritable: libraryWritable, isExplicit: isExplicit)
+             editablePlaylist: editablePlaylist, libraryWritable: libraryWritable, isExplicit: isExplicit,
+             albumName: albumName, albumTrackCount: albumTrackCount)
     }
 }

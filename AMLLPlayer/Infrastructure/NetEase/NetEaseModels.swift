@@ -11,6 +11,15 @@ enum NetEaseDecoder {
     static func artists(_ value: Any?) -> [MusicArtist] {
         (value as? [[String: Any]] ?? []).map { .init(id: id($0["id"]), name: $0["name"] as? String ?? "") }
     }
+    private static func formatPublishDate(_ value: Any?) -> String? {
+        guard let ms = (value as? NSNumber)?.doubleValue, ms > 0 else { return nil }
+        let date = Date(timeIntervalSince1970: ms / 1000.0)
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let c = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let y = c.year, let m = c.month, let d = c.day else { return nil }
+        return String(format: "%04d-%02d-%02d", y, m, d)
+    }
     static func item(_ value: [String: Any], kind: MusicCatalogKind, owner: String? = nil) -> MusicCatalogItem? {
         let identifier = id(value["id"])
         guard !identifier.isEmpty, let name = value["name"] as? String else { return nil }
@@ -29,9 +38,12 @@ enum NetEaseDecoder {
                      artists: art,
                      playlist: kind == .playlist ? .init(ownerName: creator["nickname"] as? String,
                                                         description: value["description"] as? String, total: value["trackCount"] as? Int) : nil,
+                     releaseDate: formatPublishDate(value["publishTime"]),
                      service: .netease, publicURL: URL(string: "https://music.163.com/#/\(kind == .track ? "song" : kind.rawValue)?id=\(identifier)"),
-                     catalogID: identifier, inFavorites: value["subscribed"] as? Bool,
-                     editablePlaylist: own && (value["specialType"] as? Int != 5), libraryWritable: own && (value["specialType"] as? Int != 5))
+                     catalogID: identifier, inFavorites: (value["subscribed"] as? Bool) ?? (value["followed"] as? Bool),
+                     editablePlaylist: own && (value["specialType"] as? Int != 5), libraryWritable: own && (value["specialType"] as? Int != 5),
+                     albumName: kind == .track ? (album["name"] as? String) : nil,
+                     albumTrackCount: kind == .album ? (value["size"] as? Int) : nil)
     }
     static func missingTrack(_ id: String) -> MusicCatalogItem {
         .init(spotifyID: id, kind: .track, name: String(localized: "不可用歌曲"), subtitle: "", artworkURL: nil,

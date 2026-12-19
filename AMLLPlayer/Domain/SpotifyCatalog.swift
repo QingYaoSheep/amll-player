@@ -74,6 +74,8 @@ struct MusicCatalogItem: Codable, Identifiable, Hashable, Sendable {
     var editablePlaylist = false
     var libraryWritable = false
     var isExplicit = false
+    var albumName: String? = nil
+    var albumTrackCount: Int? = nil
     var resource: MusicResourceID? {
         kind.map { MusicResourceID(service: service, kind: $0, scope: scope, rawValue: spotifyID) }
     }

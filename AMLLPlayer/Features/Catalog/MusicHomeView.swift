@@ -544,12 +544,25 @@ struct MusicHomeCard: View {
                     Button("随机播放", systemImage: "shuffle") { play(shuffled: true) }
                 }
             }
-            if row.item.service == .netease {
-                NetEaseItemActions(model: model, item: row.item, onChoosePlaylist: { choosing = $0 }, onFailure: { failure = $0 })
-            } else if row.item.service == .appleMusic {
-                AppleMusicItemActions(model: model, item: row.item, onChoosePlaylist: { choosing = $0 }, onFailure: { failure = $0 })
+            if row.item.kind == .track {
+                TrackContextMenuContent(
+                    model: model,
+                    item: row.item,
+                    onChoosePlaylist: { choosing = $0 },
+                    onRequireLogin: { login = true },
+                    onFailure: { failure = $0 }
+                )
+            } else {
+                if row.item.service == .netease {
+                    NetEaseItemActions(model: model, item: row.item, onChoosePlaylist: { choosing = $0 }, onFailure: { failure = $0 })
+                } else if row.item.service == .appleMusic {
+                    AppleMusicItemActions(model: model, item: row.item, onChoosePlaylist: { choosing = $0 }, onFailure: { failure = $0 })
+                }
+                if let url = row.item.externalURL {
+                    ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+                }
+                CatalogExternalLink(item: row.item)
             }
-            CatalogExternalLink(item: row.item)
         }
         .sheet(isPresented: $login) { MusicLoginSheet(model: model, service: row.item.service) }
         .sheet(item: $choosing) { item in
@@ -744,14 +757,43 @@ struct MusicHomeCollectionView: View {
     let section: MusicHomeSection
     var body: some View {
         let state = home.state(section.query)
-        List {
-            ForEach(state.rows) { CatalogRowView(model: model, row: $0, tapToPlay: true) }
-            if state.next != nil { Button("加载更多") { Task { await home.load(section.query, more: true) } }.disabled(state.isLoading) }
-            if state.isLoading { ProgressView() }
-            if let error = state.error { CatalogErrorView(error: error) { await home.load(section.query, more: state.next != nil, force: true) } }
-            if state.loadedAt != nil && state.rows.isEmpty && state.error == nil { Text("暂无内容").foregroundStyle(.secondary) }
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                ForEach(Array(state.rows.enumerated()), id: \.element.id) { index, row in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.09))
+                            .frame(height: 0.5)
+                            .padding(.leading, 56)
+                    }
+                    CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
+                }
+                if state.next != nil {
+                    Button("加载更多") { Task { await home.load(section.query, more: true) } }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(MusicProductStyle.accent)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: 44)
+                        .musicLiquidGlass(in: Capsule(), interactive: true)
+                        .padding(.top, 18)
+                        .disabled(state.isLoading)
+                }
+                if state.isLoading { ProgressView().padding(.top, 18) }
+                if let error = state.error {
+                    CatalogErrorView(error: error) { await home.load(section.query, more: state.next != nil, force: true) }
+                        .padding(.top, 12)
+                }
+                if state.loadedAt != nil && state.rows.isEmpty && state.error == nil {
+                    Text("暂无内容").foregroundStyle(.secondary).padding(.top, 36)
+                }
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: MusicCatalogLayout.maximumWidth)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.insetGrouped)
+        .scrollIndicators(.hidden)
+        .background { MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.65) }
         .navigationTitle(section.title)
         .toolbar(.visible, for: .navigationBar)
         .task { await home.load(section.query) }
@@ -764,24 +806,51 @@ struct MusicReplayView: View {
     let home: MusicHomeStore
     var body: some View {
         let state = home.state(.replay)
-        List {
-            if let summary = state.replay {
-                ForEach(summary.sections) { section in
-                    Section(section.title) {
-                        ForEach(section.items) { CatalogRowView(model: model, row: $0, tapToPlay: true) }
-                        if let query = section.query, section.next != nil {
-                            NavigationLink("查看全部", value: CatalogRoute.home(.init(id: section.id, title: section.title, query: query)))
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 24) {
+                if let summary = state.replay {
+                    ForEach(summary.sections) { section in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack {
+                                Text(section.title)
+                                    .font(.title2.bold())
+                                    .accessibilityAddTraits(.isHeader)
+                                Spacer()
+                                if let query = section.query, section.next != nil {
+                                    NavigationLink("查看全部", value: CatalogRoute.home(.init(id: section.id, title: section.title, query: query)))
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(MusicProductStyle.accent)
+                                }
+                            }
+                            VStack(spacing: 0) {
+                                ForEach(Array(section.items.enumerated()), id: \.element.id) { index, row in
+                                    if index > 0 {
+                                        Rectangle()
+                                            .fill(Color.primary.opacity(0.09))
+                                            .frame(height: 0.5)
+                                            .padding(.leading, 56)
+                                    }
+                                    CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
+                                }
+                            }
                         }
                     }
                 }
+                if state.isLoading { ProgressView().frame(maxWidth: .infinity).padding(.top, 24) }
+                if let error = state.error { CatalogErrorView(error: error) { await home.load(.replay, force: true) } }
+                if state.loadedAt != nil && state.replay == nil && !state.isLoading && state.error == nil {
+                    ContentUnavailableView("home.replayEmpty", systemImage: "music.note.list")
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 36)
+                }
             }
-            if state.isLoading { ProgressView() }
-            if let error = state.error { CatalogErrorView(error: error) { await home.load(.replay, force: true) } }
-            if state.loadedAt != nil && state.replay == nil && !state.isLoading && state.error == nil {
-                ContentUnavailableView("home.replayEmpty", systemImage: "music.note.list")
-            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 12)
+            .frame(maxWidth: MusicCatalogLayout.maximumWidth)
+            .frame(maxWidth: .infinity)
         }
-        .listStyle(.insetGrouped)
+        .scrollIndicators(.hidden)
+        .background { MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.65) }
         .navigationTitle(state.replay.map { String(localized: "\($0.year) 年度回顾") } ?? String(localized: "年度回顾"))
         .toolbar(.visible, for: .navigationBar)
         .task { await home.load(.replay) }

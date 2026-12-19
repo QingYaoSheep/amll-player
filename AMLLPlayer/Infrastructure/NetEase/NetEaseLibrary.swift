@@ -3,13 +3,16 @@ import Foundation
 @MainActor final class NetEaseLibrary: MusicLibraryMutating {
     let session: NetEaseSession
     let catalog: NetEaseCatalog
+    private var cachedLikedIDs: (context: UUID, ids: Set<String>, fetchedAt: Date)?
     init(session: NetEaseSession, catalog: NetEaseCatalog) { self.session = session; self.catalog = catalog }
+    func invalidateFavoriteCache() { cachedLikedIDs = nil }
     func favorite(_ item: MusicCatalogItem) async throws { try await setFavorite(item, enabled: true) }
     func setFavorite(_ item: MusicCatalogItem, enabled: Bool) async throws {
         let context = session.currentState.contextID
         guard item.service == .netease else { throw NetEaseError.invalidResponse }
         if item.kind == .track {
             _ = try await session.call("/radio/like", ["trackId": item.spotifyID, "like": enabled, "alg": "itembased", "time": 3])
+            cachedLikedIDs = nil
             let state = try await favoriteState(item)
             guard state == enabled else { throw NetEaseError.invalidResponse }
         } else if item.kind == .playlist {
@@ -17,14 +20,39 @@ import Foundation
             catalog.invalidate()
             let p = try await catalog.playlist(item.spotifyID, force: true)
             guard p["subscribed"] as? Bool == enabled else { throw NetEaseError.invalidResponse }
+        } else if item.kind == .artist {
+            _ = try await session.call(enabled ? "/artist/sub" : "/artist/unsub", ["artistId": item.spotifyID, "artistIds": "[\(item.spotifyID)]"])
+            catalog.invalidate()
+            let state = try await favoriteState(item)
+            guard state == enabled else { throw NetEaseError.invalidResponse }
+        } else if item.kind == .album {
+            _ = try await session.call("/album/sub", ["id": item.spotifyID, "t": enabled ? 1 : 0])
+            catalog.invalidate()
         } else { throw MusicServiceError.unsupportedOperation }
         try check(context)
         catalog.invalidate()
     }
+    func cachedTrackFavoriteState(_ item: MusicCatalogItem) -> Bool? {
+        guard item.kind == .track,
+              let cache = cachedLikedIDs,
+              cache.context == session.currentState.contextID,
+              Date().timeIntervalSince(cache.fetchedAt) < 30 else { return nil }
+        return cache.ids.contains(item.spotifyID)
+    }
     func favoriteState(_ item: MusicCatalogItem) async throws -> Bool {
         if item.kind == .track {
+            let context = session.currentState.contextID
+            if let cache = cachedLikedIDs, cache.context == context, Date().timeIntervalSince(cache.fetchedAt) < 30 {
+                return cache.ids.contains(item.spotifyID)
+            }
             let r = try await session.call("/song/like/get", ["uid": session.profile?.id ?? ""])
-            return (r["ids"] as? [Any] ?? []).contains { NetEaseDecoder.id($0) == item.spotifyID }
+            let ids = Set((r["ids"] as? [Any] ?? []).map(NetEaseDecoder.id).filter { !$0.isEmpty })
+            cachedLikedIDs = (context: context, ids: ids, fetchedAt: Date())
+            return ids.contains(item.spotifyID)
+        }
+        if item.kind == .artist {
+            let r = try await session.call("/v1/artist/" + item.spotifyID, [:])
+            return (r["artist"] as? [String: Any])?["followed"] as? Bool ?? false
         }
         let p = try await catalog.playlist(item.spotifyID, force: true)
         return p["subscribed"] as? Bool ?? false

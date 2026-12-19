@@ -181,6 +181,16 @@ actor SpotifyWebAPIClient: SpotifyWebAPIProviding {
         )
     }
 
+    func enqueue(accessToken: String, uri: String, deviceID: String?) async throws {
+        try await sendPlayerCommand(
+            path: "me/player/queue",
+            method: "POST",
+            accessToken: accessToken,
+            deviceID: deviceID,
+            additionalQuery: [URLQueryItem(name: "uri", value: uri)]
+        )
+    }
+
     private func sendPlayerCommand(
         path: String,
         method: String,

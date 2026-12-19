@@ -36,6 +36,7 @@ struct MusicBrowserView: View {
             } else { tabs }
         }
         .tint(MusicProductStyle.accent)
+        .overlay(alignment: .top) { MusicActionToastOverlay() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in CatalogImageCache.shared.clear() }
         .sheet(isPresented: $showingDevices) { DevicePickerView(model: model) }
         .onChange(of: model.catalog.identity) {
@@ -89,7 +90,27 @@ struct MusicBrowserView: View {
         .tabViewStyle(.sidebarAdaptable)
     }
     private func navigation(@ViewBuilder content: () -> some View) -> some View {
-        NavigationStack {
+        MusicTabNavigationStack(
+            model: model,
+            usesTabAccessory: usesTabAccessory,
+            playerNamespace: playerNamespace,
+            openPlayer: openPlayer,
+            content: content
+        )
+        .id(model.catalog.identity)
+    }
+}
+
+private struct MusicTabNavigationStack<Content: View>: View {
+    @Bindable var model: AppModel
+    let usesTabAccessory: Bool
+    let playerNamespace: Namespace.ID
+    let openPlayer: () -> Void
+    @ViewBuilder let content: () -> Content
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
             content()
                 .navigationDestination(for: CatalogRoute.self) { route in
                     switch route {
@@ -103,10 +124,16 @@ struct MusicBrowserView: View {
                         CatalogDetailView(model: model, store: model.catalog, kind: kind, spotifyID: id)
                     case let .resource(resource):
                         CatalogDetailView(model: model, store: model.catalog, kind: resource.kind, spotifyID: resource.rawValue, scope: resource.scope)
+                    case let .artistTopSongs(artistName, rows):
+                        ArtistTopSongsView(model: model, artistName: artistName, rows: rows)
+                    case let .artistAlbums(artistName, query):
+                        ArtistAllAlbumsView(model: model, store: model.catalog, artistName: artistName, query: query)
                     }
                 }
         }
-        .id(model.catalog.identity)
+        .environment(\.catalogNavigate, CatalogNavigateAction { route in
+            path.append(route)
+        })
         // Reserve space within the selected tab, above the system tab bar.
         // An inset around TabView itself does not protect its native controls.
         .safeAreaInset(edge: .bottom, spacing: usesTabAccessory ? 0 : 8) {
@@ -680,9 +707,6 @@ private struct MusicSearchGroup: View {
                         CatalogRowView(model: model, row: row, tapToPlay: true, onSelect: onSelect, compact: true)
                     }
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 6)
-                .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
             }
             if let error = state.error {
                 CatalogErrorView(error: error) { await state.load(query: query, provider: store.provider, force: true) }
@@ -727,15 +751,12 @@ struct CatalogRowsScrollView: View {
                                     Rectangle()
                                         .fill(Color.primary.opacity(0.08))
                                         .frame(height: 0.5)
-                                        .padding(.leading, compact ? 56 : 64)
+                                        .padding(.leading, compact ? 56 : 60)
                                 }
                                 CatalogRowView(model: model, row: row, tapToPlay: true, compact: compact)
                             }.id(row.id)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
                     .padding(.horizontal, 20)
                 }
             }

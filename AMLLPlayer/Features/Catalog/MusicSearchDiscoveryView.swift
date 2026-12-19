@@ -416,11 +416,45 @@ struct MusicSearchTopHitCard: View {
     @State private var theme: MusicArtworkTheme = .defaultTheme
     @State private var failure: String?
     @State private var showingLogin = false
+    @State private var choosingPlaylist: MusicCatalogItem?
 
     var body: some View {
         let isArtist = row.item.kind == .artist
         let accentGlow = theme.accentGlow(for: colorScheme)
-        let cardContent = ZStack(alignment: .bottomLeading) {
+        let primaryContent = HStack(spacing: 16) {
+            CatalogArtwork(url: row.item.artworkURL, size: 88, isArtist: isArtist)
+                .shadow(color: accentGlow.opacity(0.38), radius: 14, y: 6)
+
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 10, weight: .bold))
+                    Text("最佳匹配")
+                        .font(.caption2.weight(.bold))
+                }
+                .foregroundStyle(accentGlow)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 3)
+                .background(accentGlow.opacity(colorScheme == .dark ? 0.24 : 0.14), in: Capsule())
+
+                HStack(spacing: 5) {
+                    Text(row.item.name)
+                        .font(.title3.weight(.heavy))
+                        .foregroundStyle(.primary)
+                        .lineLimit(2)
+                    if row.item.isExplicit { MusicExplicitBadge() }
+                }
+
+                Text([row.item.kind?.title, row.item.subtitle].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentShape(Rectangle())
+
+        return ZStack(alignment: .bottomLeading) {
             if let image {
                 Image(uiImage: image)
                     .resizable()
@@ -431,64 +465,64 @@ struct MusicSearchTopHitCard: View {
                     .clipped()
             }
 
-            HStack(spacing: 16) {
-                CatalogArtwork(url: row.item.artworkURL, size: 88, isArtist: isArtist)
-                    .shadow(color: accentGlow.opacity(0.38), radius: 14, y: 6)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 5) {
-                        Image(systemName: "sparkles")
-                            .font(.system(size: 10, weight: .bold))
-                        Text("最佳匹配")
-                            .font(.caption2.weight(.bold))
+            HStack(spacing: 8) {
+                Group {
+                    if row.item.kind == .track, row.item.canPlay {
+                        Button {
+                            AppHaptics.shared.play(.controlTap)
+                            onSelect()
+                            guard model.isConnected(to: row.item.service) else { showingLogin = true; return }
+                            Task {
+                                do { try await model.playCatalog(row.item) }
+                                catch is CancellationError {} catch { failure = error.localizedDescription }
+                            }
+                        } label: { primaryContent }
+                        .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
+                    } else if let resource = row.item.resource {
+                        NavigationLink(value: CatalogRoute.resource(resource)) { primaryContent }
+                            .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
+                            .simultaneousGesture(TapGesture().onEnded { onSelect() })
+                    } else {
+                        primaryContent
                     }
-                    .foregroundStyle(accentGlow)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .background(accentGlow.opacity(colorScheme == .dark ? 0.24 : 0.14), in: Capsule())
-
-                    Text(row.item.name)
-                        .font(.title3.weight(.heavy))
-                        .foregroundStyle(.primary)
-                        .lineLimit(2)
-
-                    Text([row.item.kind?.title, row.item.subtitle].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
 
-                if row.item.canPlay {
-                    Button {
-                        AppHaptics.shared.play(.controlTap)
-                        onSelect()
-                        guard model.isConnected(to: row.item.service) else { showingLogin = true; return }
-                        Task {
-                            do { try await model.playCatalog(row.item) }
-                            catch is CancellationError {} catch { failure = error.localizedDescription }
+                HStack(spacing: 2) {
+                    if row.item.canPlay {
+                        Button {
+                            AppHaptics.shared.play(.controlTap)
+                            onSelect()
+                            guard model.isConnected(to: row.item.service) else { showingLogin = true; return }
+                            Task {
+                                do { try await model.playCatalog(row.item) }
+                                catch is CancellationError {} catch { failure = error.localizedDescription }
+                            }
+                        } label: {
+                            Image(systemName: "play.fill")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(width: 42, height: 42)
+                                .background(
+                                    LinearGradient(
+                                        colors: [accentGlow, MusicProductStyle.filledAccent],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    in: Circle()
+                                )
+                                .shadow(color: accentGlow.opacity(0.42), radius: 10, y: 4)
                         }
-                    } label: {
-                        Image(systemName: "play.fill")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(width: 46, height: 46)
-                            .background(
-                                LinearGradient(
-                                    colors: [accentGlow, MusicProductStyle.filledAccent],
-                                    startPoint: .topLeading,
-                                    endPoint: .bottomTrailing
-                                ),
-                                in: Circle()
-                            )
-                            .shadow(color: accentGlow.opacity(0.42), radius: 10, y: 4)
+                        .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                        .accessibilityLabel(Text("player.play") + Text(" " + row.item.name))
+                    } else {
+                        Image(systemName: "chevron.forward")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
                     }
-                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
-                    .accessibilityLabel(Text("player.play") + Text(" " + row.item.name))
-                } else {
-                    Image(systemName: "chevron.forward")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(.tertiary)
+
+                    if row.item.kind == .track {
+                        TrackMoreMenuButton(model: model, item: row.item, compactHeight: 44)
+                    }
                 }
             }
             .padding(16)
@@ -497,28 +531,27 @@ struct MusicSearchTopHitCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
         .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), interactive: true, tint: accentGlow.opacity(0.14))
         .shadow(color: accentGlow.opacity(colorScheme == .dark ? 0.24 : 0.12), radius: 16, y: 8)
-
-        Group {
-            if row.item.kind == .track, row.item.canPlay {
-                Button {
-                    AppHaptics.shared.play(.controlTap)
-                    onSelect()
-                    guard model.isConnected(to: row.item.service) else { showingLogin = true; return }
-                    Task {
-                        do { try await model.playCatalog(row.item) }
-                        catch is CancellationError {} catch { failure = error.localizedDescription }
-                    }
-                } label: { cardContent }
-                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
-            } else if let resource = row.item.resource {
-                NavigationLink(value: CatalogRoute.resource(resource)) { cardContent }
-                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.985))
-                    .simultaneousGesture(TapGesture().onEnded { onSelect() })
+        .contextMenu {
+            if row.item.kind == .track {
+                TrackContextMenuContent(
+                    model: model,
+                    item: row.item,
+                    onChoosePlaylist: { choosingPlaylist = $0 },
+                    onRequireLogin: { showingLogin = true },
+                    onFailure: { failure = $0 }
+                )
             } else {
-                cardContent
+                if let url = row.item.externalURL {
+                    ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
+                }
+                CatalogExternalLink(item: row.item)
             }
         }
         .sheet(isPresented: $showingLogin) { MusicLoginSheet(model: model, service: row.item.service) }
+        .sheet(item: $choosingPlaylist) { item in
+            if item.service == .netease { NetEasePlaylistChooser(model: model, item: item) }
+            else { AppleMusicPlaylistChooser(model: model, item: item) }
+        }
         .alert("播放未完成", isPresented: Binding(get: { failure != nil }, set: { if !$0 { failure = nil } })) {
             Button("好", role: .cancel) { failure = nil }
         } message: { Text(failure ?? "") }

@@ -242,7 +242,7 @@ final class AppModel {
         lockScreenKeepAlive.onIdleSleep = { [weak self] in
             self?.handleLockScreenKeepAliveIdleSleep()
         }
-        lyrics.onDisplayStateChanged = { [weak self] in
+        self.lyrics.onDisplayStateChanged = { [weak self] in
             guard let self, self.lockScreenLyricsEnabled else { return }
             self.lockScreenLyrics.synchronize(self)
         }

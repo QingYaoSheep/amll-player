@@ -270,9 +270,16 @@ final class AppleBackgroundTests: XCTestCase {
             config.saturation = 0
             config.blur = 1
             let grey = try render()
-            XCTAssertTrue(stride(from: 0, to: grey.count, by: 4).allSatisfy {
-                grey[$0] == grey[$0+1] && grey[$0] == grey[$0+2] && grey[$0+3] == 255
-            })
+            for offset in stride(from: 0, to: grey.count, by: 4) {
+                let blue: UInt8 = grey[offset]
+                let green: UInt8 = grey[offset + 1]
+                let red: UInt8 = grey[offset + 2]
+                let alpha: UInt8 = grey[offset + 3]
+                if blue != green || green != red || alpha != 255 {
+                    XCTFail("Expected opaque grey at byte offset \(offset), got \(red) \(green) \(blue) \(alpha)")
+                    break
+                }
+            }
         }
     }
 

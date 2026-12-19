@@ -38,9 +38,11 @@ enum MusicArtworkColorSampler {
 struct MusicLiquidGlassSurface<S: InsettableShape>: ViewModifier {
     let shape: S
     var interactive = false
+    var tint: Color? = nil
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         if reduceTransparency {
@@ -48,19 +50,46 @@ struct MusicLiquidGlassSurface<S: InsettableShape>: ViewModifier {
                 .background(Color(uiColor: .secondarySystemBackground), in: shape)
                 .overlay { border }
         } else if #available(iOS 26.0, *) {
-            content
-                .glassEffect(.regular.interactive(interactive && !reduceMotion), in: shape)
-                .overlay {
-                    if contrast == .increased {
-                        shape.strokeBorder(Color.primary.opacity(0.35), lineWidth: 1)
-                    }
+            Group {
+                if let tint {
+                    content.glassEffect(.regular.tint(tint).interactive(interactive && !reduceMotion), in: shape)
+                } else {
+                    content.glassEffect(.regular.interactive(interactive && !reduceMotion), in: shape)
                 }
+            }
+            .overlay {
+                if contrast == .increased {
+                    shape.strokeBorder(Color.primary.opacity(0.38), lineWidth: 1)
+                } else {
+                    specularRim
+                }
+            }
         } else {
             content
-                .background(.regularMaterial, in: shape)
-                .overlay { border }
-                .shadow(color: .black.opacity(0.08), radius: 8, y: 3)
+                .background {
+                    ZStack {
+                        shape.fill(.ultraThinMaterial)
+                        if let tint {
+                            shape.fill(tint.opacity(colorScheme == .dark ? 0.22 : 0.14))
+                        }
+                    }
+                }
+                .overlay { specularRim }
+                .shadow(color: .black.opacity(colorScheme == .dark ? 0.22 : 0.08), radius: 10, y: 4)
         }
+    }
+
+    private var specularRim: some View {
+        shape.strokeBorder(
+            LinearGradient(
+                colors: colorScheme == .dark
+                    ? [.white.opacity(0.22), .white.opacity(0.06)]
+                    : [.white.opacity(0.75), .black.opacity(0.07)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ),
+            lineWidth: 0.5
+        )
     }
 
     private var border: some View {
@@ -72,8 +101,8 @@ struct MusicLiquidGlassSurface<S: InsettableShape>: ViewModifier {
 }
 
 extension View {
-    func musicLiquidGlass<S: InsettableShape>(in shape: S, interactive: Bool = false) -> some View {
-        modifier(MusicLiquidGlassSurface(shape: shape, interactive: interactive))
+    func musicLiquidGlass<S: InsettableShape>(in shape: S, interactive: Bool = false, tint: Color? = nil) -> some View {
+        modifier(MusicLiquidGlassSurface(shape: shape, interactive: interactive, tint: tint))
     }
 }
 
@@ -115,7 +144,10 @@ struct MusicFilterPill: View {
     let action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        Button(action: action) {
+        Button {
+            AppHaptics.shared.play(.selection)
+            action()
+        } label: {
             HStack(spacing: 6) {
                 if let symbol { Image(systemName: symbol).accessibilityHidden(true) }
                 Text(title)
@@ -132,15 +164,10 @@ struct MusicFilterPill: View {
                         Capsule().fill(MusicProductStyle.filledAccent)
                     }
                 } else {
-                    Capsule().fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    Color.clear.musicLiquidGlass(in: Capsule(), interactive: true)
                 }
             }
-            .overlay {
-                if !selected {
-                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)
-                }
-            }
-            .shadow(color: selected ? MusicProductStyle.filledAccent.opacity(0.22) : .clear, radius: 6, y: 2)
+            .shadow(color: selected ? MusicProductStyle.filledAccent.opacity(0.28) : .clear, radius: 8, y: 3)
             .contentShape(Capsule())
         }
         .buttonStyle(MusicContentButtonStyle())

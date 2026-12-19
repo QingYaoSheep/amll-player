@@ -65,6 +65,10 @@ final class AppleMusicCatalog: MusicCatalogProviding {
         if resource.scope == .catalog, [.track, .album, .musicVideo].contains(resource.kind) {
             parameters.append(.init(name: "include", value: resource.kind == .track ? "artists,albums" : "artists"))
         }
+        if resource.scope == .catalog, resource.kind == .artist {
+            parameters.append(.init(name: "views", value: "top-songs,latest-release,similar-artists,featured-playlists"))
+            parameters.append(.init(name: "extend", value: "editorialNotes,editorialArtwork"))
+        }
         if [.track, .album, .playlist].contains(resource.kind) {
             parameters.append(.init(name: "extend", value: "inFavorites"))
         }
@@ -72,9 +76,10 @@ final class AppleMusicCatalog: MusicCatalogProviding {
         try check(token, context)
         let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
         guard let rows = root?["data"] as? [[String: Any]], let first = rows.first,
-              let item = AppleMusicCatalogDecoder.item(first, editableIDs: editableIDs) else { throw MusicCatalogError.unavailable }
-        let children: MusicCatalogQuery? = [.album, .playlist, .artist].contains(resource.kind) ? .resourceChildren(resource) : nil
-        return .init(item: item, children: children, availability: item.availability)
+              let detail = AppleMusicCatalogDecoder.detail(first, resource: resource, editableIDs: editableIDs) else {
+            throw MusicCatalogError.unavailable
+        }
+        return detail
     }
 
     func suggestions(_ term: String) async throws -> [String] {

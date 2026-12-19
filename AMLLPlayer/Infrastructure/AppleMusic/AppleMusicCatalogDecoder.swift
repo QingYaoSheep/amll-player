@@ -52,6 +52,83 @@ enum AppleMusicCatalogDecoder {
         return item
     }
 
+    static func detail(_ value: [String: Any], resource: MusicResourceID, editableIDs: Set<String> = []) -> MusicCatalogDetail? {
+        guard let baseItem = item(value, editableIDs: editableIDs) else { return nil }
+        let attributes = value["attributes"] as? [String: Any] ?? [:]
+        let views = value["views"] as? [String: Any] ?? [:]
+
+        let heroArtworkURL = editorialHeroURL(from: attributes["editorialArtwork"] as? [String: Any])
+            ?? baseItem.artworkURL
+
+        let notes = attributes["editorialNotes"] as? [String: Any]
+        let about = (notes?["standard"] as? String).flatMap(MusicCatalogText.description)
+            ?? (notes?["short"] as? String).flatMap(MusicCatalogText.description)
+
+        let rawGenres = attributes["genreNames"] as? [String] ?? []
+        let genres = Array(rawGenres.filter {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !trimmed.isEmpty && trimmed.caseInsensitiveCompare("Music") != .orderedSame && trimmed != "音乐"
+        }.prefix(4))
+
+        func viewRows(_ key: String, idTag: String, limit: Int) -> [MusicCatalogRow] {
+            let entries = (views[key] as? [String: Any])?["data"] as? [[String: Any]] ?? []
+            return entries.prefix(limit).enumerated().compactMap { index, entry in
+                guard let decoded = item(entry, editableIDs: editableIDs) else { return nil }
+                return MusicCatalogRow(id: "apple:artist:\(baseItem.spotifyID):\(idTag):\(index):\(decoded.id)", item: decoded, position: nil)
+            }
+        }
+
+        let highlights = resource.kind == .artist ? viewRows("top-songs", idTag: "top", limit: 10) : []
+        let latestRelease = resource.kind == .artist ? viewRows("latest-release", idTag: "latest", limit: 1).first : nil
+        let relatedArtists = resource.kind == .artist ? viewRows("similar-artists", idTag: "similar", limit: 12) : []
+        let featuredCollections = resource.kind == .artist ? viewRows("featured-playlists", idTag: "featured", limit: 8) : []
+        let children: MusicCatalogQuery? = [.album, .playlist, .artist].contains(resource.kind) ? .resourceChildren(resource) : nil
+
+        return MusicCatalogDetail(
+            item: baseItem,
+            children: children,
+            availability: baseItem.availability,
+            highlights: highlights,
+            about: about,
+            heroArtworkURL: heroArtworkURL,
+            latestRelease: latestRelease,
+            relatedArtists: relatedArtists,
+            featuredCollections: featuredCollections,
+            genres: genres
+        )
+    }
+
+    private static func editorialHeroURL(from editorial: [String: Any]?) -> URL? {
+        guard let editorial else { return nil }
+        let preferredKeys = ["centeredFullscreenBackground", "bannerUber", "superHeroWide", "storeFlowcase"]
+        for key in preferredKeys {
+            guard let art = editorial[key] as? [String: Any],
+                  let template = art["url"] as? String,
+                  !template.isEmpty else { continue }
+            let rawWidth = (art["width"] as? NSNumber)?.doubleValue ?? 1600
+            let rawHeight = (art["height"] as? NSNumber)?.doubleValue ?? 1600
+            let maxEdge = 1600.0
+            let targetWidth: Int
+            let targetHeight: Int
+            if rawWidth > 0, rawHeight > 0 {
+                let scale = min(1.0, maxEdge / max(rawWidth, rawHeight))
+                targetWidth = max(1, Int((rawWidth * scale).rounded()))
+                targetHeight = max(1, Int((rawHeight * scale).rounded()))
+            } else {
+                targetWidth = 1600
+                targetHeight = 1600
+            }
+            let resolved = template
+                .replacingOccurrences(of: "{w}", with: String(targetWidth))
+                .replacingOccurrences(of: "{h}", with: String(targetHeight))
+                .replacingOccurrences(of: "{f}", with: "jpg")
+            if let url = URL(string: resolved), url.scheme == "https" {
+                return url
+            }
+        }
+        return nil
+    }
+
     static func page(_ data: Data, query: MusicCatalogQuery, url: URL, editableIDs: Set<String> = []) throws -> MusicPage<MusicCatalogRow> {
         guard data.count <= 8 * 1024 * 1024,
               let root = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw MusicCatalogError.invalidResponse }

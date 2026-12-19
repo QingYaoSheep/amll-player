@@ -154,11 +154,18 @@ struct MiniPlayerBar: View {
                         .fill(.quaternary)
                         .overlay(alignment: .leading) {
                             Capsule()
-                                .fill(MusicProductStyle.filledAccent)
+                                .fill(
+                                    LinearGradient(
+                                        colors: [MusicProductStyle.filledAccent, MusicProductStyle.accent],
+                                        startPoint: .leading,
+                                        endPoint: .trailing
+                                    )
+                                )
                                 .frame(width: proxy.size.width * CGFloat(progress))
+                                .shadow(color: MusicProductStyle.accent.opacity(0.35), radius: 3)
                         }
                 }
-                .frame(height: 2)
+                .frame(height: 2.5)
                 .padding(.horizontal, 18)
                 .padding(.bottom, 8)
                 .accessibilityHidden(true)

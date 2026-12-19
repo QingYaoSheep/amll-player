@@ -84,7 +84,8 @@ enum SpotifyCatalogDecoder {
                 availability = .metadataOnly
             }
         }
-        return SpotifyCatalogDetail(item: item, children: children, availability: availability)
+        let genres = (value["genres"] as? [String] ?? []).prefix(4).map { $0.capitalized }
+        return SpotifyCatalogDetail(item: item, children: children, availability: availability, genres: genres)
     }
 
     static func validID(_ id: String) -> Bool {

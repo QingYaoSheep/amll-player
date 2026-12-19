@@ -25,90 +25,45 @@ private struct CatalogDetailContent: View {
     @State private var playlistChoice: MusicCatalogItem?
     @State private var editingPlaylist: MusicCatalogItem?
     @State private var failure: String?
-    @State private var width: CGFloat = 320
-    @State private var heroTint: Color?
+    @State private var width: CGFloat = 390
+    @State private var heroTheme: MusicArtworkTheme = .defaultTheme
 
     var body: some View {
-        ScrollView {
-            LazyVStack(alignment: .leading, spacing: 28) {
-                if let detail = state.value {
-                    hero(detail).id(detail.item.id)
-                    if !detail.highlights.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("热门歌曲")
-                                .font(.title2.bold())
-                                .padding(.horizontal, 6)
-                                .accessibilityAddTraits(.isHeader)
-                            VStack(spacing: 0) {
-                                ForEach(Array(detail.highlights.enumerated()), id: \.element.id) { index, row in
-                                    if index > 0 {
-                                        Rectangle()
-                                            .fill(Color.primary.opacity(0.08))
-                                            .frame(height: 0.5)
-                                            .padding(.leading, 56)
-                                    }
-                                    CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
-                                }
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .settingsCardSurface(radius: SettingsCorners.card)
-                        }
-                    }
+        Group {
+            if kind == .artist, let detail = state.value {
+                ArtistHeroDetailView(
+                    model: model,
+                    store: store,
+                    detail: detail,
+                    scope: scope,
+                    theme: heroTheme,
+                    width: width,
+                    onFailure: { failure = $0 }
+                ) {
                     if let query = detail.children {
                         CatalogDetailChildren(model: model, store: store, query: query, state: store.page(query), parent: detail.item)
                     }
-                    if let about = MusicCatalogText.description(detail.about) {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("关于这位歌手")
-                                .font(.title2.bold())
-                                .padding(.horizontal, 6)
-                                .accessibilityAddTraits(.isHeader)
-                            MusicDetailDescription(text: about)
-                                .padding(18)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .settingsCardSurface(radius: SettingsCorners.card)
-                        }
-                    }
-                    relatedResources(detail)
                 }
-                if state.isLoading, state.value == nil { MusicSkeleton().padding(.top, 24) }
-                if let error = state.error {
-                    CatalogErrorView(error: error) { await load(force: true) }
-                    if let item = state.value?.item { CatalogExternalLink(item: item) }
-                    else if store.provider.service == .spotify,
-                            let url = URL(string: "https://open.spotify.com/\(kind.rawValue)/\(spotifyID)") {
-                        Link("catalog.openSpotify", destination: url).frame(minHeight: 44)
+                .refreshable {
+                    await load(force: true)
+                    if let query = state.value?.children {
+                        await store.page(query).load(query: query, provider: store.provider, force: true)
                     }
                 }
-            }
-            .padding(20).frame(maxWidth: MusicCatalogLayout.maximumWidth).frame(maxWidth: .infinity)
-        }
-        .background {
-            ZStack(alignment: .top) {
-                Color(uiColor: .systemGroupedBackground).ignoresSafeArea()
-                let glow = heroTint ?? MusicProductStyle.accent
-                LinearGradient(
-                    colors: [
-                        glow.opacity(colorScheme == .dark ? 0.34 : 0.18),
-                        glow.opacity(colorScheme == .dark ? 0.10 : 0.05),
-                        .clear,
-                    ],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-                .frame(height: 360)
-                .ignoresSafeArea(edges: .top)
+            } else {
+                collectionDetailScrollView
             }
         }
-        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { width = $0 }
-        .task(id: state.value?.item.artworkURL) {
-            guard let url = state.value?.item.artworkURL else { heroTint = nil; return }
-            let image = await CatalogImageCache.shared.image(url, pixels: 120)
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { measured in
+            if measured > 0 { width = measured }
+        }
+        .task(id: (state.value?.heroArtworkURL ?? state.value?.item.artworkURL)?.absoluteString ?? "") {
+            let url = state.value?.heroArtworkURL ?? state.value?.item.artworkURL
+            guard let url else { heroTheme = .defaultTheme; return }
+            let extracted = await MusicArtworkThemeCache.shared.theme(for: url)
             guard !Task.isCancelled else { return }
-            let sampled = image?.cgImage.flatMap { MusicArtworkColorSampler.averageColor(of: $0) }
-            withAnimation(reduceMotion ? nil : MusicProductMotion.change) {
-                heroTint = sampled
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.55)) {
+                heroTheme = extracted
             }
         }
         .navigationTitle(state.value?.item.name ?? kind.title)
@@ -146,47 +101,122 @@ private struct CatalogDetailContent: View {
             Button("好", role: .cancel) { failure = nil }
         } message: { Text(failure ?? "") }
         .task(id: "\(scope.rawValue):\(kind.rawValue):\(spotifyID)") { await load(force: false) }
+    }
+
+    private var collectionDetailScrollView: some View {
+        let accentGlow = heroTheme.accentGlow(for: colorScheme)
+        return ScrollView {
+            LazyVStack(alignment: .leading, spacing: 26) {
+                if let detail = state.value {
+                    hero(detail, accentGlow: accentGlow).id(detail.item.id)
+                    if !detail.highlights.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("热门歌曲")
+                                .font(.title2.bold())
+                                .padding(.horizontal, 6)
+                                .accessibilityAddTraits(.isHeader)
+                            VStack(spacing: 0) {
+                                ForEach(Array(detail.highlights.enumerated()), id: \.element.id) { index, row in
+                                    if index > 0 {
+                                        Rectangle()
+                                            .fill(Color.primary.opacity(0.08))
+                                            .frame(height: 0.5)
+                                            .padding(.leading, 56)
+                                    }
+                                    CatalogRowView(model: model, row: row, tapToPlay: true, compact: true)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
+                        }
+                    }
+                    if let query = detail.children {
+                        CatalogDetailChildren(model: model, store: store, query: query, state: store.page(query), parent: detail.item)
+                    }
+                    if let about = MusicCatalogText.description(detail.about) {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text("关于这位歌手")
+                                .font(.title2.bold())
+                                .padding(.horizontal, 6)
+                                .accessibilityAddTraits(.isHeader)
+                            MusicDetailDescription(text: about)
+                                .padding(18)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
+                        }
+                    }
+                    relatedResources(detail)
+                }
+                if state.isLoading, state.value == nil { MusicSkeleton().padding(.top, 24) }
+                if let error = state.error {
+                    CatalogErrorView(error: error) { await load(force: true) }
+                    if let item = state.value?.item { CatalogExternalLink(item: item) }
+                    else if store.provider.service == .spotify,
+                            let url = URL(string: "https://open.spotify.com/\(kind.rawValue)/\(spotifyID)") {
+                        Link("catalog.openSpotify", destination: url).frame(minHeight: 44)
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: MusicCatalogLayout.maximumWidth)
+            .frame(maxWidth: .infinity)
+        }
+        .background {
+            MusicAmbientCanvas(theme: heroTheme, height: 520, intensity: 1.0)
+        }
         .refreshable {
             await load(force: true)
             if let query = state.value?.children { await store.page(query).load(query: query, provider: store.provider, force: true) }
         }
     }
 
-    @ViewBuilder private func hero(_ detail: MusicCatalogDetail) -> some View {
+    @ViewBuilder private func hero(_ detail: MusicCatalogDetail, accentGlow: Color) -> some View {
         if width >= 700, !typeSize.isAccessibilitySize {
-            HStack(alignment: .center, spacing: 32) {
-                cover(detail, size: min(300, width * 0.3))
-                information(detail, centered: false)
+            HStack(alignment: .center, spacing: 36) {
+                cover(detail, size: min(300, width * 0.30), accentGlow: accentGlow)
+                information(detail, centered: false, accentGlow: accentGlow)
             }.padding(.vertical, 12)
         } else {
             VStack(alignment: .center, spacing: 20) {
-                cover(detail, size: min(max(1, width - 88), kind == .artist ? 220 : 256))
+                cover(detail, size: min(max(1, width - 84), kind == .artist ? 220 : 264), accentGlow: accentGlow)
                     .frame(maxWidth: .infinity)
-                information(detail, centered: !typeSize.isAccessibilitySize)
+                information(detail, centered: !typeSize.isAccessibilitySize, accentGlow: accentGlow)
             }.padding(.top, 12)
         }
     }
 
-    private func cover(_ detail: MusicCatalogDetail, size: CGFloat) -> some View {
-        CatalogArtwork(url: detail.item.artworkURL, size: size, isArtist: kind == .artist)
-            .shadow(
-                color: (heroTint ?? .black).opacity(colorScheme == .dark ? 0.45 : (kind == .artist ? 0.10 : 0.22)),
-                radius: 22,
-                y: 12
-            )
+    private func cover(_ detail: MusicCatalogDetail, size: CGFloat, accentGlow: Color) -> some View {
+        let corner: CGFloat = kind == .artist ? size / 2 : min(24, size / 10)
+        return CatalogArtwork(url: detail.item.artworkURL, size: size, isArtist: kind == .artist)
+            .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: corner, style: .continuous)
+                    .strokeBorder(
+                        LinearGradient(
+                            colors: [.white.opacity(colorScheme == .dark ? 0.34 : 0.72), .white.opacity(0.06)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 0.8
+                    )
+            }
+            .shadow(color: accentGlow.opacity(colorScheme == .dark ? 0.52 : 0.28), radius: 28, y: 14)
+            .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
     }
 
-    private func information(_ detail: MusicCatalogDetail, centered: Bool) -> some View {
+    private func information(_ detail: MusicCatalogDetail, centered: Bool, accentGlow: Color) -> some View {
         VStack(alignment: centered ? .center : .leading, spacing: 10) {
             Text(kind.title)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(Color.primary.opacity(0.06), in: Capsule())
+                .font(.caption.weight(.bold))
+                .foregroundStyle(accentGlow)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
+                .musicLiquidGlass(in: Capsule(), tint: accentGlow.opacity(0.12))
 
             Text(detail.item.name)
-                .font(.largeTitle.bold())
+                .font(.system(size: typeSize.isAccessibilitySize ? 32 : 30, weight: .heavy).width(.expanded))
+                .tracking(-0.5)
                 .multilineTextAlignment(centered ? .center : .leading)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -194,7 +224,7 @@ private struct CatalogDetailContent: View {
             if kind != .artist, let artist = detail.item.artists.first {
                 NavigationLink(artist.name, value: related(.artist, artist.id))
                     .font(.title3.weight(.semibold))
-                    .foregroundStyle(MusicProductStyle.accent)
+                    .foregroundStyle(accentGlow)
                     .frame(minHeight: 44)
                     .accessibilityIdentifier("catalogPrimaryArtist")
             } else if !detail.item.subtitle.isEmpty {
@@ -209,13 +239,17 @@ private struct CatalogDetailContent: View {
 
             if let description = MusicCatalogText.description(detail.item.playlist?.description) {
                 MusicDetailDescription(text: description)
+                    .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
 
             if detail.item.canPlay, detail.availability == .available {
-                ViewThatFits(in: .horizontal) {
-                    HStack(spacing: 12) { playback(detail.item) }
-                    VStack(alignment: centered ? .center : .leading, spacing: 12) { playback(detail.item) }
+                MusicLiquidGlassGroup(spacing: 12) {
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 12) { playback(detail.item, accentGlow: accentGlow) }
+                        VStack(alignment: centered ? .center : .leading, spacing: 12) { playback(detail.item, accentGlow: accentGlow) }
+                    }
                 }
                 .padding(.top, 6)
             } else if detail.availability == .metadataOnly || detail.availability == .restricted {
@@ -228,24 +262,35 @@ private struct CatalogDetailContent: View {
     }
 
     @ViewBuilder private func metadata(_ item: MusicCatalogItem) -> some View {
-        if let date = item.releaseDate { Text(date).font(.subheadline).foregroundStyle(.secondary) }
-        if let count = item.playlist?.total { Text("\(count.formatted()) 首歌曲").font(.subheadline).foregroundStyle(.secondary) }
-        if let track = item.track, track.durationMS > 0 {
-            Text(String(format: "%d:%02d", track.durationMS / 60000, track.durationMS / 1000 % 60))
-                .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        HStack(spacing: 10) {
+            if let date = item.releaseDate { Text(date).font(.subheadline).foregroundStyle(.secondary) }
+            if let count = item.playlist?.total { Text("\(count.formatted()) 首歌曲").font(.subheadline).foregroundStyle(.secondary) }
+            if let track = item.track, track.durationMS > 0 {
+                Text(String(format: "%d:%02d", track.durationMS / 60000, track.durationMS / 1000 % 60))
+                    .font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }
     }
 
-    @ViewBuilder private func playback(_ item: MusicCatalogItem) -> some View {
+    @ViewBuilder private func playback(_ item: MusicCatalogItem, accentGlow: Color) -> some View {
         CatalogPlayButton(model: model, item: item, compact: false)
             .font(.body.weight(.semibold))
             .frame(minWidth: 132, minHeight: 48)
             .padding(.horizontal, 18)
             .foregroundStyle(.white)
-            .background(MusicProductStyle.filledAccent, in: Capsule())
-            .shadow(color: MusicProductStyle.filledAccent.opacity(0.25), radius: 8, y: 3)
+            .background(
+                LinearGradient(
+                    colors: [accentGlow, MusicProductStyle.filledAccent],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ),
+                in: Capsule()
+            )
+            .overlay { Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.6) }
+            .shadow(color: accentGlow.opacity(0.38), radius: 12, y: 5)
         if [.appleMusic, .netease].contains(item.service), [.album, .playlist].contains(item.kind) {
             Button {
+                AppHaptics.shared.play(.controlTap)
                 Task {
                     do { try await model.playCatalog(item, shuffled: true) }
                     catch is CancellationError {} catch { failure = error.localizedDescription }
@@ -253,13 +298,13 @@ private struct CatalogDetailContent: View {
             } label: {
                 Label("随机播放", systemImage: "shuffle")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(MusicProductStyle.accent)
+                    .foregroundStyle(accentGlow)
                     .frame(minWidth: 132, minHeight: 48)
                     .padding(.horizontal, 18)
             }
-            .buttonStyle(MusicContentButtonStyle()).disabled(model.isPerformingAction)
-            .background(MusicProductStyle.accent.opacity(0.12), in: Capsule())
-            .overlay { Capsule().strokeBorder(MusicProductStyle.accent.opacity(0.20), lineWidth: 0.5) }
+            .buttonStyle(MusicTactilePressStyle())
+            .disabled(model.isPerformingAction)
+            .musicLiquidGlass(in: Capsule(), interactive: true, tint: accentGlow.opacity(0.14))
             .accessibilityIdentifier("catalogShuffleCollection")
         }
     }
@@ -336,12 +381,13 @@ private struct CatalogDetailChildren: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 10)
                         .padding(.vertical, 4)
-                        .background(Color.primary.opacity(0.06), in: Capsule())
+                        .musicLiquidGlass(in: Capsule())
                 }
             }
             if parent.kind == .artist {
                 MusicCatalogGrid(model: model, rows: state.rows)
             } else {
+                // Keep exact 52pt vertical row pitch required by repeated-entries UI tests.
                 LazyVStack(spacing: 0) {
                     ForEach(Array(state.rows.enumerated()), id: \.element.id) { index, row in
                         if index > 0 {
@@ -357,7 +403,7 @@ private struct CatalogDetailChildren: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .settingsCardSurface(radius: SettingsCorners.card)
+                .musicLiquidGlass(in: RoundedRectangle(cornerRadius: SettingsCorners.card, style: .continuous))
             }
             if state.error == .forbidden || state.error == .unavailable {
                 Text("catalog.metadataOnly").foregroundStyle(.secondary)

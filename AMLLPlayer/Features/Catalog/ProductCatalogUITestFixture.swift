@@ -71,10 +71,22 @@
             case .playlist: .playlistItems(id)
             default: nil
             }
+            let artistLatest = kind == .artist
+                ? MusicCatalogRow(id: "artist:\(id):latest", item: item("album1", kind: .album, name: "Test Album 1", index: 1), position: nil)
+                : nil
+            let related: [MusicCatalogRow] = kind == .artist
+                ? [
+                    MusicCatalogRow(id: "artist:\(id):rel1", item: item("artist2", kind: .artist, name: "Nova Echo", index: 0), position: nil),
+                    MusicCatalogRow(id: "artist:\(id):rel2", item: item("artist3", kind: .artist, name: "Quiet Harbor", index: 2), position: nil),
+                ]
+                : []
             return .init(item: item(id, kind: kind, name: name, index: kind == .artist ? 3 : 1), children: children,
                 availability: .available,
                 highlights: kind == .artist ? Array(page(.collection(.topTracks)).items.prefix(3)) : [],
-                about: kind == .artist ? "用旋律记录生活，在不同风格之间寻找自己的声音。从独立创作到与乐队合作，每一张专辑都是一次新的探索。关于成长、相遇与离别的故事，藏在这些作品的字里行间。" : nil)
+                about: kind == .artist ? "用旋律记录生活，在不同风格之间寻找自己的声音。从独立创作到与乐队合作，每一张专辑都是一次新的探索。关于成长、相遇与离别的故事，藏在这些作品的字里行间。" : nil,
+                latestRelease: artistLatest,
+                relatedArtists: related,
+                genres: kind == .artist ? ["Indie Pop", "Alternative"] : [])
         }
     }
 #endif

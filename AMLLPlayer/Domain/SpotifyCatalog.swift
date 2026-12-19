@@ -213,6 +213,11 @@ struct MusicCatalogDetail: Sendable {
     let availability: MusicContentAvailability
     var highlights: [MusicCatalogRow] = []
     var about: String? = nil
+    var heroArtworkURL: URL? = nil
+    var latestRelease: MusicCatalogRow? = nil
+    var relatedArtists: [MusicCatalogRow] = []
+    var featuredCollections: [MusicCatalogRow] = []
+    var genres: [String] = []
 }
 
 enum MusicCatalogError: Error, Equatable, LocalizedError, Sendable {

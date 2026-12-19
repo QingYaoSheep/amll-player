@@ -415,6 +415,66 @@ struct MusicTactilePressStyle: ButtonStyle {
     }
 }
 
+/// Pure vertical scroll-reveal curve: cards entering from the bottom blur and slide upward into focus.
+enum MusicCardScrollRevealCurve {
+    struct State: Equatable, Sendable {
+        let blurRadius: Double
+        let offsetY: Double
+        let scale: Double
+        let opacity: Double
+    }
+
+    static func evaluate(phase: Double, reduceMotion: Bool) -> State {
+        let clamped = max(-1.0, min(1.0, phase))
+        if clamped > 0 {
+            let eased = clamped * clamped * (3.0 - 2.0 * clamped)
+            if reduceMotion {
+                return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0 - eased * 0.25)
+            }
+            return State(
+                blurRadius: eased * 10.0,
+                offsetY: eased * 38.0,
+                scale: 1.0 - eased * 0.055,
+                opacity: 1.0 - eased * 0.62
+            )
+        } else if clamped < 0 {
+            let exit = min(1.0, abs(clamped))
+            if reduceMotion {
+                return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0 - exit * 0.12)
+            }
+            return State(
+                blurRadius: exit * 2.5,
+                offsetY: 0,
+                scale: 1.0 - exit * 0.02,
+                opacity: 1.0 - exit * 0.16
+            )
+        }
+        return State(blurRadius: 0, offsetY: 0, scale: 1.0, opacity: 1.0)
+    }
+}
+
+struct MusicScrollBlurRevealModifier: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let motionDisabled = reduceMotion
+        content.scrollTransition(.interactive(timingCurve: .easeOut), axis: .vertical) { view, phase in
+            let state = MusicCardScrollRevealCurve.evaluate(phase: phase.value, reduceMotion: motionDisabled)
+            return view
+                .blur(radius: state.blurRadius)
+                .offset(y: state.offsetY)
+                .scaleEffect(state.scale)
+                .opacity(state.opacity)
+        }
+    }
+}
+
+extension View {
+    func musicScrollBlurReveal() -> some View {
+        modifier(MusicScrollBlurRevealModifier())
+    }
+}
+
 /// Pure typography specification helper for Apple Music style artist display headers.
 enum ArtistDisplayTypography {
     struct Spec: Equatable, Sendable {

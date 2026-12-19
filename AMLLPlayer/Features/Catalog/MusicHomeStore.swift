@@ -109,6 +109,10 @@ import Observation
         // Install states before the first body reads featured; its rows then form
         // observable dependencies even when every request is still pending.
         for section in sections { _ = state(section.query) }
+        if supportsAppleMusicRecentTracks { _ = state(.recentTracks) }
+    }
+    private var supportsAppleMusicRecentTracks: Bool {
+        connected && browsing && provider.service == .appleMusic && provider is any MusicHomeProviding
     }
     func state(_ query: MusicHomeQuery) -> MusicHomeSectionState {
         if let state = states[query] { return state }
@@ -128,9 +132,11 @@ import Observation
         return MusicHomePage(try await provider.page(catalogQuery, next: next))
     }
     func prime(force: Bool = false) async {
-        let priorities: [MusicHomeQuery] = [.recommendations, .catalog(.collection(.recommendations)),
-            .catalog(.collection(.recent)), .catalog(.collection(.topTracks)), .catalog(.collection(.playlists))]
-        let queries = priorities.filter { query in sections.contains { $0.query == query } }
+        var queries: [MusicHomeQuery] = []
+        if supportsAppleMusicRecentTracks { queries.append(.recentTracks) }
+        let priorities: [MusicHomeQuery] = [.catalog(.collection(.recent)), .recommendations,
+            .catalog(.collection(.recommendations)), .catalog(.collection(.topTracks)), .catalog(.collection(.playlists))]
+        queries += priorities.filter { query in sections.contains { $0.query == query } }
         await withTaskGroup(of: Void.self) { group in
             for query in queries { group.addTask { await self.load(query, force: force) } }
         }
@@ -142,18 +148,50 @@ import Observation
         }
     }
     var featured: [(MusicCatalogRow, String)] {
-        let priorities: [MusicHomeQuery] = [.recommendations, .catalog(.collection(.recommendations)),
-            .catalog(.collection(.recent)), .catalog(.collection(.topTracks)), .catalog(.collection(.playlists))]
+        let limit = provider.service == .netease && connected ? 5 : 6
         var result: [(MusicCatalogRow, String)] = [], seen = Set<String>()
+        func append(_ rows: [MusicCatalogRow], category: String, tracksOnly: Bool = false) {
+            for row in rows where row.item.resource != nil {
+                if tracksOnly && row.item.kind != .track { continue }
+                if seen.insert(row.item.resource!.key).inserted { result.append((row, category)) }
+                if result.count == limit { return }
+            }
+        }
+        // Pass 1: Recently played tracks take top priority across all providers.
+        if supportsAppleMusicRecentTracks, let recentTracks = states[.recentTracks] {
+            append(recentTracks.rows, category: String(localized: "最近播放"), tracksOnly: true)
+            if result.count == limit { return result }
+        }
+        if let recentSection = sections.first(where: { $0.query == .catalog(.collection(.recent)) }),
+           let recentState = states[.catalog(.collection(.recent))] {
+            append(recentState.rows, category: recentSection.title, tracksOnly: true)
+            if result.count == limit { return result }
+        }
+        // Pass 2: Fallback candidates for any remaining slots (preserves observation tracking).
+        let priorities: [MusicHomeQuery] = [.catalog(.collection(.recent)), .recommendations,
+            .catalog(.collection(.recommendations)), .catalog(.collection(.topTracks)), .catalog(.collection(.playlists))]
         for query in priorities {
             guard let section = sections.first(where: { $0.query == query }), let state = states[query] else { continue }
             let candidates = query == .recommendations ? state.groups.flatMap { states[$0.query]?.rows ?? [] } : state.rows
-            for row in candidates where row.item.resource != nil {
-                if seen.insert(row.item.resource!.key).inserted { result.append((row, section.title)) }
-                if result.count == (provider.service == .netease && connected ? 5 : 6) { return result }
-            }
+            append(candidates, category: section.title)
+            if result.count == limit { return result }
         }
         return result
+    }
+    var hasRecentFeaturedTracks: Bool {
+        guard let first = featured.first?.0, first.item.kind == .track, let key = first.item.resource?.key else {
+            return false
+        }
+        if supportsAppleMusicRecentTracks,
+           let recentRows = states[.recentTracks]?.rows,
+           recentRows.contains(where: { $0.item.kind == .track && $0.item.resource?.key == key }) {
+            return true
+        }
+        if let recentRows = states[.catalog(.collection(.recent))]?.rows,
+           recentRows.contains(where: { $0.item.kind == .track && $0.item.resource?.key == key }) {
+            return true
+        }
+        return false
     }
     private static func descriptors(provider: any MusicCatalogProviding, connected: Bool) -> [MusicHomeSection] {
         let supported = MusicHomePresentation.sections(supported: provider.homeSections, connected: connected)

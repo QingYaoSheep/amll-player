@@ -231,6 +231,7 @@ struct MusicSearchDiscoveryLanding: View {
                         }
                         .scrollIndicators(.hidden)
                     }
+                    .musicScrollBlurReveal()
                 }
 
                 // Curated visual mood & genre tiles.
@@ -245,6 +246,7 @@ struct MusicSearchDiscoveryLanding: View {
                         }
                     }
                 }
+                .musicScrollBlurReveal()
 
                 // Quick kind browse tiles.
                 VStack(alignment: .leading, spacing: 12) {
@@ -253,6 +255,7 @@ struct MusicSearchDiscoveryLanding: View {
                         .accessibilityAddTraits(.isHeader)
                     searchKindTiles
                 }
+                .musicScrollBlurReveal()
             }
             .padding(20)
             .frame(maxWidth: MusicCatalogLayout.maximumWidth)

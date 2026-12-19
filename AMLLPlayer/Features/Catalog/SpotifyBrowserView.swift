@@ -382,6 +382,7 @@ struct CatalogSearchView: View {
                                                 onSelect: { store.rememberSearch(request.term) },
                                                 seeAll: { kind in store.rememberSearch(request.term); store.searchFilter = kind }
                                             )
+                                            .musicScrollBlurReveal()
                                         }
                                     }
                                     .padding(.horizontal, 20)

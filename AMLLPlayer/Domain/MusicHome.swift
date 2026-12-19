@@ -3,7 +3,7 @@ import Foundation
 enum MusicHomeQuery: Hashable, Sendable {
     case catalog(MusicCatalogQuery)
     case recommendations, recommendation(String)
-    case personalStation, liveStations, replay, newAlbums, mood(String)
+    case personalStation, liveStations, replay, newAlbums, mood(String), recentTracks
     case replayView(String, String)
 }
 

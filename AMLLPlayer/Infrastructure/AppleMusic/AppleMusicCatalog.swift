@@ -244,6 +244,10 @@ extension AppleMusicCatalog: MusicHomeProviding {
             case let .recommendation(id):
                 guard !id.isEmpty, id.unicodeScalars.allSatisfy(CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "._-")).contains), !id.contains("..") else { throw MusicCatalogError.invalidResponse }
                 request = try AppleMusicAPI.request("/v1/me/recommendations/\(id)/contents")
+            case .recentTracks:
+                request = try AppleMusicAPI.request("/v1/me/recent/played/tracks", parameters: [
+                    .init(name: "limit", value: "10"),
+                ])
             case .personalStation, .liveStations:
                 guard region.count == 2, region.allSatisfy(\.isLetter) else { throw MusicCatalogError.invalidResponse }
                 request = try AppleMusicAPI.request("/v1/catalog/\(region)/stations", parameters: [

@@ -118,6 +118,7 @@ struct CatalogHomeView: View {
                                 featured(width: MusicHomeLayout.featuredWidth(in: geometry.size.width, largeText: typeSize.isAccessibilitySize))
                                 if !quickPickRows.isEmpty {
                                     MusicHomeQuickPicksShelf(model: model, rows: quickPickRows, width: geometry.size.width)
+                                        .musicScrollBlurReveal()
                                 }
                                 ForEach(store.home.sections) { section in
                                     MusicHomeShelf(
@@ -129,6 +130,7 @@ struct CatalogHomeView: View {
                                         viewportWidth: geometry.size.width,
                                         accentColor: ambientAccent
                                     )
+                                    .musicScrollBlurReveal()
                                     .id(section.id)
                                 }
                             }
@@ -224,7 +226,7 @@ struct CatalogHomeView: View {
         if !cards.isEmpty || fm {
             VStack(alignment: .leading, spacing: 12) {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("为你精选")
+                    Text(store.home.hasRecentFeaturedTracks ? "最近播放" : "为你精选")
                         .font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
                     if let name = store.profile?.displayName {

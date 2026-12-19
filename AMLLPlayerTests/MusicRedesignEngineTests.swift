@@ -184,4 +184,102 @@ final class MusicRedesignEngineTests: XCTestCase {
         XCTAssertEqual(Library3DShelfCurve.shelfPitchDegrees(normalizedY: 1.0, reduceMotion: false), 3.5, accuracy: 0.001)
         XCTAssertEqual(Library3DShelfCurve.shelfPitchDegrees(normalizedY: 0.0, reduceMotion: true), 0)
     }
+
+    func testHomeFeaturedPrioritizesRecentlyPlayedTracksAndFallsBackCleanly() async {
+        // Generic provider (Spotify): .recent tracks beat .recommendations playlists.
+        let spotifyProvider = RecentPriorityFixture(service: .spotify)
+        let spotifyStore = MusicHomeStore(provider: spotifyProvider)
+        spotifyStore.configure(connected: true, browsing: true)
+        await spotifyStore.prime()
+        XCTAssertTrue(spotifyStore.hasRecentFeaturedTracks)
+        XCTAssertEqual(spotifyStore.featured.first?.0.item.kind, .track)
+        XCTAssertEqual(spotifyStore.featured.first?.0.item.name, "Recent Track")
+
+        // Apple Music provider: .recentTracks endpoint beats .recommendations and skips non-track items.
+        let appleProvider = AppleRecentPriorityFixture()
+        let appleStore = MusicHomeStore(provider: appleProvider)
+        appleStore.configure(connected: true, browsing: true)
+        await appleStore.prime()
+        XCTAssertTrue(appleStore.hasRecentFeaturedTracks)
+        XCTAssertEqual(appleStore.featured.first?.0.item.name, "AM Recent Track")
+        XCTAssertFalse(appleStore.featured.contains { $0.0.item.name == "AM Recent Album" && $0.1 == String(localized: "最近播放") })
+
+        // Empty .recentTracks falls back cleanly to recommendations.
+        appleProvider.emptyRecentTracks = true
+        let fallbackStore = MusicHomeStore(provider: appleProvider)
+        fallbackStore.configure(connected: true, browsing: true)
+        await fallbackStore.prime()
+        XCTAssertFalse(fallbackStore.hasRecentFeaturedTracks)
+        XCTAssertEqual(fallbackStore.featured.first?.0.item.name, "Recommended Playlist")
+    }
+
+    func testScrollBlurRevealCurveBlursAndSlidesUpFromBottomOnly() {
+        let entering = MusicCardScrollRevealCurve.evaluate(phase: 1.0, reduceMotion: false)
+        XCTAssertEqual(entering.blurRadius, 10.0, accuracy: 0.001)
+        XCTAssertEqual(entering.offsetY, 38.0, accuracy: 0.001)
+        XCTAssertEqual(entering.scale, 0.945, accuracy: 0.001)
+        XCTAssertEqual(entering.opacity, 0.38, accuracy: 0.001)
+
+        let settled = MusicCardScrollRevealCurve.evaluate(phase: 0.0, reduceMotion: false)
+        XCTAssertEqual(settled.blurRadius, 0.0, accuracy: 0.001)
+        XCTAssertEqual(settled.offsetY, 0.0, accuracy: 0.001)
+        XCTAssertEqual(settled.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(settled.opacity, 1.0, accuracy: 0.001)
+
+        let exitingTop = MusicCardScrollRevealCurve.evaluate(phase: -1.0, reduceMotion: false)
+        XCTAssertEqual(exitingTop.offsetY, 0.0, accuracy: 0.001)
+        XCTAssertLessThanOrEqual(exitingTop.blurRadius, 2.5)
+        XCTAssertGreaterThanOrEqual(exitingTop.opacity, 0.84)
+
+        let reduced = MusicCardScrollRevealCurve.evaluate(phase: 1.0, reduceMotion: true)
+        XCTAssertEqual(reduced.blurRadius, 0.0)
+        XCTAssertEqual(reduced.offsetY, 0.0)
+        XCTAssertEqual(reduced.scale, 1.0)
+    }
+}
+
+@MainActor private final class RecentPriorityFixture: MusicCatalogProviding {
+    let service: MusicServiceID
+    init(service: MusicServiceID) { self.service = service }
+    func profile() async throws -> MusicProfile { .init(accountID: "test", displayName: "Test") }
+    func invalidate() {}
+    func detail(kind: MusicCatalogKind, id: String) async throws -> MusicCatalogDetail { throw MusicCatalogError.unavailable }
+    func page(_ query: MusicCatalogQuery, next: URL?) async throws -> MusicPage<MusicCatalogRow> {
+        switch query {
+        case .collection(.recent):
+            let item = MusicCatalogItem(spotifyID: "rt1", kind: .track, name: "Recent Track", subtitle: "Artist", artworkURL: nil, availability: .available, service: service)
+            return .init(items: [.init(id: "rt1", item: item, position: nil)], next: nil, total: 1)
+        case .collection(.recommendations):
+            let item = MusicCatalogItem(spotifyID: "pl1", kind: .playlist, name: "Rec Playlist", subtitle: "", artworkURL: nil, availability: .available, service: service)
+            return .init(items: [.init(id: "pl1", item: item, position: nil)], next: nil, total: 1)
+        default:
+            return .init(items: [], next: nil, total: 0)
+        }
+    }
+}
+
+@MainActor private final class AppleRecentPriorityFixture: MusicHomeProviding {
+    var service: MusicServiceID { .appleMusic }
+    var emptyRecentTracks = false
+    func profile() async throws -> MusicProfile { .init(accountID: "test", displayName: "Test") }
+    func invalidate() {}
+    func detail(kind: MusicCatalogKind, id: String) async throws -> MusicCatalogDetail { throw MusicCatalogError.unavailable }
+    func page(_ query: MusicCatalogQuery, next: URL?) async throws -> MusicPage<MusicCatalogRow> { .init(items: [], next: nil, total: 0) }
+    func homePage(_ query: MusicHomeQuery, next: URL?) async throws -> MusicHomePage {
+        switch query {
+        case .recentTracks:
+            if emptyRecentTracks { return .init() }
+            let song = MusicCatalogItem(spotifyID: "am-t1", kind: .track, name: "AM Recent Track", subtitle: "Singer", artworkURL: nil, availability: .available, service: .appleMusic)
+            let album = MusicCatalogItem(spotifyID: "am-a1", kind: .album, name: "AM Recent Album", subtitle: "Singer", artworkURL: nil, availability: .available, service: .appleMusic)
+            return .init(items: [
+                .init(id: "am-a1", item: album, position: nil),
+                .init(id: "am-t1", item: song, position: nil),
+            ])
+        case .recommendations:
+            return .init(groups: [.init(id: "g1", title: "For You", query: .recommendation("g1"))],
+                         groupPages: ["g1": .init(items: [.init(id: "rec-p1", item: .init(spotifyID: "rec-p1", kind: .playlist, name: "Recommended Playlist", subtitle: "", artworkURL: nil, availability: .available, service: .appleMusic), position: nil)])])
+        default:
+            return .init()
+        }
+    }
 }

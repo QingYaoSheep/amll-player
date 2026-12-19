@@ -56,24 +56,30 @@ struct ArtistHeroDetailView<Children: View>: View {
                     VStack(alignment: .leading, spacing: 28) {
                         if let latest = detail.latestRelease {
                             latestReleaseCard(latest, accentGlow: accentGlow)
+                                .musicScrollBlurReveal()
                         }
 
                         if !detail.highlights.isEmpty {
                             topSongsSection
+                                .musicScrollBlurReveal()
                         }
 
                         childrenContent()
+                            .musicScrollBlurReveal()
 
                         if !detail.featuredCollections.isEmpty {
                             featuredCollectionsSection
+                                .musicScrollBlurReveal()
                         }
 
                         if let about = MusicCatalogText.description(detail.about) {
                             aboutArtistSection(about, accentGlow: accentGlow)
+                                .musicScrollBlurReveal()
                         }
 
                         if !detail.relatedArtists.isEmpty {
                             relatedArtistsSection
+                                .musicScrollBlurReveal()
                         }
                     }
                     .padding(.horizontal, 20)

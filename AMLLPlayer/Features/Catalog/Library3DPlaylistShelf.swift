@@ -325,6 +325,7 @@ struct Library3DPlaylistShelf: View {
                         perspective: 0.72
                     )
                 }
+                .musicScrollBlurReveal()
                 .id("shelf-tier-\(tierIndex)")
             }
         }

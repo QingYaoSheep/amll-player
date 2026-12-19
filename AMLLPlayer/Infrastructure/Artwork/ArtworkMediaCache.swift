@@ -129,12 +129,13 @@ final class ArtworkMediaCache {
     }
 
     var byteCount: Int64 {
+        let lockScreenBytes = isSharedInstance ? LockScreenAnimatedArtworkStore.shared.byteCount() : 0
         if let cachedTotalBytes {
-            return cachedTotalBytes
+            return cachedTotalBytes + lockScreenBytes
         }
         let computed = entries.reduce(0) { $0 + (safeURL($1.relativePath).map(size) ?? 0) }
         cachedTotalBytes = computed
-        return computed
+        return computed + lockScreenBytes
     }
 
     func clear() {
@@ -144,7 +145,14 @@ final class ArtworkMediaCache {
             do { try FileManager.default.removeItem(at: url); return true }
             catch { return false }
         }
+        if isSharedInstance {
+            LockScreenAnimatedArtworkStore.shared.clearDiskCache()
+        }
         save()
+    }
+
+    private var isSharedInstance: Bool {
+        self === Self.shared
     }
 
     private func prune() {

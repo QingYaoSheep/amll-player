@@ -681,7 +681,9 @@ struct MusicStorageView: View {
         do {
             switch cache {
             case .lyrics: model.lyrics.clearCache()
-            case .artwork: ArtworkMediaCache.shared.clear()
+            case .artwork:
+                ArtworkMediaCache.shared.clear()
+                model.netEasePlayback.refreshLockScreenAnimatedArtwork()
             case .roman: try await LyricsRomanizationEngine.shared.clearGeneratedCache()
             case .aiTranslation: try await model.lyrics.clearAITranslationCache()
             case .images: CatalogImageCache.shared.clear()

@@ -99,6 +99,8 @@ struct AnimatedArtwork: UIViewRepresentable {
             isAccessibilityElement = false
             player.isMuted = true
             player.volume = 0
+            player.allowsExternalPlayback = false
+            player.audiovisualBackgroundPlaybackPolicy = .pauses
             player.preventsDisplaySleepDuringVideoPlayback = false
             playerLayer.player = player
             playerLayer.backgroundColor = UIColor.clear.cgColor

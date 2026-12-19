@@ -72,6 +72,7 @@ targets:
       properties:
         UIBackgroundModes:
           - audio
+        AVInitialRouteSharingPolicy: LongFormAudio
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
         NSAppleMusicUsageDescription: 允许 AMLL 访问 Apple Music 资料库并同步系统音乐播放与歌词。

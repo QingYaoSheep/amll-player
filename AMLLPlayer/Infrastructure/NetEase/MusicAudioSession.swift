@@ -10,13 +10,18 @@ import AVFoundation
         pictureInPicturePrepared || pictureInPictureActivated || lockScreenKeepAliveActivated
     }
 
+    static func preferredPlaybackPolicy(pictureInPictureActive: Bool) -> AVAudioSession.RouteSharingPolicy {
+        pictureInPictureActive ? .default : .longFormAudio
+    }
+
     static func prepareArtwork() throws {
         guard !ownsPlayback, !mixesPlaybackWithOthers, !artworkPrepared else { return }
         try AVAudioSession.sharedInstance().setCategory(.ambient, mode: .default)
         artworkPrepared = true
     }
     static func acquirePlayback() throws {
-        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+        let policy = preferredPlaybackPolicy(pictureInPictureActive: pictureInPicturePrepared || pictureInPictureActivated)
+        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: policy, options: [])
         try AVAudioSession.sharedInstance().setActive(true)
         ownsPlayback = true; artworkPrepared = false
     }
@@ -34,7 +39,10 @@ import AVFoundation
 
     static func preparePictureInPicture() throws {
         guard !pictureInPicturePrepared else { return }
-        if !ownsPlayback {
+        if ownsPlayback {
+            // PiP requires default route sharing rather than longFormAudio while open.
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .default, options: [])
+        } else {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: .mixWithOthers)
             artworkPrepared = false
         }
@@ -53,7 +61,10 @@ import AVFoundation
         pictureInPicturePrepared = false
         let activated = pictureInPictureActivated
         pictureInPictureActivated = false
-        guard !ownsPlayback else { return }
+        if ownsPlayback {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+            return
+        }
         let session = AVAudioSession.sharedInstance()
         if activated && !lockScreenKeepAliveActivated {
             try? session.setActive(false, options: .notifyOthersOnDeactivation)

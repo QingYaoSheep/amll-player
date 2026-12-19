@@ -246,6 +246,9 @@ final class AppModel {
             guard let self, self.lockScreenLyricsEnabled else { return }
             self.lockScreenLyrics.synchronize(self)
         }
+        self.netEasePlayback.animatedArtworkResolver = { [weak self] item in
+            await self?.resolveLockScreenAnimatedArtwork(for: item)
+        }
     }
 
     deinit {
@@ -851,6 +854,47 @@ final class AppModel {
             }
         }
         Task { await netEaseSession.refresh() }
+    }
+
+    private func resolveLockScreenAnimatedArtwork(for item: PlaybackItem) async -> LockScreenAnimatedArtworkSet? {
+        guard #available(iOS 26.0, *) else { return nil }
+        let settings = renderPreferences.configuration.validated().animatedArtwork ?? .init()
+        guard settings.enabled,
+              !UIAccessibility.isReduceMotionEnabled,
+              ArtworkNetworkPolicy.shared.permits(allowCellular: settings.allowCellular),
+              let track = TrackIdentity(item),
+              let provider = lyrics.apple
+        else {
+            return nil
+        }
+
+        let lyricsSettings = lyrics.settings
+        let candidate = (lyrics.track?.spotifyID == track.spotifyID) ? lyrics.selection.candidate : nil
+        do {
+            let songID: String
+            if let candidate, candidate.source == .apple {
+                songID = candidate.sourceID
+            } else {
+                let matches = try await provider.search(track: track, query: "", settings: lyricsSettings)
+                guard !Task.isCancelled, let match = matches.first(where: { $0.score >= 70 }) else {
+                    return nil
+                }
+                songID = match.sourceID
+            }
+            try Task.checkCancellation()
+            let assets = try await provider.animatedArtwork(songID: songID, settings: lyricsSettings)
+            try Task.checkCancellation()
+            guard !assets.isEmpty else { return nil }
+            return await LockScreenAnimatedArtworkStore.shared.prepareSet(
+                assets: assets,
+                allowCellular: settings.allowCellular,
+                cachedSourceLookup: { url in
+                    ArtworkMediaCache.shared.cached(url)
+                }
+            )
+        } catch {
+            return nil
+        }
     }
 
     private func clearPlayback() {

@@ -316,6 +316,7 @@ struct LyricsAppearanceView: View {
                                 var settings = preferences.configuration.animatedArtwork ?? .init()
                                 settings.enabled = value
                                 preferences.configuration.animatedArtwork = settings
+                                model.netEasePlayback.refreshLockScreenAnimatedArtwork()
                             }
                         ).hapticSelection())
                         SettingsDivider(inset: 16)
@@ -325,6 +326,7 @@ struct LyricsAppearanceView: View {
                                 var settings = preferences.configuration.animatedArtwork ?? .init()
                                 settings.allowCellular = value
                                 preferences.configuration.animatedArtwork = settings
+                                model.netEasePlayback.refreshLockScreenAnimatedArtwork()
                             }
                         ).hapticSelection())
                         SettingsDivider(inset: 16)
@@ -358,7 +360,10 @@ struct LyricsAppearanceView: View {
         .navigationBarTitleDisplayMode(.inline)
         .lyricsQuickSettingsDestination("render.settings")
         .confirmationDialog("清理动态封面缓存？", isPresented: $confirmClearArtwork, titleVisibility: .visible) {
-            Button("清理缓存", role: .destructive) { ArtworkMediaCache.shared.clear() }
+            Button("清理缓存", role: .destructive) {
+                ArtworkMediaCache.shared.clear()
+                model.netEasePlayback.refreshLockScreenAnimatedArtwork()
+            }
         }
         .confirmationDialog("appearance.resetHelp", isPresented: $confirmReset, titleVisibility: .visible) {
             Button("render.reset", role: .destructive) { preferences.restoreAMLLDefaults() }

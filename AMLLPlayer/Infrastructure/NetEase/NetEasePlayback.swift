@@ -16,6 +16,42 @@ struct NetEaseQueueState: Codable, Sendable {
     var shuffleOrder: [UUID]?
 }
 
+/// State-transition signature preventing 250ms Now Playing IPC storms while guaranteeing immediate
+/// system updates on track change, play/pause, seek, artwork/animated-artwork updates, or drift >= 1.5s.
+struct NowPlayingSyncSignature: Equatable, Sendable {
+    let trackURI: String
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+    let isPlaying: Bool
+    let playbackRate: Double
+    let positionRevision: UInt64
+    let staticArtworkURL: URL?
+    let hasStaticArtwork: Bool
+    let animated1x1ID: String?
+    let animated3x4ID: String?
+
+    static let driftThresholdSeconds: Double = 1.5
+
+    static func shouldPublish(
+        previous: NowPlayingSyncSignature?,
+        next: NowPlayingSyncSignature,
+        previousPosition: Double,
+        previousUptime: Double,
+        currentPosition: Double,
+        currentUptime: Double,
+        force: Bool
+    ) -> Bool {
+        if force || previous != next {
+            return true
+        }
+        let elapsed = max(0, currentUptime - previousUptime)
+        let extrapolated = previousPosition + (next.isPlaying ? elapsed * next.playbackRate : 0)
+        return abs(currentPosition - extrapolated) >= driftThresholdSeconds
+    }
+}
+
 @MainActor @Observable final class NetEasePlayback: MusicPlaybackProviding {
     @TaskLocal private static var roomLease: UUID?
     private(set) var queue = NetEaseQueueState()
@@ -61,6 +97,7 @@ struct NetEaseQueueState: Codable, Sendable {
     @ObservationIgnored private let catalog: NetEaseCatalog
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var player: AVPlayer
+    @ObservationIgnored private var nowPlayingSession: MPNowPlayingSession
     @ObservationIgnored private let makeItem: (URL) -> AVPlayerItem
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var queueSaveTask: Task<Void, Never>?
@@ -82,6 +119,18 @@ struct NetEaseQueueState: Codable, Sendable {
     @ObservationIgnored private var artworkTask: Task<Void, Never>?
     @ObservationIgnored private var artworkURL: URL?
     @ObservationIgnored private var nowArtwork: MPMediaItemArtwork?
+    @ObservationIgnored private var animatedArtworkTask: Task<Void, Never>?
+    @ObservationIgnored private var animatedArtworkTrackURI: String?
+    @ObservationIgnored private var animatedArtworkSet: LockScreenAnimatedArtworkSet?
+    @ObservationIgnored private var cachedAnimated1x1ID: String?
+    @ObservationIgnored private var cachedAnimated1x1: Any?
+    @ObservationIgnored private var cachedAnimated3x4ID: String?
+    @ObservationIgnored private var cachedAnimated3x4: Any?
+    @ObservationIgnored private var lastNowPlayingSignature: NowPlayingSyncSignature?
+    @ObservationIgnored private var lastNowPlayingPosition = 0.0
+    @ObservationIgnored private var lastNowPlayingUptime = 0.0
+    @ObservationIgnored private var lastCommandState: (PlaybackRestrictions, Bool)?
+    @ObservationIgnored var animatedArtworkResolver: (@MainActor (PlaybackItem) async -> LockScreenAnimatedArtworkSet?)?
     @ObservationIgnored private var saveTicks = 0
     @ObservationIgnored private var lastPosition = 0.0
     @ObservationIgnored private var stallSeconds = 0
@@ -95,6 +144,9 @@ struct NetEaseQueueState: Codable, Sendable {
     init(session: NetEaseSession, catalog: NetEaseCatalog, defaults: UserDefaults = .standard, player: AVPlayer = AVPlayer(),
          makeItem: @escaping (URL) -> AVPlayerItem = { NetEasePlayback.makeAudioItem($0) }, seekTimeout: Double = 10) {
         self.session = session; self.catalog = catalog; self.defaults = defaults; self.player = player
+        let npSession = MPNowPlayingSession(players: [player])
+        npSession.automaticallyPublishesNowPlayingInfo = false
+        self.nowPlayingSession = npSession
         roomActivity = NetEaseRoomActivity(defaults: defaults)
         self.makeItem = makeItem; self.seekTimeout = seekTimeout
         quality = defaults.string(forKey: "netease.quality.v1").flatMap(NetEaseQuality.init(rawValue:)) ?? .exhigh
@@ -102,7 +154,7 @@ struct NetEaseQueueState: Codable, Sendable {
         playbackSnapshots = s.stream; continuation = s.continuation
     }
     deinit {
-        timer?.cancel(); queueSaveTask?.cancel(); radioTask?.cancel(); artworkTask?.cancel(); itemObservation?.invalidate()
+        timer?.cancel(); queueSaveTask?.cancel(); radioTask?.cancel(); artworkTask?.cancel(); animatedArtworkTask?.cancel(); itemObservation?.invalidate()
         observers.forEach { NotificationCenter.default.removeObserver($0) }
         roomPolling?.cancel(); roomSync?.cancel(); roomMessageRead?.cancel(); continuation.finish()
     }
@@ -172,16 +224,30 @@ struct NetEaseQueueState: Codable, Sendable {
         observers.forEach { NotificationCenter.default.removeObserver($0) }; observers.removeAll()
         ArtworkAudio.shared.bind(nil); player.replaceCurrentItem(with: nil); lastSeekConfirmation = nil; resourceGeneration = UUID()
         artworkTask?.cancel(); artworkTask = nil; artworkURL = nil; nowArtwork = nil
+        clearAnimatedArtworkState()
         publish()
     }
     func enterForeground() {
         if selected {
             start()
-            publish()
+            publish(forceNowPlaying: true)
             Task { [weak self] in await self?.synchronizeRoom() }
         }
     }
-    func enterBackground() { save() } // Audio continues; snapshots also serve lock-screen metadata.
+    func enterBackground() {
+        save()
+        if selected, MusicAudioSession.ownsPlayback {
+            publish(forceNowPlaying: true)
+        }
+    } // Audio continues; force exact timestamp handoff for Lock Screen / Dynamic Island.
+    func refreshLockScreenAnimatedArtwork() {
+        guard selected else { return }
+        animatedArtworkTask?.cancel()
+        animatedArtworkTask = nil
+        animatedArtworkTrackURI = nil
+        clearAnimatedArtworkObjects()
+        publish(forceNowPlaying: true)
+    }
     func refresh() async throws { publish() }
     func play() async throws {
         if let room = listeningRoom {
@@ -422,7 +488,9 @@ struct NetEaseQueueState: Codable, Sendable {
     }
     private var duration: Double { Double(currentEntry?.item.track?.durationMS ?? 0) / 1000 }
     private func activate() throws {
-        try MusicAudioSession.acquirePlayback(); installCommands()
+        try MusicAudioSession.acquirePlayback()
+        installCommands()
+        nowPlayingSession.becomeActiveIfPossible()
     }
     func startPersonalFM() async throws {
         guard !isListeningTogether else { throw NetEaseRoomError.controlsUnavailable }
@@ -702,7 +770,7 @@ struct NetEaseQueueState: Codable, Sendable {
             .appendingPathComponent("\(sanitized).json")
     }
     @discardableResult
-    private func publish(seekAnchor: Double? = nil, confirmation: PlaybackSeekConfirmation? = nil) -> PlaybackSnapshot? {
+    private func publish(seekAnchor: Double? = nil, confirmation: PlaybackSeekConfirmation? = nil, forceNowPlaying: Bool = false) -> PlaybackSnapshot? {
         // The 250ms sampler can run while AVFoundation is still seeking.
         // Never expose its temporary times as ordinary playback corrections.
         guard seekOperation == nil || seekAnchor != nil else { return nil }
@@ -713,32 +781,82 @@ struct NetEaseQueueState: Codable, Sendable {
                                             artworkURL: v.artworkURL, duration: duration, isEpisode: false, isAdvertisement: false,
                                             service: .netease, catalogID: v.spotifyID) }
         let playing = seekOperation == nil && intentPlaying && player.timeControlStatus == .playing
+        let sampledAt = confirmation?.sampledAt ?? ProcessInfo.processInfo.systemUptime
         var snapshot = PlaybackSnapshot(item: item, isPlaying: playing, position: position, duration: duration,
                                         device: nil, restrictions: roomRestrictions, source: .nativeAudio,
-                                        sampledAtUptime: confirmation?.sampledAt ?? ProcessInfo.processInfo.systemUptime, playbackRate: playing ? 1 : 0,
+                                        sampledAtUptime: sampledAt, playbackRate: playing ? 1 : 0,
                                         positionRevision: revision, shuffleEnabled: queue.shuffle, repeatMode: queue.repeatMode)
         snapshot.seekConfirmation = lastSeekConfirmation
         snapshot.seekRequest = pendingSeekRequest
         latestSnapshot = snapshot
         continuation.yield(snapshot)
         if selected, MusicAudioSession.ownsPlayback, let item {
-            let commands = MPRemoteCommandCenter.shared()
-            commands.playCommand.isEnabled = snapshot.restrictions.canResume
-            commands.pauseCommand.isEnabled = snapshot.restrictions.canPause
-            commands.togglePlayPauseCommand.isEnabled = playing ? snapshot.restrictions.canPause : snapshot.restrictions.canResume
-            commands.changePlaybackPositionCommand.isEnabled = snapshot.restrictions.canSeek
-            commands.nextTrackCommand.isEnabled = snapshot.restrictions.canSkipNext
-            commands.previousTrackCommand.isEnabled = snapshot.restrictions.canSkipPrevious
+            syncRemoteCommandStates(restrictions: snapshot.restrictions, playing: playing)
             updateArtwork(item.artworkURL)
-            var info: [String: Any] = [
-                MPMediaItemPropertyTitle: item.title, MPMediaItemPropertyArtist: item.artistLine,
-                MPMediaItemPropertyAlbumTitle: item.albumTitle ?? "", MPMediaItemPropertyPlaybackDuration: duration,
-                MPNowPlayingInfoPropertyElapsedPlaybackTime: position, MPNowPlayingInfoPropertyPlaybackRate: playing ? 1 : 0,
-            ]
-            if let nowArtwork { info[MPMediaItemPropertyArtwork] = nowArtwork }
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+            updateAnimatedArtwork(for: item)
+            let signature = NowPlayingSyncSignature(
+                trackURI: item.uri,
+                title: item.title,
+                artist: item.artistLine,
+                album: item.albumTitle ?? "",
+                duration: duration,
+                isPlaying: playing,
+                playbackRate: playing ? 1.0 : 0.0,
+                positionRevision: revision,
+                staticArtworkURL: item.artworkURL,
+                hasStaticArtwork: nowArtwork != nil,
+                animated1x1ID: animatedArtworkSet?.square?.artworkID,
+                animated3x4ID: animatedArtworkSet?.tall?.artworkID
+            )
+            if NowPlayingSyncSignature.shouldPublish(
+                previous: lastNowPlayingSignature,
+                next: signature,
+                previousPosition: lastNowPlayingPosition,
+                previousUptime: lastNowPlayingUptime,
+                currentPosition: position,
+                currentUptime: sampledAt,
+                force: forceNowPlaying || confirmation != nil
+            ) {
+                var info: [String: Any] = [
+                    MPMediaItemPropertyTitle: item.title,
+                    MPMediaItemPropertyArtist: item.artistLine,
+                    MPMediaItemPropertyAlbumTitle: item.albumTitle ?? "",
+                    MPMediaItemPropertyPlaybackDuration: duration,
+                    MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
+                    MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+                    MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+                    MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+                    MPNowPlayingInfoPropertyExternalContentIdentifier: item.uri,
+                ]
+                if let nowArtwork { info[MPMediaItemPropertyArtwork] = nowArtwork }
+                if #available(iOS 26.0, *) {
+                    if let animated1x1 = cachedAnimated1x1 {
+                        info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = animated1x1
+                    }
+                    if let animated3x4 = cachedAnimated3x4 {
+                        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated3x4
+                    }
+                }
+                let center = nowPlayingSession.nowPlayingInfoCenter
+                center.nowPlayingInfo = info
+                center.playbackState = playing ? .playing : .paused
+                lastNowPlayingSignature = signature
+                lastNowPlayingPosition = position
+                lastNowPlayingUptime = sampledAt
+            }
         }
         return snapshot
+    }
+    private func syncRemoteCommandStates(restrictions: PlaybackRestrictions, playing: Bool) {
+        if let last = lastCommandState, last.0 == restrictions, last.1 == playing { return }
+        lastCommandState = (restrictions, playing)
+        let center = nowPlayingSession.remoteCommandCenter
+        center.playCommand.isEnabled = restrictions.canResume
+        center.pauseCommand.isEnabled = restrictions.canPause
+        center.togglePlayPauseCommand.isEnabled = playing ? restrictions.canPause : restrictions.canResume
+        center.changePlaybackPositionCommand.isEnabled = restrictions.canSeek
+        center.nextTrackCommand.isEnabled = restrictions.canSkipNext
+        center.previousTrackCommand.isEnabled = restrictions.canSkipPrevious
     }
     private func updateArtwork(_ url: URL?) {
         guard artworkURL != url else { return }
@@ -752,12 +870,69 @@ struct NetEaseQueueState: Codable, Sendable {
             guard !Task.isCancelled, let image, let self,
                   selected, queue.currentID == entry, artworkURL == url else { return }
             nowArtwork = NetEaseNowPlayingArtwork.make(image)
-            publish()
+            publish(forceNowPlaying: true)
         }
+    }
+    private func updateAnimatedArtwork(for item: PlaybackItem) {
+        guard #available(iOS 26.0, *) else { return }
+        guard animatedArtworkTrackURI != item.uri else { return }
+        animatedArtworkTask?.cancel()
+        animatedArtworkTask = nil
+        animatedArtworkTrackURI = item.uri
+        clearAnimatedArtworkObjects()
+        guard let resolver = animatedArtworkResolver else { return }
+        let entry = queue.currentID
+        let targetURI = item.uri
+        animatedArtworkTask = Task { [weak self] in
+            let resolved = await resolver(item)
+            guard !Task.isCancelled, let self,
+                  self.selected, self.queue.currentID == entry,
+                  self.animatedArtworkTrackURI == targetURI else { return }
+            self.applyAnimatedArtworkSet(resolved)
+            if resolved != nil {
+                self.publish(forceNowPlaying: true)
+            }
+        }
+    }
+    private func applyAnimatedArtworkSet(_ set: LockScreenAnimatedArtworkSet?) {
+        animatedArtworkSet = set
+        if #available(iOS 26.0, *) {
+            if let square = set?.square {
+                if cachedAnimated1x1ID != square.artworkID {
+                    cachedAnimated1x1ID = square.artworkID
+                    cachedAnimated1x1 = NetEaseNowPlayingArtwork.makeAnimated(square)
+                }
+            } else {
+                cachedAnimated1x1ID = nil
+                cachedAnimated1x1 = nil
+            }
+            if let tall = set?.tall {
+                if cachedAnimated3x4ID != tall.artworkID {
+                    cachedAnimated3x4ID = tall.artworkID
+                    cachedAnimated3x4 = NetEaseNowPlayingArtwork.makeAnimated(tall)
+                }
+            } else {
+                cachedAnimated3x4ID = nil
+                cachedAnimated3x4 = nil
+            }
+        }
+    }
+    private func clearAnimatedArtworkObjects() {
+        animatedArtworkSet = nil
+        cachedAnimated1x1ID = nil
+        cachedAnimated1x1 = nil
+        cachedAnimated3x4ID = nil
+        cachedAnimated3x4 = nil
+    }
+    private func clearAnimatedArtworkState() {
+        animatedArtworkTask?.cancel()
+        animatedArtworkTask = nil
+        animatedArtworkTrackURI = nil
+        clearAnimatedArtworkObjects()
     }
     private func installCommands() {
         guard commands.isEmpty else { return }
-        let center = MPRemoteCommandCenter.shared()
+        let center = nowPlayingSession.remoteCommandCenter
         func command(_ c: MPRemoteCommand, _ action: @escaping @MainActor () async throws -> Void) {
             let target = c.addTarget { @Sendable [weak self] _ in
                 Task { @MainActor in
@@ -794,7 +969,12 @@ struct NetEaseQueueState: Codable, Sendable {
             command.isEnabled = true
         }
         commands.removeAll()
-        if MusicAudioSession.ownsPlayback { MPNowPlayingInfoCenter.default().nowPlayingInfo = nil }
+        lastCommandState = nil
+        lastNowPlayingSignature = nil
+        if MusicAudioSession.ownsPlayback {
+            nowPlayingSession.nowPlayingInfoCenter.nowPlayingInfo = nil
+            nowPlayingSession.nowPlayingInfoCenter.playbackState = .stopped
+        }
     }
     /// Invalidates pending source/seek work as well as pausing ready audio.
     func suspendForInterruption() {
@@ -832,7 +1012,11 @@ struct NetEaseQueueState: Codable, Sendable {
     private func resetAudioServices() {
         guard selected else { return }
         suspendForInterruption()
-        player = AVPlayer(); itemObservation?.invalidate(); itemObservation = nil
+        player = AVPlayer()
+        let npSession = MPNowPlayingSession(players: [player])
+        npSession.automaticallyPublishesNowPlayingInfo = false
+        nowPlayingSession = npSession
+        itemObservation?.invalidate(); itemObservation = nil
         lastSeekConfirmation = nil; resourceGeneration = UUID()
         removeCommands(); MusicAudioSession.releasePlayback(); publish()
     }

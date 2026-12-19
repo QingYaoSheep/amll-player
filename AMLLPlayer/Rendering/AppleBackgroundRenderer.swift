@@ -53,8 +53,13 @@ struct ArtworkKernel: Decodable {
     private let layers, filter, present: any MTLRenderPipelineState
     private let table: [ArtworkKernel]
     private static let sessionVariant = Int.random(in: 0..<5)
-    private var artwork: (any MTLTexture, Float)?
-    private var previous: (any MTLTexture, Float)?
+    private struct Cover {
+        let texture: any MTLTexture
+        let black: Float
+        let palette: ArtworkPalette
+    }
+    private var artwork: Cover?
+    private var previous: Cover?
     private var pool: [SIMD3<Int>: any MTLTexture] = [:]
     private var used = Set<SIMD3<Int>>()
     private let slots = DispatchSemaphore(value: 2)
@@ -110,12 +115,28 @@ struct ArtworkKernel: Decodable {
         pool.removeAll()
     }
 
-    func install(_ pixels: [UInt8], black: Float) {
-        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,width: 128,height: 128,mipmapped: false)
+    func install(_ pixels: [UInt8], black: Float, palette: ArtworkPalette) {
+        let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,width: 128,height: 128,mipmapped: true)
         guard let texture = device.makeTexture(descriptor: desc) else { failed = true; return }
         texture.replace(region: MTLRegionMake2D(0,0,128,128),mipmapLevel: 0,withBytes: pixels,bytesPerRow: 512)
-        previous = artwork
-        artwork = (texture,black)
+        // The refined texture uses level 3 (16×16). Generate once on the same
+        // queue as the draw so the first sample never sees an uninitialized mip.
+        guard let cmd = queue.makeCommandBuffer(), let blit = cmd.makeBlitCommandEncoder() else {
+            failed = true
+            return
+        }
+        blit.generateMipmaps(for: texture)
+        blit.endEncoding()
+        cmd.commit()
+        // A new song can arrive before the previous crossfade has finished.
+        // Carry the displayed colors forward without retaining a third cover.
+        if let current = artwork, let old = previous {
+            let visible = old.palette.mixed(with: current.palette, fraction: Float(frame.blend))
+            previous = Cover(texture: current.texture, black: current.black, palette: visible)
+        } else {
+            previous = artwork
+        }
+        artwork = Cover(texture: texture, black: black, palette: palette)
         frame.blend = previous == nil ? 1 : 0
     }
 
@@ -193,23 +214,26 @@ struct ArtworkKernel: Decodable {
         guard let raw = target(max(24,Int((w*0.5/scale).rounded())),max(24,Int((h*0.5/scale).rounded())),0),
               let e = encoder(cmd,raw,layers) else { failed = true; return nil }
         let old = previous ?? artwork
-        let black = old.1+(artwork.1-old.1)*Float(frame.blend)
+        let black = old.black + (artwork.black - old.black) * Float(frame.blend)
+        let colors = old.palette.mixed(with: artwork.palette, fraction: Float(frame.blend))
         let params: [SIMD4<Float>] = [
             [Float(w),Float(h),Float(frame.time/60),Float(frame.blend)],
-            [Float(frame.phase),Float(frame.lyric*c.distortion),Float(frame.zoom),0],
-            [black,Float(frame.contrast),Float(frame.saturation),wide ? 65 : 41]
+            [Float(frame.phase),Float(frame.lyric*c.distortion),Float(frame.zoom),Float(frame.refinement)],
+            [black,Float(frame.contrast),Float(frame.saturation),wide ? 65 : 41],
+            [Float(frame.pulse.x), Float(frame.pulse.y), 0, 0],
+            SIMD4(colors.primary, 0), SIMD4(colors.secondary, 0), SIMD4(colors.accent, 0), SIMD4(colors.shadow, 0)
         ]
         let index = wide ? large : small
         let offset = wide ? 5*41*41+Self.sessionVariant*65*65 : Self.sessionVariant*41*41
         e.setVertexBuffer(mesh,offset: offset*24,index: 0)
-        e.setVertexBytes(params,length: 48,index: 1)
-        e.setFragmentBytes(params,length: 48,index: 1)
-        e.setFragmentTexture(old.0,index: 0)
-        e.setFragmentTexture(artwork.0,index: 1)
+        e.setVertexBytes(params,length: params.count * MemoryLayout<SIMD4<Float>>.stride,index: 1)
+        e.setFragmentBytes(params,length: params.count * MemoryLayout<SIMD4<Float>>.stride,index: 1)
+        e.setFragmentTexture(old.texture,index: 0)
+        e.setFragmentTexture(artwork.texture,index: 1)
         e.drawIndexedPrimitives(type: .triangle,indexCount: index.length/2,indexType: .uint16,indexBuffer: index,indexBufferOffset: 0)
         e.endEncoding()
         if frame.blend > 0.9999 { previous = nil }
-        let radius = min(308,frame.blur*c.blur*scale)
+        let radius = min(308,frame.blur*c.blur*scale*(1 - 0.2 * frame.refinement))
         if cachedRadius != radius {
             plan = ArtworkKernel.plan(table,radius: radius)
             cachedRadius = radius

@@ -3,6 +3,94 @@ import XCTest
 import MetalKit
 
 final class AppleBackgroundTests: XCTestCase {
+    func testRefinementLegacySettingsAndReset() throws {
+        let encoder = JSONEncoder()
+        let decoder = JSONDecoder()
+        var original = LyricsRenderConfiguration()
+        original.appleBackdrop.brightness = 0.75
+        original.appleBackdrop.rotation = 2
+        let legacy = try encoder.encode(original)
+        XCTAssertFalse(String(decoding: legacy, as: UTF8.self).contains("\"refined\""))
+        var copy = try decoder.decode(LyricsRenderConfiguration.self, from: legacy)
+        XCTAssertFalse(copy.appleBackdrop.usesRefinedColors)
+        copy.appleBackdrop.usesRefinedColors = true
+        let saved = try encoder.encode(copy)
+        copy = try decoder.decode(LyricsRenderConfiguration.self, from: saved)
+        XCTAssertTrue(copy.appleBackdrop.usesRefinedColors)
+        copy.appleBackdrop.usesRefinedColors = false
+        XCTAssertEqual(copy.appleBackdrop, original.appleBackdrop)
+        copy.appleBackdrop = .init()
+        XCTAssertFalse(copy.appleBackdrop.usesRefinedColors)
+    }
+
+    func testRefinedTransitionPreservesClocksAndReverses() {
+        for hz in [60, 120] {
+            var original = AppleBackgroundFrame()
+            var tuned = AppleBackgroundFrame()
+            var settings = AppleMusicBackgroundConfiguration()
+            let size = CGSize(width: 1366, height: 1024)
+            func tick(_ frame: inout AppleBackgroundFrame, _ c: AppleMusicBackgroundConfiguration) {
+                frame.advance(ms: 1000 / Double(hz), size: size, settings: c, visible: true,
+                              playing: true, reduced: false, bands: SIMD3(1, 0.5, 0))
+            }
+            for i in 0...hz {
+                settings.usesRefinedColors = i > 0 && i <= hz / 2
+                tick(&original, .init())
+                tick(&tuned, settings)
+                XCTAssertEqual(tuned.time, original.time)
+                XCTAssertEqual(tuned.phase, original.phase)
+                XCTAssertEqual(tuned.zoom, original.zoom)
+                if i == hz * 15 / 100 { XCTAssertEqual(tuned.refinement, 0.5, accuracy: 1e-6) }
+                if i == hz * 30 / 100 { XCTAssertEqual(tuned.refinement, 1) }
+            }
+            XCTAssertEqual(tuned.refinement, 0)
+            XCTAssertEqual(tuned.pulse, SIMD2(1, 0.5))
+            settings.usesRefinedColors = true
+            for _ in 0..<(hz / 10) { tick(&tuned, settings) }
+            let middle = tuned.refinement
+            settings.usesRefinedColors = false
+            tick(&tuned, settings)
+            XCTAssertLessThan(tuned.refinement, middle)
+            XCTAssertGreaterThan(tuned.refinement, middle - 0.01)
+            tuned.advance(ms: 50, size: size, settings: settings, visible: true,
+                          playing: false, reduced: false, bands: nil)
+            XCTAssertEqual(tuned.pulse, .zero)
+        }
+    }
+
+    func testPaletteRetargetsFromVisibleColors() {
+        let a = ArtworkPalette(rgba: [255, 0, 0, 255])
+        let b = ArtworkPalette(rgba: [0, 255, 0, 255])
+        let c = ArtworkPalette(rgba: [0, 0, 255, 255])
+        let visible = a.mixed(with: b, fraction: 0.25)
+        XCTAssertEqual(visible.primary, SIMD3(0.75, 0.25, 0))
+        XCTAssertEqual(visible.mixed(with: c, fraction: 0), visible)
+        XCTAssertEqual(visible.mixed(with: c, fraction: 1), c)
+    }
+
+    func testPaletteIsDeterministicAndRejectsIsolatedGlints() {
+        func cover(_ pixel: [UInt8], _ count: Int = 16384) -> [UInt8] {
+            Array(repeating: pixel, count: count).flatMap { $0 }
+        }
+        for level: UInt8 in [0, 12, 142, 250, 255] {
+            let palette = ArtworkPalette(rgba: cover([level, level, level, 255]))
+            for color in [palette.primary, palette.secondary, palette.accent, palette.shadow] {
+                XCTAssertEqual(color.x, color.y)
+                XCTAssertEqual(color.x, color.z)
+                XCTAssertEqual(color.x, Float(level)/255, accuracy: 0.001)
+            }
+        }
+        let red = cover([202, 8, 54, 255], 6000)
+        let blue = cover([14, 58, 133, 255], 3300)
+        let shadow = cover([22, 5, 11, 255], 7080)
+        let white = cover([255, 255, 255, 255], 4)
+        let first = ArtworkPalette(rgba: red + blue + shadow + white)
+        XCTAssertEqual(first, ArtworkPalette(rgba: white + shadow + blue + red))
+        XCTAssertGreaterThan(first.primary.x, 0.7)
+        XCTAssertGreaterThan(first.secondary.z, 0.45)
+        XCTAssertLessThan(first.shadow.x, 0.1)
+    }
+
     func testReferenceFrameAndIndependentClocks() {
         var frame = AppleBackgroundFrame()
         var c = AppleMusicBackgroundConfiguration()
@@ -103,7 +191,7 @@ final class AppleBackgroundTests: XCTestCase {
         let renderer = try XCTUnwrap(AppleBackgroundRenderer())
         let pixel: [UInt8] = [212, 100, 65, 255]
         let cover = Array(repeating: pixel, count: 128 * 128).flatMap { $0 }
-        renderer.install(cover,black: 0.35)
+        renderer.install(cover, black: 0.35, palette: ArtworkPalette(rgba: cover))
         var settings = AppleMusicBackgroundConfiguration()
         settings.saturation = 0
         settings.distortion = 1.5
@@ -135,6 +223,67 @@ final class AppleBackgroundTests: XCTestCase {
             }
             XCTAssertLessThan(samples[0],samples[1])
             XCTAssertLessThan(samples[1],samples[2])
+        }
+    }
+
+    @MainActor func testRefinedMetalTransitionsAndEdges() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(AppleBackgroundRenderer())
+        let colors: [[UInt8]] = [[202,8,54,255], [227,184,13,255], [14,58,133,255], [22,5,11,255]]
+        let pixels = (0..<16384).flatMap { colors[$0 / 4096] }
+        let palette = ArtworkPalette(rgba: pixels)
+        renderer.install(pixels, black: 0.35, palette: palette)
+        var config = AppleMusicBackgroundConfiguration()
+        config.usesRefinedColors = true
+        config.distortion = 1.5
+        for (w,h) in [(256,176), (176,256), (120,256)] {
+            let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: w, height: h, mipmapped: false)
+            desc.storageMode = .shared
+            desc.usage = .renderTarget
+            let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+            func render() throws -> [UInt8] {
+                let command = try XCTUnwrap(renderer.render(to: target, settings: config))
+                command.waitUntilCompleted()
+                XCTAssertEqual(command.status, .completed)
+                var result = [UInt8](repeating: 0, count: w*h*4)
+                result.withUnsafeMutableBytes {
+                    target.getBytes($0.baseAddress!, bytesPerRow: w*4, from: MTLRegionMake2D(0,0,w,h), mipmapLevel: 0)
+                }
+                return result
+            }
+            config.saturation = 1
+            config.blur = 0
+            renderer.frame.advance(ms: 16, size: CGSize(width: w, height: h), settings: config,
+                                   visible: true, playing: true, reduced: false, bands: nil)
+            XCTAssertEqual(renderer.frame.refinement, 1)
+            renderer.frame.lyric = 1
+            let a = try render()
+            XCTAssertTrue(stride(from: 0, to: a.count, by: 4).allSatisfy {
+                a[$0+3] == 255 && max(a[$0], a[$0+1], a[$0+2]) > 0
+            })
+            for _ in 0..<5 {
+                renderer.frame.advance(ms: 100, size: CGSize(width: w, height: h), settings: config,
+                                       visible: true, playing: true, reduced: false, bands: SIMD3(repeating: 1))
+            }
+            let b = try render()
+            XCTAssertTrue(a != b)
+            config.saturation = 0
+            config.blur = 1
+            // Match the display loop, which resolves saturation and audio gain before encoding.
+            renderer.frame.advance(ms: 16, size: CGSize(width: w, height: h), settings: config,
+                                   visible: true, playing: true, reduced: false, bands: SIMD3(repeating: 1))
+            XCTAssertEqual(renderer.frame.saturation, 0)
+            let grey = try render()
+            for offset in stride(from: 0, to: grey.count, by: 4) {
+                let blue: UInt8 = grey[offset]
+                let green: UInt8 = grey[offset + 1]
+                let red: UInt8 = grey[offset + 2]
+                let alpha: UInt8 = grey[offset + 3]
+                if blue != green || green != red || alpha != 255 {
+                    XCTFail("Expected opaque grey at byte offset \(offset), got \(red) \(green) \(blue) \(alpha)")
+                    break
+                }
+            }
         }
     }
 

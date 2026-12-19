@@ -170,38 +170,92 @@ struct NativeAppleBackdropMeshAsset: Decodable, Sendable {
     }
 
     static func decodeLUT(from url: URL) -> [UInt8]? {
+        guard let planes = NativeAppleBackdropLUTCache.extractPlanes(from: url) else {
+            return nil
+        }
+        var bytes: [UInt8] = []
+        bytes.reserveCapacity(32 * 4096)
+        for plane in planes {
+            bytes.append(contentsOf: plane)
+        }
+        return bytes
+    }
+}
+
+/// Process-wide cache matching Phase 2 BackdropLUT.swift: rasterizes the 32×1024 LUT
+/// once into 32 contiguous 4,096-byte DeviceRGB planes and uploads slice by slice.
+@MainActor
+final class NativeAppleBackdropLUTCache {
+    static let shared = NativeAppleBackdropLUTCache()
+    private var cachedURL: URL?
+    private var cachedPlanes: [Data]?
+
+    static func extractPlanes(from url: URL) -> [Data]? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
               let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               image.width == 32,
               image.height == 1024 else {
             return nil
         }
-        let width = 32
-        let height = 1024
-        let bytesPerRow = width * 4
-        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
-        let space = image.colorSpace ?? CGColorSpaceCreateDeviceRGB()
-        guard let context = CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: space,
-            bitmapInfo: bitmapInfo
-        ) ?? CGContext(
-            data: nil,
-            width: width,
-            height: height,
-            bitsPerComponent: 8,
-            bytesPerRow: bytesPerRow,
-            space: CGColorSpaceCreateDeviceRGB(),
-            bitmapInfo: bitmapInfo
-        ), let base = context.data else {
-            return nil
+        var bytes = Data(count: 128 * 1024)
+        let didDraw = bytes.withUnsafeMutableBytes { (raw: UnsafeMutableRawBufferPointer) -> Bool in
+            guard let base = raw.baseAddress,
+                  let context = CGContext(
+                      data: base,
+                      width: 32,
+                      height: 1024,
+                      bitsPerComponent: 8,
+                      bytesPerRow: 128,
+                      space: CGColorSpaceCreateDeviceRGB(),
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+                  ) else {
+                return false
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: 32, height: 1024), byTiling: false)
+            return true
         }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return Array(UnsafeBufferPointer(start: base.assumingMemoryBound(to: UInt8.self), count: height * bytesPerRow))
+        guard didDraw else { return nil }
+        return (0..<32).map { z in
+            bytes.subdata(in: (z * 4096)..<((z + 1) * 4096))
+        }
+    }
+
+    func planes(for url: URL) -> [Data]? {
+        if cachedURL == url, let cachedPlanes {
+            return cachedPlanes
+        }
+        guard let extracted = Self.extractPlanes(from: url) else { return nil }
+        cachedURL = url
+        cachedPlanes = extracted
+        return extracted
+    }
+
+    func makeTexture(device: any MTLDevice, url: URL) -> (any MTLTexture)? {
+        guard let planes = planes(for: url), planes.count == 32 else { return nil }
+        let descriptor = MTLTextureDescriptor()
+        descriptor.textureType = .type3D
+        descriptor.pixelFormat = .rgba8Unorm
+        descriptor.width = 32
+        descriptor.height = 32
+        descriptor.depth = 32
+        descriptor.usage = .shaderRead
+        descriptor.storageMode = .shared
+        guard let texture = device.makeTexture(descriptor: descriptor) else { return nil }
+        for (z, plane) in planes.enumerated() {
+            guard plane.count == 4096 else { return nil }
+            plane.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                texture.replace(
+                    region: MTLRegionMake3D(0, 0, z, 32, 32, 1),
+                    mipmapLevel: 0,
+                    slice: 0,
+                    withBytes: base,
+                    bytesPerRow: 128,
+                    bytesPerImage: 4096
+                )
+            }
+        }
+        return texture
     }
 }
 
@@ -215,6 +269,8 @@ final class NativeAppleBackdropRenderer {
     private let wideIndices: any MTLBuffer
     private let compactIndices: any MTLBuffer
     private let lutTexture: any MTLTexture
+    private let blendOutput: any MTLTexture
+    private let blendHistory: any MTLTexture
     private let blendPipeline: any MTLRenderPipelineState
     private let rotationPipeline: any MTLRenderPipelineState
     private let pinchBasePipeline: any MTLRenderPipelineState
@@ -224,7 +280,8 @@ final class NativeAppleBackdropRenderer {
     private let blitPipeline: any MTLRenderPipelineState
 
     private var artwork: (any MTLTexture)?
-    private var previousArtwork: (any MTLTexture)?
+    private var hasBlendOutput = false
+    private var pendingBlendCopy = false
     private var meshVariant = Int.random(in: 0..<5)
     private var pool: [SIMD3<Int>: any MTLTexture] = [:]
     private var used = Set<SIMD3<Int>>()
@@ -245,7 +302,7 @@ final class NativeAppleBackdropRenderer {
               meshAsset.wide.count == 5,
               meshAsset.compact.count == 5,
               let lutURL = Bundle.main.url(forResource: "AppleMusicNativeLUT", withExtension: "png"),
-              let lutBytes = NativeAppleBackdropMeshAsset.decodeLUT(from: lutURL) else {
+              let lutTexture = NativeAppleBackdropLUTCache.shared.makeTexture(device: device, url: lutURL) else {
             return nil
         }
 
@@ -291,25 +348,17 @@ final class NativeAppleBackdropRenderer {
             return nil
         }
 
-        let lutDescriptor = MTLTextureDescriptor()
-        lutDescriptor.textureType = .type3D
-        lutDescriptor.pixelFormat = .rgba8Unorm
-        lutDescriptor.width = 32
-        lutDescriptor.height = 32
-        lutDescriptor.depth = 32
-        lutDescriptor.usage = .shaderRead
-        lutDescriptor.storageMode = .shared
-        guard let lutTexture = device.makeTexture(descriptor: lutDescriptor) else { return nil }
-        lutBytes.withUnsafeBytes { raw in
-            guard let base = raw.baseAddress else { return }
-            lutTexture.replace(
-                region: MTLRegionMake3D(0, 0, 0, 32, 32, 32),
-                mipmapLevel: 0,
-                slice: 0,
-                withBytes: base,
-                bytesPerRow: 32 * 4,
-                bytesPerImage: 32 * 32 * 4
-            )
+        let blendDescriptor = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .rgba16Float,
+            width: 128,
+            height: 128,
+            mipmapped: false
+        )
+        blendDescriptor.storageMode = .private
+        blendDescriptor.usage = [.renderTarget, .shaderRead, .shaderWrite]
+        guard let blendOutput = device.makeTexture(descriptor: blendDescriptor),
+              let blendHistory = device.makeTexture(descriptor: blendDescriptor) else {
+            return nil
         }
 
         let wideSide = 8 << NativeAppleBackdropMeshAsset.subdivisionLevel
@@ -340,6 +389,8 @@ final class NativeAppleBackdropRenderer {
         self.wideIndices = wideIndices
         self.compactIndices = compactIndices
         self.lutTexture = lutTexture
+        self.blendOutput = blendOutput
+        self.blendHistory = blendHistory
         self.blendPipeline = blendPipeline
         self.rotationPipeline = rotationPipeline
         self.pinchBasePipeline = pinchBasePipeline
@@ -351,12 +402,27 @@ final class NativeAppleBackdropRenderer {
 
     func clear() {
         artwork = nil
-        previousArtwork = nil
+        hasBlendOutput = false
+        pendingBlendCopy = false
         pool.removeAll()
         cachedBlurKernel = nil
         cachedBlurSigma = -1
         cachedPostBlurKernel = nil
         cachedPostBlurSigma = -1
+    }
+
+    func install(texture: any MTLTexture) {
+        let hadPrevious = artwork != nil
+        artwork = texture
+        if hadPrevious && hasBlendOutput {
+            pendingBlendCopy = true
+            frame.beginCrossfade()
+            let next = Int.random(in: 0..<4)
+            meshVariant = next >= meshVariant ? next + 1 : next
+        } else {
+            pendingBlendCopy = false
+            frame.setImmediateCover()
+        }
     }
 
     func install(_ pixels: [UInt8]) {
@@ -381,16 +447,7 @@ final class NativeAppleBackdropRenderer {
                 bytesPerRow: 512
             )
         }
-        let hadPrevious = artwork != nil
-        previousArtwork = artwork
-        artwork = texture
-        if hadPrevious {
-            frame.beginCrossfade()
-            let next = Int.random(in: 0..<4)
-            meshVariant = next >= meshVariant ? next + 1 : next
-        } else {
-            frame.transition = 1
-        }
+        install(texture: texture)
     }
 
     private func target(width: Int, height: Int, format: MTLPixelFormat, slot: Int) -> (any MTLTexture)? {
@@ -417,12 +474,13 @@ final class NativeAppleBackdropRenderer {
     private func makeEncoder(
         command: any MTLCommandBuffer,
         texture: any MTLTexture,
-        pipeline: any MTLRenderPipelineState
+        pipeline: any MTLRenderPipelineState,
+        clearColor: MTLClearColor = MTLClearColorMake(0, 0, 0, 1)
     ) -> (any MTLRenderCommandEncoder)? {
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = texture
         pass.colorAttachments[0].loadAction = .clear
-        pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 1)
+        pass.colorAttachments[0].clearColor = clearColor
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = command.makeRenderCommandEncoder(descriptor: pass) else { return nil }
         encoder.setRenderPipelineState(pipeline)
@@ -474,11 +532,23 @@ final class NativeAppleBackdropRenderer {
         used.removeAll(keepingCapacity: true)
         var uniforms = frame.encodeUniforms()
 
-        // Pass 1: TextureBlender (only active during 0.8s cover crossfade)
-        let sourceTexture: any MTLTexture
-        if let previousArtwork, frame.textureTransitionMix < 0.999 {
-            guard let blended = target(width: 128, height: 128, format: .rgba16Float, slot: 0),
-                  let encoder = makeEncoder(command: command, texture: blended, pipeline: blendPipeline) else {
+        // Pass 1: Persistent dual 128×128 RGBA16Float TextureBlender with blit copy on track switch
+        if pendingBlendCopy || !hasBlendOutput || frame.textureTransitionMix < 0.999 {
+            if pendingBlendCopy {
+                guard let blit = command.makeBlitCommandEncoder() else {
+                    failed = true
+                    return nil
+                }
+                blit.copy(from: blendOutput, to: blendHistory)
+                blit.endEncoding()
+                pendingBlendCopy = false
+            }
+            guard let encoder = makeEncoder(
+                command: command,
+                texture: blendOutput,
+                pipeline: blendPipeline,
+                clearColor: MTLClearColorMake(0, 0, 0, 0)
+            ) else {
                 failed = true
                 return nil
             }
@@ -487,20 +557,23 @@ final class NativeAppleBackdropRenderer {
                 encoder.setFragmentBytes(raw.baseAddress!, length: raw.count, index: 1)
             }
             encoder.setFragmentTexture(artwork, index: 0)
-            encoder.setFragmentTexture(previousArtwork, index: 1)
+            encoder.setFragmentTexture(hasBlendOutput ? blendHistory : artwork, index: 1)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 6)
             encoder.endEncoding()
-            sourceTexture = blended
-        } else {
-            previousArtwork = nil
-            sourceTexture = artwork
+            hasBlendOutput = true
         }
+        let sourceTexture: any MTLTexture = blendOutput
 
         // Pass 2: RotatingArtworkRenderer (4x downsampled 3-instance cover rotation + spectrum FX)
         let downW = max(16, Int((Double(destination.width) / Double(NativeAppleBackdropFrame.downsampleFactor)).rounded()))
         let downH = max(16, Int((Double(destination.height) / Double(NativeAppleBackdropFrame.downsampleFactor)).rounded()))
         guard let rotated = target(width: downW, height: downH, format: .rgba16Float, slot: 1),
-              let rotEncoder = makeEncoder(command: command, texture: rotated, pipeline: rotationPipeline) else {
+              let rotEncoder = makeEncoder(
+                  command: command,
+                  texture: rotated,
+                  pipeline: rotationPipeline,
+                  clearColor: MTLClearColorMake(0, 0, 0, 0)
+              ) else {
             failed = true
             return nil
         }
@@ -686,7 +759,7 @@ final class NativeAppleBackdropRenderer {
                 appendVertex(
                     into: &vertices,
                     px: u, py: v,
-                    u: u, v: 1.0 - v,
+                    u: u, v: v,
                     fx: 2.0 * fp.x - 1.0, fy: 2.0 * fp.y - 1.0,
                     tx: 2.0 * tp.x - 1.0, ty: 2.0 * tp.y - 1.0
                 )
@@ -703,7 +776,7 @@ final class NativeAppleBackdropRenderer {
             for x in 0..<side {
                 let i = UInt16(y * n + x)
                 let j = i + UInt16(n)
-                indices.append(contentsOf: [i, i + 1, j, i + 1, j + 1, j])
+                indices.append(contentsOf: [i, j + 1, j, i, i + 1, j + 1])
             }
         }
         return device.makeBuffer(bytes: indices, length: indices.count * MemoryLayout<UInt16>.stride)

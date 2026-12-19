@@ -417,6 +417,145 @@ final class NativeAppleBackdropTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(Double(r - b) / Double(max(1, r)), 0.65)
     }
 
+    func testPhase2AudioSpectrumFIFODecayAndPreShapingIntensity() {
+        var lyrics = NativeAppleBackdropSpectrum()
+        var normal = NativeAppleBackdropSpectrum()
+        // Total power 100 -> g = 40 dB; scaled = [0.9, 0.5, 0.2] * 40 / 120 = [0.3, 0.167, 0.067]
+        let bands = SIMD3<Float>(0.9, 0.5, 0.2)
+        lyrics.report(bands: bands, total: 100, behindLyrics: true)
+        normal.report(bands: bands, total: 100, behindLyrics: false)
+
+        let outLyrics1 = lyrics.step()
+        let outNormal1 = normal.step()
+        XCTAssertGreaterThan(outLyrics1.x, 0)
+        XCTAssertGreaterThan(outNormal1.x, 0)
+        // Non-lyrics 0.2 intensity is applied BEFORE cubic smootherstep, so output < 0.2 * lyrics output.
+        XCTAssertLessThan(outNormal1.x, outLyrics1.x * 0.2)
+
+        // Feed full FIFO then push zeros and verify per-channel decay ordering: low (1/50) < mid (1/100) < high (1/1000) < overall (1/1)
+        var decaySpec = NativeAppleBackdropSpectrum()
+        for _ in 0..<4 {
+            decaySpec.reportSynthetic(SIMD4<Float>(1, 1, 1, 1), behindLyrics: true)
+        }
+        _ = decaySpec.step()
+        for _ in 0..<4 {
+            decaySpec.pushZero()
+        }
+        let afterDecay = decaySpec.step()
+        XCTAssertLessThan(afterDecay.w, afterDecay.x)
+        XCTAssertLessThan(afterDecay.x, afterDecay.y)
+        XCTAssertLessThan(afterDecay.y, afterDecay.z)
+        XCTAssertFalse(afterDecay.x.isNaN || afterDecay.y.isNaN || afterDecay.z.isNaN || afterDecay.w.isNaN)
+
+        // Drain to zero smoothly with repeated zero pushes.
+        for _ in 0..<24 {
+            decaySpec.pushZero()
+            _ = decaySpec.step()
+        }
+        XCTAssertEqual(decaySpec.power.w, 0, accuracy: 1e-4)
+    }
+
+    func testLUTCacheProduces32PlanesAndMatchesReferenceVoxels() throws {
+        let lutURL = try XCTUnwrap(Bundle.main.url(forResource: "AppleMusicNativeLUT", withExtension: "png"))
+        let planes = try XCTUnwrap(NativeAppleBackdropLUTCache.extractPlanes(from: lutURL))
+        XCTAssertEqual(planes.count, 32)
+        for plane in planes {
+            XCTAssertEqual(plane.count, 4096)
+        }
+        func voxel(x: Int, y: Int, z: Int) -> [UInt8] {
+            let plane = planes[z]
+            let offset = (y * 32 + x) * 4
+            return [plane[plane.startIndex + offset], plane[plane.startIndex + offset + 1], plane[plane.startIndex + offset + 2]]
+        }
+        XCTAssertEqual(voxel(x: 0, y: 0, z: 0), [0, 0, 0])
+        XCTAssertEqual(voxel(x: 31, y: 0, z: 0), [177, 14, 15])
+        XCTAssertEqual(voxel(x: 0, y: 31, z: 0), [0, 254, 0])
+        XCTAssertEqual(voxel(x: 0, y: 0, z: 31), [9, 9, 181])
+        XCTAssertEqual(voxel(x: 31, y: 31, z: 31), [255, 255, 255])
+    }
+
+    @MainActor
+    func testMetalPipelineContinuousMidCrossfadeTrackSwitch() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(NativeAppleBackdropRenderer())
+        let w = 144
+        let h = 288
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.storageMode = .shared
+        desc.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+
+        func solidCover(_ pixel: [UInt8]) -> [UInt8] {
+            Array(repeating: pixel, count: 128 * 128).flatMap { $0 }
+        }
+        func stepAndRender() throws -> (command: any MTLCommandBuffer, bytes: [UInt8]) {
+            renderer.frame.advance(
+                dtSeconds: 1.0 / 60.0,
+                size: CGSize(width: w, height: h),
+                displayScale: 3.0,
+                behindLyrics: true,
+                playing: true,
+                reducedMotion: false,
+                audioReactive: false,
+                bands: nil
+            )
+            let command = try XCTUnwrap(renderer.render(to: target, suppressBlur: false))
+            command.waitUntilCompleted()
+            XCTAssertEqual(command.status, .completed)
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            bytes.withUnsafeMutableBytes { raw in
+                target.getBytes(
+                    raw.baseAddress!,
+                    bytesPerRow: w * 4,
+                    from: MTLRegionMake2D(0, 0, w, h),
+                    mipmapLevel: 0
+                )
+            }
+            return (command, bytes)
+        }
+        func assertOpaqueNonBlack(_ bytes: [UInt8]) {
+            for i in [0, w - 1, w * (h - 1), w * h - 1, (h / 2) * w + (w / 2)] {
+                let sum = Int(bytes[i * 4]) + Int(bytes[i * 4 + 1]) + Int(bytes[i * 4 + 2])
+                XCTAssertGreaterThan(sum, 30)
+                XCTAssertEqual(bytes[i * 4 + 3], 255)
+            }
+        }
+
+        // Track A (deep blue)
+        renderer.install(solidCover([30, 70, 160, 255]))
+        let resA = try stepAndRender()
+        assertOpaqueNonBlack(resA.bytes)
+
+        // Track B (warm amber) -> advance 4 frames mid-crossfade
+        renderer.install(solidCover([180, 90, 20, 255]))
+        for _ in 0..<3 {
+            renderer.frame.advance(
+                dtSeconds: 1.0 / 60.0,
+                size: CGSize(width: w, height: h),
+                displayScale: 3.0,
+                behindLyrics: true,
+                playing: true,
+                reducedMotion: false,
+                audioReactive: false,
+                bands: nil
+            )
+        }
+        XCTAssertGreaterThan(renderer.frame.textureTransitionMix, 0)
+        XCTAssertLessThan(renderer.frame.textureTransitionMix, 1)
+        let resB = try stepAndRender()
+        assertOpaqueNonBlack(resB.bytes)
+
+        // Track C (emerald) triggered MID-crossfade (copies A/B blend into history)
+        renderer.install(solidCover([30, 160, 80, 255]))
+        let resC = try stepAndRender()
+        assertOpaqueNonBlack(resC.bytes)
+    }
+
     @MainActor
     func testMetalPipelineRendersOpaquePortraitAndLandscapeWithoutCornerGaps() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }

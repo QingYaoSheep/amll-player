@@ -3,12 +3,18 @@ import AVFoundation
 import MediaToolbox
 import QuartzCore
 
+struct ArtworkSpectrumReport: Equatable, Sendable {
+    let bands: SIMD3<Float>
+    let total: Float
+}
+
 struct ArtworkSpectrum {
     private let fft = vDSP.FFT(log2n: 11, radix: .radix2, ofType: DSPSplitComplex.self)
     private var re = [Float](repeating: 0, count: 1024)
     private var im = [Float](repeating: 0, count: 1024)
     private var power = [Float](repeating: 0, count: 1024)
     private var history = [SIMD3<Double>](repeating: .zero, count: 4)
+    private var pendingReports: [ArtworkSpectrumReport] = []
     private var peaks = SIMD3<Double>.zero
     private var smoothed = SIMD3<Double>.zero
     private var elapsed = 0.0
@@ -32,14 +38,30 @@ struct ArtworkSpectrum {
         let total = Double(power.reduce(0,+)) / 4
         let cuts = [20,300,3500,min(23000,rate/2)].map { min(1023,max(1,Int($0 * 2048 / rate))) }
         var value = SIMD3<Double>.zero
+        var rawBands = SIMD3<Float>.zero
         if total > 0 && total.isFinite {
             for i in 0..<3 {
                 let part = Double(power[cuts[i]..<cuts[i+1]].reduce(0,+)) / 4
-                value[i] = max(0,min(1,log10(total)*part/total/6))
+                let ratio = part / total
+                value[i] = max(0,min(1,log10(total)*ratio/6))
+                rawBands[i] = Float(ratio)
             }
         }
         history.removeFirst()
         history.append(value)
+        pendingReports.append(ArtworkSpectrumReport(
+            bands: rawBands,
+            total: total > 0 && total.isFinite ? Float(total) : 0
+        ))
+        if pendingReports.count > 4 {
+            pendingReports.removeFirst(pendingReports.count - 4)
+        }
+    }
+
+    mutating func drainPendingReports() -> [ArtworkSpectrumReport] {
+        let drained = pendingReports
+        pendingReports.removeAll(keepingCapacity: true)
+        return drained
     }
 
     mutating func advance(_ seconds: Double) {
@@ -75,7 +97,7 @@ private final class SpectrumWorker: @unchecked Sendable {
         }
     }
 
-    func read(at now: Double, reply: @escaping @MainActor @Sendable (SIMD3<Double>?) -> Void) {
+    func read(at now: Double, reply: @escaping @MainActor @Sendable (SIMD3<Double>?, [ArtworkSpectrumReport]?) -> Void) {
         queue.async { [self] in
             for _ in 0..<32 {
                 let rate = input.withUnsafeMutableBufferPointer { ArtworkReadBlock($0.baseAddress!) }
@@ -83,10 +105,13 @@ private final class SpectrumWorker: @unchecked Sendable {
                 analysis.push(input,rate: rate)
                 received = now
             }
+            let drained = analysis.drainPendingReports()
             analysis.advance(last == 0 ? 1.0/60 : now-last)
             last = now
-            let output = received > 0 && now-received < 0.45 ? analysis.bands : nil
-            Task { @MainActor in reply(output) }
+            let active = received > 0 && now-received < 0.45
+            let output = active ? analysis.bands : nil
+            let reports = active ? drained : nil
+            Task { @MainActor in reply(output, reports) }
         }
     }
 }
@@ -101,6 +126,7 @@ private final class SpectrumWorker: @unchecked Sendable {
     private var installed: AVAudioMix?
     private let worker = SpectrumWorker()
     private var latest: SIMD3<Double>?
+    private var pendingNativeReports: [ArtworkSpectrumReport]?
     private var reading = false
     private var revision: UInt64 = 0
     private var sampledAt = 0.0
@@ -122,6 +148,7 @@ private final class SpectrumWorker: @unchecked Sendable {
         ArtworkSetGeneration(generation)
         revision &+= 1
         latest = nil
+        pendingNativeReports = nil
         sampledAt = 0
         worker.reset()
     }
@@ -151,18 +178,44 @@ private final class SpectrumWorker: @unchecked Sendable {
         }
     }
 
-    func sample(at now: Double) -> SIMD3<Double>? {
-        guard installed != nil, item != nil else { return nil }
+    private func triggerReadIfNeeded(at now: Double) {
         if !reading && now-sampledAt >= 1.0/120 {
             let expected = revision
             reading = true
             sampledAt = now
-            worker.read(at: now) { [weak self] result in
+            worker.read(at: now) { [weak self] result, reports in
                 guard let self else { return }
                 reading = false
-                if expected == revision { latest = result }
+                if expected == revision {
+                    latest = result
+                    if let reports {
+                        if pendingNativeReports == nil {
+                            pendingNativeReports = reports
+                        } else {
+                            pendingNativeReports?.append(contentsOf: reports)
+                            if let count = pendingNativeReports?.count, count > 4 {
+                                pendingNativeReports?.removeFirst(count - 4)
+                            }
+                        }
+                    } else {
+                        pendingNativeReports = nil
+                    }
+                }
             }
         }
+    }
+
+    func sample(at now: Double) -> SIMD3<Double>? {
+        guard installed != nil, item != nil else { return nil }
+        triggerReadIfNeeded(at: now)
         return latest
+    }
+
+    func sampleReports(at now: Double) -> [ArtworkSpectrumReport]? {
+        guard installed != nil, item != nil else { return nil }
+        triggerReadIfNeeded(at: now)
+        guard let current = pendingNativeReports else { return nil }
+        pendingNativeReports = []
+        return current
     }
 }

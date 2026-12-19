@@ -28,6 +28,70 @@ struct NativeAppleBackdropModeProfile: Equatable, Sendable {
     }
 }
 
+/// Phase 2 reverse-engineered 4-sample weighted audio spectrum FIFO with
+/// per-channel decay divisors (50, 100, 1000, 1), 0.5 smoothing, and smootherstep.
+struct NativeAppleBackdropSpectrum: Sendable {
+    private var recent = Array(repeating: SIMD4<Float>.zero, count: 4)
+    private(set) var target = SIMD4<Float>.zero
+    private(set) var power = SIMD4<Float>.zero
+
+    private static func unit(_ x: Float) -> Float {
+        x.isFinite ? min(1, max(0, x)) : 0
+    }
+
+    mutating func report(bands: SIMD3<Float>, total: Float, behindLyrics: Bool) {
+        let g: Float = (total > 0 && total.isFinite) ? (20.0 * log10f(total)) : 0
+        let intensity: Float = behindLyrics ? 1.0 : 0.2
+        let scaled = bands * g / 120.0
+        let value = SIMD4<Float>(
+            Self.unit(scaled.x),
+            Self.unit(scaled.y),
+            Self.unit(scaled.z),
+            Self.unit(g)
+        ) * intensity
+        recent.removeFirst()
+        recent.append(value)
+    }
+
+    mutating func reportSynthetic(_ raw: SIMD4<Float>, behindLyrics: Bool) {
+        let intensity: Float = behindLyrics ? 1.0 : 0.2
+        let value = SIMD4<Float>(
+            Self.unit(raw.x),
+            Self.unit(raw.y),
+            Self.unit(raw.z),
+            Self.unit(raw.w)
+        ) * intensity
+        recent.removeFirst()
+        recent.append(value)
+    }
+
+    mutating func pushZero() {
+        recent.removeFirst()
+        recent.append(.zero)
+    }
+
+    mutating func reset() {
+        recent = Array(repeating: .zero, count: 4)
+        target = .zero
+        power = .zero
+    }
+
+    mutating func step() -> SIMD4<Float> {
+        var sum = SIMD4<Float>.zero
+        for i in 0..<4 {
+            sum += recent[i] * (Float(i + 1) / 10.0)
+        }
+        target = simd_max(sum, target - target / SIMD4<Float>(50, 100, 1000, 1))
+        power += (target - power) * 0.5
+        var out = SIMD4<Float>.zero
+        for i in 0..<4 {
+            let x = Self.unit(power[i])
+            out[i] = x * x * x * (x * (x * 6 - 15) + 10)
+        }
+        return out
+    }
+}
+
 /// CPU simulation mirroring iOS 27 (24A437) MediaCoreUI.Backdrop.CompositeRenderer.
 /// Produces exact 368-byte AIR-aligned Uniforms payloads.
 struct NativeAppleBackdropFrame: Sendable {
@@ -58,6 +122,7 @@ struct NativeAppleBackdropFrame: Sendable {
     private(set) var pinchMix: Float = 1.0
     private(set) var sigma: Float = 60.0
     private(set) var postPinchSigma: Float = 5.25
+    var spectrum = NativeAppleBackdropSpectrum()
     var spectrumPower = SIMD4<Float>.zero
 
     var zoom: Double {
@@ -87,7 +152,13 @@ struct NativeAppleBackdropFrame: Sendable {
         textureTransitionMix = 0
     }
 
+    mutating func setImmediateCover() {
+        transition = 1
+        textureTransitionMix = 1
+    }
+
     mutating func resetAudio() {
+        spectrum.reset()
         spectrumPower = .zero
         breathPhase = 0
     }
@@ -100,7 +171,8 @@ struct NativeAppleBackdropFrame: Sendable {
         playing: Bool,
         reducedMotion: Bool,
         audioReactive: Bool,
-        bands: SIMD3<Double>?
+        bands: SIMD3<Double>?,
+        reports: [ArtworkSpectrumReport]? = nil
     ) {
         let safeW = size.width.isFinite && size.width > 0 ? Double(size.width) : 390
         let safeH = size.height.isFinite && size.height > 0 ? Double(size.height) : 844
@@ -124,8 +196,14 @@ struct NativeAppleBackdropFrame: Sendable {
         }
 
         if audioReactive && playing && !reducedMotion {
-            if let bands {
-                // Real 3-band FFT from NetEase AVAudioMix tap.
+            if let reports {
+                // Phase 2 raw FFT reports fed into 4-sample weighted FIFO with pre-shaping intensity.
+                for r in reports {
+                    spectrum.report(bands: r.bands, total: r.total, behindLyrics: behindLyrics)
+                }
+                spectrumPower = spectrum.step()
+            } else if let bands {
+                // Direct band injection preserved for deterministic unit tests.
                 let scale = profile.intensity
                 let target = SIMD4<Float>(
                     Float(min(1, max(0, bands.x * scale))),
@@ -135,27 +213,22 @@ struct NativeAppleBackdropFrame: Sendable {
                 )
                 spectrumPower = target
             } else {
-                // Gentle breathing fallback for Apple Music / Spotify where PCM is unavailable.
+                // Gentle breathing fallback for Apple Music / Spotify routed through the same Phase 2 FIFO.
                 breathPhase += rawDT * (2.0 * .pi / 5.6)
                 if breathPhase >= 2.0 * .pi { breathPhase -= 2.0 * .pi }
-                let pulse = 0.5 - 0.5 * cos(breathPhase)
-                let scale = profile.intensity
-                let target = SIMD4<Float>(
-                    Float(0.28 * pulse * scale),
-                    Float(0.20 * pulse * scale),
-                    Float(0.14 * pulse * scale),
-                    0
+                let pulse = Float(0.5 - 0.5 * cos(breathPhase))
+                spectrum.reportSynthetic(
+                    SIMD4<Float>(0.32 * pulse, 0.24 * pulse, 0.18 * pulse, 0.25 * pulse),
+                    behindLyrics: behindLyrics
                 )
-                let blend = Float(min(1, rawDT * 8.0))
-                spectrumPower += (target - spectrumPower) * blend
+                spectrumPower = spectrum.step()
             }
         } else {
-            let decay = Float(exp(-rawDT * 10.0))
-            spectrumPower *= decay
-            if abs(spectrumPower.x) < 1e-4 { spectrumPower.x = 0 }
-            if abs(spectrumPower.y) < 1e-4 { spectrumPower.y = 0 }
-            if abs(spectrumPower.z) < 1e-4 { spectrumPower.z = 0 }
-            spectrumPower.w = 0
+            spectrum.pushZero()
+            spectrumPower = spectrum.step()
+            for i in 0..<4 {
+                if abs(spectrumPower[i]) < 1e-4 { spectrumPower[i] = 0 }
+            }
         }
 
         wide = profile.wide

@@ -5,6 +5,7 @@ import SwiftUI
 
 private struct NativeAppleArtworkPixels: Sendable {
     let rgba: [UInt8]
+    let uploadImage: CGImage
     let fallback: CGImage
 
     init?(_ data: Data) {
@@ -31,6 +32,33 @@ private struct NativeAppleArtworkPixels: Sendable {
         ctx.draw(image, in: CGRect(x: 0, y: 0, width: 128, height: 128))
         rgba = Array(UnsafeBufferPointer(start: bytes.assumingMemoryBound(to: UInt8.self), count: 128 * 512))
         guard let small = ctx.makeImage() else { return nil }
+
+        // Phase 2 conditional CoreGraphics preparation prior to MTKTextureLoader(SRGB: false).
+        let needsRedraw = image.colorSpace?.model == .monochrome
+            || image.alphaInfo == .noneSkipFirst
+            || image.alphaInfo == .premultipliedFirst
+        if needsRedraw {
+            let w = min(image.width, 256)
+            let h = min(image.height, 256)
+            if let prep = CGContext(
+                data: nil,
+                width: w,
+                height: h,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: colorSpace,
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+            ) {
+                prep.interpolationQuality = .high
+                prep.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+                uploadImage = prep.makeImage() ?? image
+            } else {
+                uploadImage = image
+            }
+        } else {
+            uploadImage = image
+        }
+
         let input = CIImage(cgImage: small)
         let blurred = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: 12])
         fallback = Self.context.createCGImage(blurred, from: input.extent) ?? small
@@ -157,7 +185,15 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
                     guard let self, !Task.isCancelled, current == url else { return }
                     fallbackImage = result.fallback
                     surface?.fallback.image = UIImage(cgImage: result.fallback)
-                    renderer?.install(result.rgba)
+                    if let renderer,
+                       let texture = try? MTKTextureLoader(device: renderer.device).newTexture(
+                           cgImage: result.uploadImage,
+                           options: [.SRGB: false]
+                       ) {
+                        renderer.install(texture: texture)
+                    } else {
+                        renderer?.install(result.rgba)
+                    }
                     renderer?.frame.resetAudio()
                     if let surface {
                         surface.metal.isHidden = surface.metal.isPaused
@@ -207,7 +243,7 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
             last = now
             let displayScale = Double(view.contentScaleFactor > 0 ? view.contentScaleFactor : 3.0)
             let live = playing && settings.audioReactive && !reduced
-            let bands = (netEase && live) ? ArtworkAudio.shared.sample(at: now) : nil
+            let reports = (netEase && live) ? ArtworkAudio.shared.sampleReports(at: now) : nil
 
             renderer.frame.advance(
                 dtSeconds: dtSeconds,
@@ -217,7 +253,8 @@ struct NativeAppleMusicBackground: UIViewRepresentable {
                 playing: playing,
                 reducedMotion: reduced,
                 audioReactive: settings.audioReactive,
-                bands: bands
+                bands: nil,
+                reports: reports
             )
             renderer.draw(view, suppressBlur: suppressBlur)
         }

@@ -51,6 +51,18 @@ inline half3 nativeAppleBackdropWhiteScrim(half4 c, float a) {
     return mix(c.rgb / max(c.a, half(1e-4)), half3(1.0h), half(a));
 }
 
+inline float nativeAppleBackdropIGN(float2 p) {
+    return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f))));
+}
+
+inline half3 nativeAppleBackdropDither8(half3 c, float2 pixelPos) {
+    // Achromatic Triangular-PDF IGN in [-1, +1] / 255 (zero mean, breaks 8-bit bands cleanly).
+    float n1 = nativeAppleBackdropIGN(pixelPos);
+    float n2 = nativeAppleBackdropIGN(pixelPos + float2(17.0f, 31.0f));
+    float tri = (n1 + n2 - 1.0f) / 255.0f;
+    return clamp(c + half3(half(tri)), half3(0.0h), half3(1.0h));
+}
+
 vertex NativeAppleBackdropOut nativeAppleBackdropRotationVertex(
     NativeAppleBackdropInput v [[stage_in]],
     uint id [[instance_id]],
@@ -109,6 +121,16 @@ fragment half4 nativeAppleBackdropPinchFragment(
     return half4(lut.sample(nativeAppleBackdropSampler, p).rgb, 1.0h);
 }
 
+fragment half4 nativeAppleBackdropPinchDitheredFragment(
+    NativeAppleBackdropOut v [[stage_in]],
+    constant NativeAppleBackdropUniforms& u [[buffer(1)]],
+    texture2d<half> src [[texture(0)]],
+    texture3d<half> lut [[texture(1)]]
+) {
+    float3 p = clamp(float3(nativeAppleBackdropWhiteScrim(src.sample(nativeAppleBackdropSampler, v.uv), u.whiteScrimAlpha)), 0.0f, 1.0f);
+    return half4(nativeAppleBackdropDither8(lut.sample(nativeAppleBackdropSampler, p).rgb, v.position.xy), 1.0h);
+}
+
 vertex NativeAppleBackdropOut nativeAppleBackdropIdentityVertex(
     NativeAppleBackdropInput v [[stage_in]]
 ) {
@@ -119,7 +141,8 @@ fragment half4 nativeAppleBackdropTexturedFragment(
     NativeAppleBackdropOut v [[stage_in]],
     texture2d<half> src [[texture(0)]]
 ) {
-    return src.sample(nativeAppleBackdropSampler, v.uv);
+    half4 sampled = src.sample(nativeAppleBackdropSampler, v.uv);
+    return half4(nativeAppleBackdropDither8(sampled.rgb, v.position.xy), 1.0h);
 }
 
 fragment half4 nativeAppleBackdropBlendedFragment(

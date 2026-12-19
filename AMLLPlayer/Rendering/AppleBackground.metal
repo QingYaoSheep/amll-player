@@ -131,5 +131,8 @@ fragment float4 artworkPresent(ArtworkVertex in [[stage_in]], texture2d<float> a
                                texture2d<float> b [[texture(1)]], constant float2 &output [[buffer(0)]]) {
     constexpr sampler s(address::clamp_to_edge,filter::linear);
     float3 rgb = mix(a.sample(s,in.uv).rgb,b.sample(s,in.uv).rgb,output.x);
-    return float4(saturate(rgb*output.y),1);
+    float n1 = fract(52.9829189f * fract(dot(in.p.xy, float2(0.06711056f, 0.00583715f))));
+    float n2 = fract(52.9829189f * fract(dot(in.p.xy + float2(17.0f, 31.0f), float2(0.06711056f, 0.00583715f))));
+    float dither = (n1 + n2 - 1.0f) / 255.0f;
+    return float4(saturate(rgb * output.y + float3(dither)), 1);
 }

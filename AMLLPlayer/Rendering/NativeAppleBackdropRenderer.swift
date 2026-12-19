@@ -326,11 +326,11 @@ final class NativeAppleBackdropRenderer {
             format: .rgba16Float
         ), let pinchBasePipeline = makePipeline(
             vertex: "nativeAppleBackdropIdentityVertex",
-            fragment: "nativeAppleBackdropPinchFragment",
+            fragment: "nativeAppleBackdropPinchDitheredFragment",
             format: .bgra8Unorm
         ), let pinchMeshPipeline = makePipeline(
             vertex: "nativeAppleBackdropPinchVertex",
-            fragment: "nativeAppleBackdropPinchFragment",
+            fragment: "nativeAppleBackdropPinchDitheredFragment",
             format: .bgra8Unorm
         ), let pinchOffscreenBasePipeline = makePipeline(
             vertex: "nativeAppleBackdropIdentityVertex",

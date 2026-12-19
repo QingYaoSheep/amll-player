@@ -557,6 +557,90 @@ final class NativeAppleBackdropTests: XCTestCase {
     }
 
     @MainActor
+    func testMetalPipelineFinalOutputDithersSmoothGradientWithoutFlatBands() throws {
+        guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
+        let renderer = try XCTUnwrap(NativeAppleBackdropRenderer())
+        let topPixel: [UInt8] = [30, 52, 78, 255]
+        let bottomPixel: [UInt8] = [62, 86, 114, 255]
+        var cover: [UInt8] = []
+        cover.reserveCapacity(128 * 128 * 4)
+        for y in 0..<128 {
+            let px = y < 64 ? topPixel : bottomPixel
+            for _ in 0..<128 {
+                cover.append(contentsOf: px)
+            }
+        }
+        renderer.install(cover)
+
+        let w = 256
+        let h = 160
+        let desc = MTLTextureDescriptor.texture2DDescriptor(
+            pixelFormat: .bgra8Unorm,
+            width: w,
+            height: h,
+            mipmapped: false
+        )
+        desc.storageMode = .shared
+        desc.usage = .renderTarget
+        let target = try XCTUnwrap(renderer.device.makeTexture(descriptor: desc))
+        renderer.frame.advance(
+            dtSeconds: 1.0 / 60.0,
+            size: CGSize(width: w, height: h),
+            displayScale: 2.0,
+            behindLyrics: true,
+            playing: false,
+            reducedMotion: false,
+            audioReactive: false,
+            bands: nil
+        )
+        let command = try XCTUnwrap(renderer.render(to: target, suppressBlur: false))
+        command.waitUntilCompleted()
+        XCTAssertEqual(command.status, .completed)
+
+        var bytes = [UInt8](repeating: 0, count: w * h * 4)
+        bytes.withUnsafeMutableBytes { raw in
+            target.getBytes(
+                raw.baseAddress!,
+                bytesPerRow: w * 4,
+                from: MTLRegionMake2D(0, 0, w, h),
+                mipmapLevel: 0
+            )
+        }
+
+        var maxFlatRun = 0
+        var maxJump = 0
+        for y in [40, 80, 120] {
+            var prevB = -1
+            var prevG = -1
+            var prevR = -1
+            var runLen = 0
+            for x in 16..<(w - 16) {
+                let off = (y * w + x) * 4
+                let b = Int(bytes[off])
+                let g = Int(bytes[off + 1])
+                let r = Int(bytes[off + 2])
+                let a = Int(bytes[off + 3])
+                XCTAssertEqual(a, 255)
+                if b == prevB && g == prevG && r == prevR {
+                    runLen += 1
+                } else {
+                    if prevR >= 0 {
+                        let jump = max(abs(r - prevR), max(abs(g - prevG), abs(b - prevB)))
+                        maxJump = max(maxJump, jump)
+                    }
+                    prevB = b
+                    prevG = g
+                    prevR = r
+                    runLen = 1
+                }
+                maxFlatRun = max(maxFlatRun, runLen)
+            }
+        }
+        XCTAssertLessThan(maxFlatRun, 24)
+        XCTAssertLessThanOrEqual(maxJump, 12)
+    }
+
+    @MainActor
     func testMetalPipelineRendersOpaquePortraitAndLandscapeWithoutCornerGaps() throws {
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("No Metal device") }
         let renderer = try XCTUnwrap(NativeAppleBackdropRenderer())

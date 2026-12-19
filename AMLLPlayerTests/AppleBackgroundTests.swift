@@ -269,6 +269,10 @@ final class AppleBackgroundTests: XCTestCase {
             XCTAssertTrue(a != b)
             config.saturation = 0
             config.blur = 1
+            // Match the display loop, which resolves saturation and audio gain before encoding.
+            renderer.frame.advance(ms: 16, size: CGSize(width: w, height: h), settings: config,
+                                   visible: true, playing: true, reduced: false, bands: SIMD3(repeating: 1))
+            XCTAssertEqual(renderer.frame.saturation, 0)
             let grey = try render()
             for offset in stride(from: 0, to: grey.count, by: 4) {
                 let blue: UInt8 = grey[offset]

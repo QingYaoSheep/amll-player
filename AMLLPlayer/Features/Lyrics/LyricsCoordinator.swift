@@ -1,6 +1,19 @@
 import Foundation
 import Observation
 
+struct CandidateLyricFeatures: Equatable, Sendable {
+    let hasWordTiming: Bool
+    let hasTranslation: Bool
+    let isInstrumental: Bool
+}
+
+enum CandidateProbeState: Equatable, Sendable {
+    case idle
+    case probing
+    case ready(CandidateLyricFeatures)
+    case unavailable
+}
+
 @MainActor
 @Observable
 final class LyricsCoordinator {
@@ -42,8 +55,10 @@ final class LyricsCoordinator {
     private(set) var isLoading = false
     private(set) var romanizationStatus = ""
     private(set) var candidates: [LyricsSource: [LyricCandidate]] = [:]
+    private(set) var candidateProbes: [String: CandidateProbeState] = [:]
     private(set) var searchErrors: [LyricsSource: String] = [:]
     private(set) var searching: Set<LyricsSource> = []
+    private(set) var isAppleLyricsConfigured = false
     private(set) var preview: LyricsDocument?
     private(set) var previewError: String?
     private(set) var isPreviewing = false
@@ -52,6 +67,10 @@ final class LyricsCoordinator {
     private(set) var aiTranslationSettings: AITranslationSettings
     private(set) var aiTranslationState: AITranslationRunState = .idle
     private(set) var activeAITranslation: AITranslationOverlay?
+
+    var activeSources: [LyricsSource] {
+        settings.priority.filter { $0 != .apple || isAppleLyricsConfigured }
+    }
 
     var isAITranslating: Bool {
         if case .translating = aiTranslationState { return true }
@@ -86,6 +105,12 @@ final class LyricsCoordinator {
     @ObservationIgnored private var aiTranslationTask: Task<Void, Never>?
     @ObservationIgnored private var aiTranslationEpoch = UUID()
     @ObservationIgnored private var searchTasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var probeQueue: [LyricCandidate] = []
+    @ObservationIgnored private var queuedProbeIDs: Set<String> = []
+    @ObservationIgnored private var activeProbeTasks: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var probedPayloads: [String: (payload: LyricsAssetBundle, document: LyricsDocument)] = [:]
+    @ObservationIgnored private let maxConcurrentProbes = 4
+    @ObservationIgnored private let initialProbeCountPerSource = 6
     @ObservationIgnored private var previewTask: Task<Void, Never>?
     @ObservationIgnored private var epoch = UUID()
     @ObservationIgnored private var searchEpoch = UUID()
@@ -115,6 +140,11 @@ final class LyricsCoordinator {
         self.aiTranslationEngine = aiTranslationEngine
         settings = settingsStore.load()
         aiTranslationSettings = aiTranslationSettingsStore.load()
+        refreshAppleConfigurationState()
+    }
+
+    private func refreshAppleConfigurationState() {
+        isAppleLyricsConfigured = apple.map { $0.credentials.hasMediaToken } ?? true
     }
 
     static func live() -> LyricsCoordinator {
@@ -140,7 +170,14 @@ final class LyricsCoordinator {
         return coordinator
     }
 
-    deinit { loadTask?.cancel(); romanizationTask?.cancel(); aiTranslationTask?.cancel(); searchTasks.forEach { $0.cancel() }; previewTask?.cancel() }
+    deinit {
+        loadTask?.cancel()
+        romanizationTask?.cancel()
+        aiTranslationTask?.cancel()
+        searchTasks.forEach { $0.cancel() }
+        activeProbeTasks.values.forEach { $0.cancel() }
+        previewTask?.cancel()
+    }
 
     func update(track next: TrackIdentity?) {
         if track?.spotifyID == next?.spotifyID {
@@ -227,7 +264,7 @@ final class LyricsCoordinator {
         guard let track else { return }
         guard settings.enabled else { status = .disabled; baseDocument = nil; romanizationTrack = nil; document = nil; return }
         let config = settings, ticket = epoch, manual = selection.candidate
-        let order = manual.map { [$0.source] } ?? config.priority
+        let order = manual.map { [$0.source] } ?? activeSources
         if config.cacheEnabled {
             for source in order {
                 do {
@@ -571,8 +608,8 @@ final class LyricsCoordinator {
         guard let track, foreground, settings.enabled else { return }
         let ticket = searchEpoch, config = settings
         let query = String(query.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))
-        for provider in providers {
-            let source = provider.source
+        for source in activeSources {
+            guard let provider = providers.first(where: { $0.source == source }) else { continue }
             searching.insert(source)
             searchTasks.append(Task { [weak self] in
                 guard let self else { return }
@@ -580,6 +617,7 @@ final class LyricsCoordinator {
                     let results = try await provider.search(track: track, query: query, settings: config)
                     guard searchEpoch == ticket, !Task.isCancelled else { return }
                     candidates[source] = results
+                    enqueueProbes(for: Array(results.prefix(initialProbeCountPerSource)), ticket: ticket)
                 } catch {
                     guard searchEpoch == ticket, !Task.isCancelled else { return }
                     searchErrors[source] = Self.safeError(error)
@@ -591,9 +629,87 @@ final class LyricsCoordinator {
         }
     }
 
+    func probeCandidateIfNeeded(_ candidate: LyricCandidate) {
+        guard track != nil, foreground, settings.enabled else { return }
+        if case .ready = candidateProbes[candidate.id] { return }
+        if candidateProbes[candidate.id] == .unavailable || candidateProbes[candidate.id] == .probing { return }
+        guard !queuedProbeIDs.contains(candidate.id), activeProbeTasks[candidate.id] == nil else { return }
+        enqueueProbes(for: [candidate], ticket: searchEpoch)
+    }
+
+    private func enqueueProbes(for items: [LyricCandidate], ticket: UUID) {
+        guard searchEpoch == ticket, !items.isEmpty else { return }
+        for item in items {
+            let id = item.id
+            if case .ready = candidateProbes[id] { continue }
+            if candidateProbes[id] == .unavailable || candidateProbes[id] == .probing { continue }
+            if queuedProbeIDs.contains(id) || activeProbeTasks[id] != nil { continue }
+            guard providers.contains(where: { $0.source == item.source }) else { continue }
+            queuedProbeIDs.insert(id)
+            probeQueue.append(item)
+        }
+        pumpProbeQueue(ticket: ticket)
+    }
+
+    private func pumpProbeQueue(ticket: UUID) {
+        guard searchEpoch == ticket, let track, foreground else { return }
+        let config = settings
+        while activeProbeTasks.count < maxConcurrentProbes, !probeQueue.isEmpty {
+            let candidate = probeQueue.removeFirst()
+            let id = candidate.id
+            queuedProbeIDs.remove(id)
+            guard let provider = providers.first(where: { $0.source == candidate.source }) else { continue }
+            candidateProbes[id] = .probing
+            let task = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.searchEpoch == ticket {
+                        self.activeProbeTasks.removeValue(forKey: id)
+                        self.pumpProbeQueue(ticket: ticket)
+                    }
+                }
+                do {
+                    let payload = try await provider.lyrics(candidate: candidate, settings: config)
+                    let parsed = try await Self.parse(payload, candidate: candidate, duration: track.duration)
+                    guard self.searchEpoch == ticket, self.track?.spotifyID == track.spotifyID, !Task.isCancelled else { return }
+                    self.probedPayloads[id] = (payload, parsed)
+                    self.candidateProbes[id] = .ready(Self.features(for: parsed))
+                } catch is CancellationError {
+                    return
+                } catch {
+                    guard self.searchEpoch == ticket, !Task.isCancelled else { return }
+                    self.candidateProbes[id] = .unavailable
+                }
+            }
+            activeProbeTasks[id] = task
+        }
+    }
+
+    private static func features(for document: LyricsDocument) -> CandidateLyricFeatures {
+        let isInstrumental = document.isInstrumental
+        let hasWordTiming = !isInstrumental && document.precision == .word && document.wordTimedLineRatio > 0
+        let hasTranslation = !isInstrumental && document.translationCoverage > 0
+        return CandidateLyricFeatures(
+            hasWordTiming: hasWordTiming,
+            hasTranslation: hasTranslation,
+            isInstrumental: isInstrumental
+        )
+    }
+
     func cancelSearch() {
-        searchEpoch = UUID(); searchTasks.forEach { $0.cancel() }; searchTasks = []
-        searching = []; candidates = [:]; searchErrors = [:]; cancelPreview()
+        searchEpoch = UUID()
+        searchTasks.forEach { $0.cancel() }
+        searchTasks = []
+        activeProbeTasks.values.forEach { $0.cancel() }
+        activeProbeTasks = [:]
+        probeQueue = []
+        queuedProbeIDs = []
+        searching = []
+        candidates = [:]
+        candidateProbes = [:]
+        probedPayloads = [:]
+        searchErrors = [:]
+        cancelPreview()
     }
 
     func cancelPreview() {
@@ -604,7 +720,15 @@ final class LyricsCoordinator {
     func preview(_ candidate: LyricCandidate) {
         cancelPreview()
         guard let track, foreground, let provider = providers.first(where: { $0.source == candidate.source }) else { return }
+        if let cached = probedPayloads[candidate.id] {
+            preview = cached.document
+            previewPayload = cached.payload
+            previewTrackID = track.spotifyID
+            isPreviewing = false
+            return
+        }
         let ticket = previewEpoch, config = settings
+        let searchTicket = searchEpoch
         isPreviewing = true
         previewTask = Task { [weak self] in
             guard let self else { return }
@@ -617,6 +741,10 @@ final class LyricsCoordinator {
                 let payload = try await provider.lyrics(candidate: candidate, settings: config)
                 let parsed = try await Self.parse(payload, candidate: candidate, duration: track.duration)
                 guard previewEpoch == ticket, self.track?.spotifyID == track.spotifyID, !Task.isCancelled else { return }
+                if self.searchEpoch == searchTicket {
+                    self.probedPayloads[candidate.id] = (payload, parsed)
+                    self.candidateProbes[candidate.id] = .ready(Self.features(for: parsed))
+                }
                 preview = parsed; previewPayload = payload; previewTrackID = track.spotifyID
             } catch {
                 if previewEpoch == ticket, !Task.isCancelled {
@@ -678,6 +806,7 @@ final class LyricsCoordinator {
     }
 
     func credentialsChanged() {
+        refreshAppleConfigurationState()
         apple?.invalidateDiscovery(); cancelSearch(); reload(force: true)
     }
 

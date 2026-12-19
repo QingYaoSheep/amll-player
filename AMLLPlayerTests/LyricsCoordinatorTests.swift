@@ -239,6 +239,86 @@ final class LyricsCoordinatorTests: XCTestCase {
         XCTAssertEqual(restored.priority, [.qq, .apple, .netease]); XCTAssertEqual(restored.storefront, "us")
         XCTAssertEqual(restored.language, "zh-Hans-CN"); XCTAssertEqual(restored.refreshDays, 0)
     }
+
+    func testUnconfiguredAppleLyricsIsSkippedInSearchAndAutoLoadUntilMediaTokenSaved() async throws {
+        let manual = CoordinatorMemoryStore()
+        let media = CoordinatorMemoryStore()
+        let automatic = CoordinatorMemoryStore()
+        let credentials = AppleLyricsCredentials(manual: manual, media: media, automatic: automatic)
+        let http = CoordinatorCountingHTTP()
+        let apple = AppleLyricsProvider(http: http, credentials: credentials)
+        let qq = TestLyricsProvider(.qq)
+        let coordinator = LyricsCoordinator(providers: [apple, qq], cache: MemoryLyricsCache(), settingsStore: store(), apple: apple)
+
+        XCTAssertFalse(coordinator.isAppleLyricsConfigured)
+        XCTAssertEqual(coordinator.activeSources, [.qq, .netease])
+
+        coordinator.update(track: track)
+        await waitUntil { !coordinator.isLoading }
+        XCTAssertEqual(http.requestCount, 0)
+        XCTAssertEqual(qq.searchCalls, 1)
+        XCTAssertEqual(coordinator.document?.candidate.source, .qq)
+
+        coordinator.search("test")
+        await waitUntil { coordinator.searching.isEmpty }
+        XCTAssertEqual(http.requestCount, 0)
+        XCTAssertNil(coordinator.candidates[.apple])
+        XCTAssertNil(coordinator.searchErrors[.apple])
+
+        try credentials.saveMedia("fixture-media-user-token")
+        coordinator.credentialsChanged()
+        XCTAssertTrue(coordinator.isAppleLyricsConfigured)
+        XCTAssertEqual(coordinator.activeSources, [.apple, .qq, .netease])
+    }
+
+    func testSearchProbesWordTimingAndTranslationAndPreviewReusesCachedPayload() async throws {
+        let provider = ProbingLyricsProvider()
+        let coordinator = LyricsCoordinator(providers: [provider], cache: MemoryLyricsCache(), settingsStore: store())
+        coordinator.update(track: track)
+        await waitUntil { !coordinator.isLoading }
+        provider.lyricCalls = []
+
+        coordinator.search("query")
+        await waitUntil {
+            coordinator.searching.isEmpty &&
+                (0 ..< 6).allSatisfy { index in
+                    if case .ready = coordinator.candidateProbes["qq:item-\(index)"] { return true }
+                    return false
+                }
+        }
+
+        XCTAssertEqual(
+            coordinator.candidateProbes["qq:item-0"],
+            .ready(.init(hasWordTiming: true, hasTranslation: true, isInstrumental: false))
+        )
+        XCTAssertEqual(
+            coordinator.candidateProbes["qq:item-1"],
+            .ready(.init(hasWordTiming: false, hasTranslation: false, isInstrumental: false))
+        )
+        XCTAssertEqual(
+            coordinator.candidateProbes["qq:item-2"],
+            .ready(.init(hasWordTiming: false, hasTranslation: false, isInstrumental: true))
+        )
+        XCTAssertNil(coordinator.candidateProbes["qq:item-7"])
+
+        let cachedCandidate = try XCTUnwrap(coordinator.candidates[.qq]?.first)
+        let callsBeforePreview = provider.lyricCalls.count
+        coordinator.preview(cachedCandidate)
+        XCTAssertFalse(coordinator.isPreviewing)
+        XCTAssertEqual(coordinator.preview?.candidate.id, cachedCandidate.id)
+        XCTAssertEqual(provider.lyricCalls.count, callsBeforePreview)
+
+        let laterCandidate = try XCTUnwrap(coordinator.candidates[.qq]?[7])
+        coordinator.probeCandidateIfNeeded(laterCandidate)
+        await waitUntil {
+            if case .ready = coordinator.candidateProbes[laterCandidate.id] { return true }
+            return false
+        }
+        XCTAssertEqual(
+            coordinator.candidateProbes[laterCandidate.id],
+            .ready(.init(hasWordTiming: false, hasTranslation: false, isInstrumental: false))
+        )
+    }
 }
 
 @MainActor
@@ -335,5 +415,55 @@ private final class FailingLyricsCache: LyricsCacheProviding {
 
     func resetSelections() throws {
         throw LyricsError.cache
+    }
+}
+
+private final class CoordinatorMemoryStore: SpotifySessionDataStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+
+    func load() throws -> Data? { lock.withLock { data } }
+    func save(_ data: Data) throws { lock.withLock { self.data = data } }
+    func remove() throws { lock.withLock { data = nil } }
+}
+
+private final class CoordinatorCountingHTTP: LyricsHTTPProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var requestCount: Int { lock.withLock { count } }
+
+    func data(for _: URLRequest) async throws -> Data {
+        lock.withLock { count += 1 }
+        throw LyricsError.transport
+    }
+}
+
+@MainActor
+private final class ProbingLyricsProvider: LyricsProvider {
+    let source = LyricsSource.qq
+    var lyricCalls: [String] = []
+
+    func search(track _: TrackIdentity, query _: String, settings _: LyricsSettings) async throws -> [LyricCandidate] {
+        (0 ..< 8).map { index in
+            LyricCandidate(source: .qq, sourceID: "item-\(index)", title: "Song \(index)", artists: ["Artist"], score: 100 - index * 5)
+        }
+    }
+
+    func lyrics(candidate: LyricCandidate, settings _: LyricsSettings) async throws -> LyricsAssetBundle {
+        lyricCalls.append(candidate.sourceID)
+        switch candidate.sourceID {
+        case "item-0":
+            return LyricsAssetBundle(
+                primary: LyricsAsset(format: .yrc, text: "[1000,1000](1000,1000,0)Word"),
+                translationAssets: [LyricsAsset(format: .lrc, text: "[00:01]翻译")]
+            )
+        case "item-2":
+            return LyricsAssetBundle(
+                primary: LyricsAsset(format: .lrc, text: ""),
+                isInstrumental: true
+            )
+        default:
+            return LyricsAssetBundle(format: .lrc, original: "[00:01]Line")
+        }
     }
 }

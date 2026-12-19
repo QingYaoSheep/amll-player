@@ -89,11 +89,7 @@ struct RootView: View {
     }
 
     @ViewBuilder private var player: some View {
-        if model.renderPreferences.profile == .amll {
-            AMLLLyricsPlayer(model: model, usesSystemZoom: !reduceMotion)
-        } else {
-            FullscreenLyricsPlayer(model: model, usesSystemZoom: !reduceMotion)
-        }
+        AMLLLyricsPlayer(model: model, usesSystemZoom: !reduceMotion)
     }
 }
 

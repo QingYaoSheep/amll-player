@@ -9,7 +9,7 @@ enum AMLLMotionMetrics {
     static let inactiveBackgroundScale = 0.75
     static let backgroundLineScale = 0.7
     static let backgroundLineOpacity = 0.4
-    static let auxiliaryLineScale = 0.5
+    static let auxiliaryLineScale = 0.6
     static let auxiliaryLineOpacity = 0.3
     static let alignPosition = 0.35
     static let browseTimeout = 5.0

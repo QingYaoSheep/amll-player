@@ -158,39 +158,6 @@ import XCTest
         if !opaque { XCTAssertTrue(surface.framebufferOnly) }
     }
 
-    func testCompatibilityImmersiveSwitchRetainsItsOriginalRenderer() async throws {
-        let (model, player, song) = try await makeModel()
-        model.renderPreferences.activate(.custom)
-        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        let window = UIWindow(windowScene: scene)
-        window.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
-        let host = UIHostingController(rootView: FullscreenLyricsPlayer(model: model).environment(\.scenePhase, .active))
-        window.rootViewController = host; window.makeKeyAndVisible()
-        host.loadViewIfNeeded(); host.view.frame = window.bounds; host.view.layoutIfNeeded()
-        defer { player.pause(); model.netEasePlayback.deselect(); window.isHidden = true; window.rootViewController = nil }
-        try await start(model, song)
-        func renderer() -> LyricsRenderView? { descendants(host.view).compactMap { $0 as? LyricsRenderView }.first }
-        try await wait("compatibility canvas and real audio are running") {
-            renderer()?.isDisplayLinkRunning == true && (renderer()?.bounds.height ?? 0) > 0
-                && model.playbackSnapshot?.isPlaying == true && player.currentTime().seconds > 0.3
-        }
-        let original = try XCTUnwrap(renderer())
-        let revision = model.lyricsSeekRevision, item = player.currentItem
-        for enabled in [true, false] {
-            let previousHeight = original.bounds.height
-            model.renderPreferences.configuration.immersiveLyrics = enabled
-            try await wait("resized compatibility canvas continues drawing") {
-                host.view.setNeedsLayout(); host.view.layoutIfNeeded()
-                return abs(original.bounds.height - previousHeight) > 20 && original.isDisplayLinkRunning
-            }
-            XCTAssertTrue(renderer() === original)
-            XCTAssertTrue(original.isDisplayLinkRunning)
-            XCTAssertTrue(player.currentItem === item)
-            XCTAssertEqual(model.lyricsSeekRevision, revision)
-        }
-        XCTAssertGreaterThan(player.rate, 0)
-    }
-
     func testImmersiveLyricsSwitchRetainsCanvasAndActualAudioTime() async throws {
         let (model, player, song) = try await makeModel()
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)

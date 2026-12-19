@@ -43,7 +43,7 @@ final class LyricTextLayout {
         let font = UIFontMetrics(forTextStyle: .title1).scaledFont(
             for: AMLLLyricsFont.make(pointSize: baseSize, weight: configuration.bold ? .bold : .medium), compatibleWith: traits
         )
-        let auxiliaryScale = configuration.tabletTypography != nil ? configuration.auxiliaryScale ?? 0.55 : AMLLMotionMetrics.auxiliaryLineScale
+        let auxiliaryScale = configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale
         auxiliaryPointSize = font.pointSize * auxiliaryScale
         let visualHeight = configuration.tabletTypography.map { max(font.lineHeight, font.pointSize + $0.visualLineLeading) } ?? font.pointSize * 1.2
         paragraph.minimumLineHeight = visualHeight

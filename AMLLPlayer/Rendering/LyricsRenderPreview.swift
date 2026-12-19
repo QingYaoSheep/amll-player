@@ -1,7 +1,42 @@
+import SwiftUI
+
+struct AlbumArtworkBackground: View {
+    let url: URL?
+    let blur: Double
+    var previewImage: Image?
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack {
+                Color(white: 0.08)
+                if !reduceTransparency {
+                    if let previewImage {
+                        filled(previewImage, size: geometry.size)
+                    } else {
+                        PlaybackArtworkImage(url: url) { image in filled(image, size: geometry.size) }
+                            placeholder: { Color(white: 0.08) }
+                            .id(url)
+                    }
+                    Color.black.opacity(0.48)
+                }
+            }
+            .frame(width: geometry.size.width, height: geometry.size.height)
+            .clipped()
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+
+    private func filled(_ image: Image, size: CGSize) -> some View {
+        image.resizable().scaledToFill()
+            .frame(width: size.width, height: size.height)
+            .clipped().blur(radius: blur, opaque: true)
+    }
+}
+
 #if DEBUG
     import Darwin
     import Foundation
-    import SwiftUI
 
     struct LyricsRenderPreview: View {
         @State private var configuration = LyricsRenderConfiguration()

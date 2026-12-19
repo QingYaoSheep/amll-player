@@ -38,15 +38,36 @@ final class LyricsRenderPreferencesTests: XCTestCase {
         preferences.configuration.backgroundDimming = 0.4
         preferences.configuration.artworkCornerRadius = 20
         preferences.configuration.showMetadata = false
+        preferences.configuration.showTitle = false
+        preferences.configuration.showArtist = false
+        preferences.configuration.showControls = false
         preferences.configuration.hdr = .init(enabled: true)
-        XCTAssertEqual(LyricsRenderPreferences(defaults: defaults).configuration, preferences.configuration)
+        let restored = LyricsRenderPreferences(defaults: defaults).configuration
+        XCTAssertEqual(restored.horizontalPadding, 36)
+        XCTAssertEqual(restored.paragraphSpacing, 24)
+        XCTAssertEqual(restored.auxiliaryScale, 0.6)
+        XCTAssertEqual(restored.backgroundDimming, 0.4)
+        XCTAssertEqual(restored.artworkCornerRadius, 12)
+        XCTAssertEqual(restored.showMetadata, true)
+        XCTAssertTrue(restored.showTitle)
+        XCTAssertTrue(restored.showArtist)
+        XCTAssertTrue(restored.showControls)
+        XCTAssertEqual(restored.hdr, .init(enabled: true))
         var invalid = original
         invalid.horizontalPadding = 999
         invalid.auxiliaryScale = .nan
         invalid.backgroundDimming = -1
+        invalid.showMetadata = false
+        invalid.showTitle = false
+        invalid.showArtist = false
+        invalid.showControls = false
         XCTAssertEqual(invalid.validated().horizontalPadding, 60)
-        XCTAssertEqual(invalid.validated().auxiliaryScale, 0.5)
+        XCTAssertEqual(invalid.validated().auxiliaryScale, 0.6)
         XCTAssertEqual(invalid.validated().backgroundDimming, 0)
+        XCTAssertEqual(invalid.validated().showMetadata, true)
+        XCTAssertTrue(invalid.validated().showTitle)
+        XCTAssertTrue(invalid.validated().showArtist)
+        XCTAssertTrue(invalid.validated().showControls)
     }
 
     func testSettingsSurviveRelaunchAndReset() throws {
@@ -62,27 +83,36 @@ final class LyricsRenderPreferencesTests: XCTestCase {
         XCTAssertEqual(restored.configuration.fontSize, 40)
         XCTAssertFalse(restored.configuration.translation)
         XCTAssertTrue(restored.configuration.remainingTime)
-        XCTAssertEqual(restored.profile, .custom)
+        XCTAssertEqual(restored.profile, .amll)
         restored.restoreAMLLDefaults()
         XCTAssertEqual(LyricsRenderPreferences(defaults: defaults).configuration, .amllDefault)
         XCTAssertEqual(LyricsRenderPreferences(defaults: defaults).profile, .amll)
     }
 
-    func testProfileSwitchPreservesEditedCustomValuesAndRestoresAMLLBaseline() throws {
+    func testStoredCustomProfileMigratesSilentlyToAMLL() throws {
         let name = "render-tests-" + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
         defer { defaults.removePersistentDomain(forName: name) }
+        var custom = LyricsRenderConfiguration()
+        custom.fontSize = 41
+        custom.auxiliaryScale = 0.4
+        custom.showMetadata = false
+        custom.showControls = false
+        let encodedConfiguration = try JSONEncoder().encode(custom)
+        let configurationObject = try JSONSerialization.jsonObject(with: encodedConfiguration)
+        let stored: [String: Any] = [
+            "version": 2,
+            "profile": "custom",
+            "configuration": configurationObject,
+        ]
+        defaults.set(try JSONSerialization.data(withJSONObject: stored), forKey: "lyrics.render.v2")
         let preferences = LyricsRenderPreferences(defaults: defaults)
-        preferences.activate(.custom)
-        preferences.configuration.fontSize = 41
-        preferences.activate(.amll)
-        XCTAssertEqual(preferences.configuration, .amllDefault)
-        preferences.activate(.custom)
+        XCTAssertEqual(preferences.profile, .amll)
         XCTAssertEqual(preferences.configuration.fontSize, 41)
-        preferences.configuration.fontSize = 43
-        preferences.activate(.amll)
-        preferences.activate(.custom)
-        XCTAssertEqual(preferences.configuration.fontSize, 43)
+        XCTAssertEqual(preferences.configuration.auxiliaryScale, 0.6)
+        XCTAssertEqual(preferences.configuration.showMetadata, true)
+        XCTAssertTrue(preferences.configuration.showControls)
+        XCTAssertNil(preferences.migratedCustomConfiguration)
     }
 
     func testLegacyPartialSettingsGainNewDefaultsAndClampRanges() throws {
@@ -92,8 +122,7 @@ final class LyricsRenderPreferencesTests: XCTestCase {
         defaults.set(Data(#"{"fontSize":999,"translation":false,"backgroundBlur":-4,"credits":"preferred"}"#.utf8), forKey: "lyrics.render.v1")
         let preferences = LyricsRenderPreferences(defaults: defaults)
         XCTAssertEqual(preferences.profile, .amll)
-        XCTAssertEqual(preferences.configuration, .amllDefault)
-        let migrated = try XCTUnwrap(preferences.migratedCustomConfiguration)
+        let migrated = preferences.configuration
         XCTAssertEqual(migrated.fontSize, 52)
         XCTAssertEqual(migrated.backgroundBlur, 0)
         XCTAssertFalse(migrated.translation)
@@ -101,6 +130,9 @@ final class LyricsRenderPreferencesTests: XCTestCase {
         XCTAssertFalse(migrated.remainingTime)
         XCTAssertEqual(migrated.credits, .preferLyricAuthor)
         XCTAssertEqual(migrated.gradientWidth, 0.5)
+        XCTAssertEqual(migrated.auxiliaryScale, 0.6)
+        XCTAssertEqual(migrated.showMetadata, true)
+        XCTAssertTrue(migrated.showControls)
     }
 
     func testCorruptAndFutureVersionSettingsFallBackWithoutDeletingData() throws {
@@ -121,7 +153,7 @@ final class LyricsRenderPreferencesTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: name) }
         defaults.set(Data(#"{"fontSize":40,"gradientWidth":20}"#.utf8), forKey: "lyrics.render.v1")
         let preferences = LyricsRenderPreferences(defaults: defaults)
-        XCTAssertEqual(try XCTUnwrap(preferences.migratedCustomConfiguration).gradientWidth, 0.5)
+        XCTAssertEqual(preferences.configuration.gradientWidth, 0.5)
     }
 
     func testStoredAppleMusicProfileMigratesToUnifiedAMLLPage() throws {
@@ -140,7 +172,7 @@ final class LyricsRenderPreferencesTests: XCTestCase {
 
         let preferences = LyricsRenderPreferences(defaults: defaults)
         XCTAssertEqual(preferences.profile, .amll)
-        XCTAssertEqual(preferences.configuration, LyricsRenderConfiguration())
+        XCTAssertEqual(preferences.configuration, LyricsRenderConfiguration().validated())
     }
 
     func testAMLLTypographySurvivesRepeatedRelaunches() throws {

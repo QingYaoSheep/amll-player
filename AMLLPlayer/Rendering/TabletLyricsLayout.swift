@@ -190,7 +190,7 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
         value.anchor = min(0.92, max(0.08, anchor + current.anchor - LyricsRenderConfiguration().anchor))
         value.fontSize = max(10, primarySize + current.resolvedFontSize(width: viewport.width, height: viewport.height) - 32)
         value.sizePreset = nil
-        value.auxiliaryScale = min(1, max(0.3, 0.55 + (current.auxiliaryScale ?? 0.5) - 0.5))
+        value.auxiliaryScale = LyricsRenderConfiguration.fixedAuxiliaryScale
         return value
     }
 

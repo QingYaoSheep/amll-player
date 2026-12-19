@@ -6,13 +6,12 @@ final class TabletLyricsPlayerUITests: XCTestCase {
         try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         let device = XCUIDevice.shared
         defer { device.orientation = .portrait }
-        for (service, custom) in [("spotify", false), ("appleMusic", true), ("netease", false)] {
+        for service in ["spotify", "appleMusic", "netease"] {
             device.orientation = .landscapeLeft
             let app = XCUIApplication()
             app.launchArguments += ["--lyrics-ui-testing", "--skip-welcome-ui-testing", "-AppleLanguages", "(en)",
                 "-AppleLocale", "en_US", "--quick-settings-service", service,
                 "--quick-settings-preferences-suite", "tablet-lyrics-" + UUID().uuidString]
-            if custom { app.launchArguments += ["--lyrics-custom-profile-ui-testing"] }
             app.launch()
             defer { app.terminate() }
             let nowPlaying = app.buttons["openNowPlaying"]
@@ -22,7 +21,7 @@ final class TabletLyricsPlayerUITests: XCTestCase {
             let toggle = app.buttons["tabletLyricsToggle"]
             guard toggle.waitForExistence(timeout: 5) else { XCTFail("Missing iPad lyric visibility control"); return }
             XCTAssertGreaterThanOrEqual(toggle.frame.height, 44)
-            let renderer = app.descendants(matching: .any)[custom ? "nativeLyricsScroll" : "amllNativeLyricsDisplay"].firstMatch
+            let renderer = app.descendants(matching: .any)["amllNativeLyricsDisplay"].firstMatch
             XCTAssertTrue(renderer.waitForExistence(timeout: 5))
             attach(service + "-landscape", app.screenshot())
             toggle.tap()

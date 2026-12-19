@@ -87,6 +87,8 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
         }
     }
 
+    static let fixedAuxiliaryScale: Double = 0.6
+
     var translation = true
     var romanization = true
     var romanizationFirst = false
@@ -161,7 +163,14 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
         var value = Self()
         value.sizePreset = nil
         value.fontSize = 32
-        value.auxiliaryScale = 0.5
+        value.auxiliaryScale = Self.fixedAuxiliaryScale
+        value.showMetadata = true
+        value.showTitle = true
+        value.showArtist = true
+        value.showControls = true
+        value.showAlbum = false
+        value.showVolume = true
+        value.artworkCornerRadius = 12
         return value
     }
 
@@ -250,9 +259,15 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
         copy.appleMusicBackground = appleMusicBackground?.validated()
         copy.horizontalPadding = horizontalPadding.map { $0.isFinite ? min(60, max(12, $0)) : 20 }
         copy.paragraphSpacing = paragraphSpacing.map { $0.isFinite ? min(60, max(0, $0)) : 0 }
-        copy.auxiliaryScale = auxiliaryScale.map { $0.isFinite ? min(1, max(0.3, $0)) : 0.5 }
+        copy.auxiliaryScale = Self.fixedAuxiliaryScale
         copy.backgroundDimming = backgroundDimming.map { $0.isFinite ? min(0.8, max(0, $0)) : 0.16 }
-        copy.artworkCornerRadius = artworkCornerRadius.map { $0.isFinite ? min(40, max(0, $0)) : 12 }
+        copy.artworkCornerRadius = 12
+        copy.showMetadata = true
+        copy.showTitle = true
+        copy.showArtist = true
+        copy.showControls = true
+        copy.showAlbum = false
+        copy.showVolume = true
         return copy
     }
 }
@@ -261,6 +276,10 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
 final class LyricsRenderPreferences {
     var profile: LyricsPresentationProfile {
         didSet {
+            if profile != .amll {
+                profile = .amll
+                return
+            }
             if !switchingProfile {
                 persist()
             }
@@ -270,9 +289,6 @@ final class LyricsRenderPreferences {
     var configuration: LyricsRenderConfiguration {
         didSet {
             guard !switchingProfile else { return }
-            if profile == .custom {
-                migratedCustomConfiguration = configuration.validated()
-            }
             persist()
         }
     }
@@ -297,15 +313,11 @@ final class LyricsRenderPreferences {
         if let data = defaults.data(forKey: Self.key),
            let stored = try? JSONDecoder().decode(Stored.self, from: data), stored.version == 2
         {
-            profile = stored.profile
-            if stored.profile == .amll {
-                let baseline = LyricsRenderConfiguration.amllDefault
-                configuration = stored.configuration.validated()
-                migratedCustomConfiguration = stored.migratedCustomConfiguration?.validated()
-                    ?? (stored.configuration == baseline ? nil : stored.configuration.validated())
-            } else {
-                configuration = stored.configuration.validated()
-                migratedCustomConfiguration = configuration
+            profile = .amll
+            configuration = stored.configuration.validated()
+            migratedCustomConfiguration = nil
+            if stored.profile != .amll || stored.configuration != configuration || stored.migratedCustomConfiguration != nil {
+                persist()
             }
             return
         }
@@ -328,31 +340,22 @@ final class LyricsRenderPreferences {
         if let mergedData = try? JSONSerialization.data(withJSONObject: merged),
            var decoded = try? JSONDecoder().decode(LyricsRenderConfiguration.self, from: mergedData)
         {
-            // Preserve the previous values as an opt-in custom-layout backup.
-            // Keep the existing compatibility profile active until the native
-            // AMLL page has passed device sign-off; migration must not silently
-            // change the user's page geometry.
             if values["gradientWidth"] != nil {
                 decoded.gradientWidth /= max(1, decoded.fontSize)
             }
-            migratedCustomConfiguration = decoded.validated()
+            migratedCustomConfiguration = nil
             profile = .amll
-            configuration = .amllDefault
+            configuration = decoded.validated()
             persist()
         }
     }
 
     func activate(_ newProfile: LyricsPresentationProfile) {
-        guard newProfile != profile else { return }
-        if profile == .custom {
-            migratedCustomConfiguration = configuration.validated()
-        }
+        _ = newProfile
         switchingProfile = true
-        profile = newProfile
-        configuration = switch newProfile {
-        case .amll: .amllDefault
-        case .custom: migratedCustomConfiguration ?? .init()
-        }
+        profile = .amll
+        configuration = configuration.validated()
+        migratedCustomConfiguration = nil
         switchingProfile = false
         persist()
     }
@@ -361,6 +364,7 @@ final class LyricsRenderPreferences {
         switchingProfile = true
         profile = .amll
         configuration = .amllDefault
+        migratedCustomConfiguration = nil
         switchingProfile = false
         persist()
     }
@@ -368,10 +372,12 @@ final class LyricsRenderPreferences {
     func restore(profile newProfile: LyricsPresentationProfile,
                  current: LyricsRenderConfiguration,
                  savedCustom: LyricsRenderConfiguration?) {
+        _ = newProfile
+        _ = savedCustom
         switchingProfile = true
-        profile = newProfile
+        profile = .amll
         configuration = current.validated()
-        migratedCustomConfiguration = savedCustom?.validated() ?? (newProfile == .custom ? current.validated() : nil)
+        migratedCustomConfiguration = nil
         switchingProfile = false
         persist()
     }

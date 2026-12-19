@@ -95,50 +95,47 @@ final class LyricsQuickSettingsUITests: XCTestCase {
     }
 
     @MainActor func testImmersiveLyricsModeStaysOpenPersistsAndFallsBackInLandscape() {
-        for legacy in [false, true] {
-            let app = lyricsApp()
-            app.launchArguments += ["--immersive-lyrics-ui-testing", "--quick-settings-preferences-suite", "quick-settings-ui-" + UUID().uuidString]
-            if legacy { app.launchArguments += ["--lyrics-custom-profile-ui-testing"] }
-            openPanel(app)
-            let toggle = app.buttons["quickSettingsImmersiveLyrics"]
-            reveal(toggle, in: app)
-            XCTAssertEqual(toggle.value as? String, "Off")
-            toggle.tap()
-            XCTAssertTrue(panel(app).exists)
-            XCTAssertEqual(toggle.value as? String, "On")
-            closePanel(app)
-            let information = app.descendants(matching: .any)["immersiveLyricsInformation"].firstMatch
-            XCTAssertTrue(information.waitForExistence(timeout: 4))
-            let canvas = app.descendants(matching: .any)[legacy ? "nativeLyricsScroll" : "amllNativeLyricsDisplay"].firstMatch
-            XCTAssertTrue(canvas.exists)
-            let artist = information.staticTexts["Fixture Artist"].firstMatch
-            XCTAssertTrue(artist.exists)
-            let geometryReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-                abs(canvas.frame.minY - artist.frame.maxY) <= 2
-            }, object: nil)
-            XCTAssertEqual(XCTWaiter.wait(for: [geometryReady], timeout: 4), .completed,
-                "Canvas \(canvas.frame), artist \(artist.frame), legacy \(legacy)")
-            XCTAssertEqual(canvas.frame.minY, artist.frame.maxY, accuracy: 2,
-                "The upper lyric fade must start at the artist's bottom edge")
-            let controlsReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
-                object: app.buttons["immersiveLyricsPlayPause"])
-            XCTAssertEqual(XCTWaiter.wait(for: [controlsReady], timeout: 4), .completed)
-            XCTAssertTrue(app.buttons["immersiveLyricsPlayPause"].isHittable)
-            capture(app, name: legacy ? "Immersive-lyrics-custom" : "Immersive-lyrics-native")
-            XCUIDevice.shared.orientation = .landscapeLeft
-            XCTAssertTrue(information.waitForNonExistence(timeout: 4))
-            XCUIDevice.shared.orientation = .portrait
-            XCTAssertTrue(information.waitForExistence(timeout: 4))
-            app.terminate()
-            openPanel(app)
-            reveal(app.buttons["quickSettingsImmersiveLyrics"], in: app)
-            XCTAssertEqual(app.buttons["quickSettingsImmersiveLyrics"].value as? String, "On")
-            app.buttons["quickSettingsImmersiveLyrics"].tap()
-            XCTAssertTrue(panel(app).exists)
-            closePanel(app)
-            XCTAssertTrue(information.waitForNonExistence(timeout: 4))
-            app.terminate()
-        }
+        let app = lyricsApp()
+        app.launchArguments += ["--immersive-lyrics-ui-testing", "--quick-settings-preferences-suite", "quick-settings-ui-" + UUID().uuidString]
+        openPanel(app)
+        let toggle = app.buttons["quickSettingsImmersiveLyrics"]
+        reveal(toggle, in: app)
+        XCTAssertEqual(toggle.value as? String, "Off")
+        toggle.tap()
+        XCTAssertTrue(panel(app).exists)
+        XCTAssertEqual(toggle.value as? String, "On")
+        closePanel(app)
+        let information = app.descendants(matching: .any)["immersiveLyricsInformation"].firstMatch
+        XCTAssertTrue(information.waitForExistence(timeout: 4))
+        let canvas = app.descendants(matching: .any)["amllNativeLyricsDisplay"].firstMatch
+        XCTAssertTrue(canvas.exists)
+        let artist = information.staticTexts["Fixture Artist"].firstMatch
+        XCTAssertTrue(artist.exists)
+        let geometryReady = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
+            abs(canvas.frame.minY - artist.frame.maxY) <= 2
+        }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [geometryReady], timeout: 4), .completed,
+            "Canvas \(canvas.frame), artist \(artist.frame)")
+        XCTAssertEqual(canvas.frame.minY, artist.frame.maxY, accuracy: 2,
+            "The upper lyric fade must start at the artist's bottom edge")
+        let controlsReady = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+            object: app.buttons["immersiveLyricsPlayPause"])
+        XCTAssertEqual(XCTWaiter.wait(for: [controlsReady], timeout: 4), .completed)
+        XCTAssertTrue(app.buttons["immersiveLyricsPlayPause"].isHittable)
+        capture(app, name: "Immersive-lyrics-native")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        XCTAssertTrue(information.waitForNonExistence(timeout: 4))
+        XCUIDevice.shared.orientation = .portrait
+        XCTAssertTrue(information.waitForExistence(timeout: 4))
+        app.terminate()
+        openPanel(app)
+        reveal(app.buttons["quickSettingsImmersiveLyrics"], in: app)
+        XCTAssertEqual(app.buttons["quickSettingsImmersiveLyrics"].value as? String, "On")
+        app.buttons["quickSettingsImmersiveLyrics"].tap()
+        XCTAssertTrue(panel(app).exists)
+        closePanel(app)
+        XCTAssertTrue(information.waitForNonExistence(timeout: 4))
+        app.terminate()
     }
 
     override func setUpWithError() throws {
@@ -276,27 +273,24 @@ final class LyricsQuickSettingsUITests: XCTestCase {
         XCTAssertTrue(app.buttons["closeLyricsPlayer"].isHittable)
     }
 
-    @MainActor func testQuickSettingsRoutesToExistingPagesFromBothLyricsLayouts() {
-        for legacy in [false, true] {
-            let app = lyricsApp()
-            if legacy { app.launchArguments += ["--lyrics-custom-profile-ui-testing"] }
-            openPanel(app)
-            let scroll = app.scrollViews["lyricsQuickSettingsScroll"]
-            XCTAssertFalse(app.buttons["quickSettingsRoute.appearance"].exists)
-            let search = app.buttons["quickSettingsRoute.lyricsSearch"]
-            reveal(search, in: app)
-            XCTAssertTrue(search.isHittable)
-            search.tap()
-            let query = app.textFields["quickSettingsLyricsSearchField"]
-            XCTAssertTrue(query.waitForExistence(timeout: 4))
-            XCTAssertFalse(scroll.isHittable)
-            query.tap()
-            query.typeText("Fixture")
-            XCTAssertEqual(query.value as? String, "Fixture")
-            app.buttons["closeLyricsQuickSettingsDestination"].tap()
-            XCTAssertTrue(app.buttons["lyricsDisplayOptions"].waitForExistence(timeout: 3))
-            app.terminate()
-        }
+    @MainActor func testQuickSettingsRoutesToLyricsSearch() {
+        let app = lyricsApp()
+        openPanel(app)
+        let scroll = app.scrollViews["lyricsQuickSettingsScroll"]
+        XCTAssertFalse(app.buttons["quickSettingsRoute.appearance"].exists)
+        let search = app.buttons["quickSettingsRoute.lyricsSearch"]
+        reveal(search, in: app)
+        XCTAssertTrue(search.isHittable)
+        search.tap()
+        let query = app.textFields["quickSettingsLyricsSearchField"]
+        XCTAssertTrue(query.waitForExistence(timeout: 4))
+        XCTAssertFalse(scroll.isHittable)
+        query.tap()
+        query.typeText("Fixture")
+        XCTAssertEqual(query.value as? String, "Fixture")
+        app.buttons["closeLyricsQuickSettingsDestination"].tap()
+        XCTAssertTrue(app.buttons["lyricsDisplayOptions"].waitForExistence(timeout: 3))
+        app.terminate()
     }
 
     @MainActor func testMinimalQuickSettingsOmitsHeaderChromeAndDismissesOnOutsideTap() {

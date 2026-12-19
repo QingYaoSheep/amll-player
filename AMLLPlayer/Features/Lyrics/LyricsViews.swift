@@ -53,66 +53,416 @@ private struct LyricDiagnosticRow: View {
     }
 }
 
+private struct LyricsSearchBlurBackdrop: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                Color(uiColor: .systemBackground)
+            } else {
+                ZStack {
+                    Rectangle().fill(.ultraThinMaterial)
+                    LinearGradient(
+                        colors: [.black.opacity(0.26), .black.opacity(0.46)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+            }
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+private struct LyricsCandidateBadge: View {
+    let text: String
+    let systemImage: String?
+    let tint: Color
+    let background: Color
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if let systemImage {
+                Image(systemName: systemImage)
+                    .font(.system(size: 10, weight: .semibold))
+                    .accessibilityHidden(true)
+            }
+            Text(text)
+                .font(.caption2.weight(.semibold))
+                .monospacedDigit()
+                .lineLimit(1)
+        }
+        .foregroundStyle(tint)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .background(background, in: Capsule())
+        .overlay {
+            Capsule().strokeBorder(tint.opacity(0.22), lineWidth: 0.5)
+        }
+    }
+}
+
+private struct LyricsCandidateBadgesView: View {
+    let score: Int
+    let probeState: CandidateProbeState
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var similarityTint: Color {
+        if score >= 80 { return Color(red: 0.45, green: 0.90, blue: 0.62) }
+        if score >= 50 { return .white.opacity(0.92) }
+        return .white.opacity(0.65)
+    }
+
+    private var similarityBackground: Color {
+        if reduceTransparency { return Color.primary.opacity(0.12) }
+        if score >= 80 { return Color(red: 0.25, green: 0.72, blue: 0.44).opacity(0.24) }
+        return .white.opacity(0.11)
+    }
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) { badges }
+            FlowBadgeRow(spacing: 6) { badges }
+        }
+    }
+
+    @ViewBuilder private var badges: some View {
+        let matchFormat = String(localized: "lyrics.search.matchScore")
+        LyricsCandidateBadge(
+            text: String(format: matchFormat, score),
+            systemImage: "sparkles",
+            tint: similarityTint,
+            background: similarityBackground
+        )
+
+        switch probeState {
+        case .idle, .probing:
+            LyricsCandidateBadge(
+                text: String(localized: "lyrics.search.probing"),
+                systemImage: "ellipsis",
+                tint: .white.opacity(0.58),
+                background: .white.opacity(0.08)
+            )
+        case .unavailable:
+            LyricsCandidateBadge(
+                text: String(localized: "lyrics.search.unavailable"),
+                systemImage: "exclamationmark.circle",
+                tint: .white.opacity(0.52),
+                background: .white.opacity(0.08)
+            )
+        case let .ready(features):
+            if features.isInstrumental {
+                LyricsCandidateBadge(
+                    text: String(localized: "lyrics.search.instrumental"),
+                    systemImage: "music.note",
+                    tint: .white.opacity(0.82),
+                    background: .white.opacity(0.12)
+                )
+            } else {
+                LyricsCandidateBadge(
+                    text: features.hasWordTiming
+                        ? String(localized: "lyrics.search.wordTimed")
+                        : String(localized: "lyrics.search.lineTimed"),
+                    systemImage: features.hasWordTiming ? "waveform" : "text.alignleft",
+                    tint: features.hasWordTiming ? .white : .white.opacity(0.76),
+                    background: features.hasWordTiming ? MusicProductStyle.accent.opacity(0.38) : .white.opacity(0.10)
+                )
+                LyricsCandidateBadge(
+                    text: features.hasTranslation
+                        ? String(localized: "lyrics.search.hasTranslation")
+                        : String(localized: "lyrics.search.noTranslation"),
+                    systemImage: features.hasTranslation ? "character.bubble.fill" : "character.bubble",
+                    tint: features.hasTranslation ? Color(red: 0.56, green: 0.86, blue: 1.0) : .white.opacity(0.56),
+                    background: features.hasTranslation ? Color(red: 0.25, green: 0.62, blue: 0.90).opacity(0.24) : .white.opacity(0.08)
+                )
+            }
+        }
+    }
+}
+
+private struct FlowBadgeRow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache _: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var totalWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0, x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            totalWidth = max(totalWidth, x + size.width)
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+        return CGSize(width: min(maxWidth, totalWidth), height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal _: ProposedViewSize, subviews: Subviews, cache _: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX, x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            x += size.width + spacing
+            lineHeight = max(lineHeight, size.height)
+        }
+    }
+}
+
+private struct LyricsCandidateCardStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.985 : 1)
+            .opacity(configuration.isPressed ? 0.88 : 1)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+    }
+}
+
 struct LyricsSearchView: View {
     @Bindable var coordinator: LyricsCoordinator
     @Environment(\.dismiss) private var dismiss
     @Environment(\.lyricsQuickSettingsNavigation) private var quickSettingsNavigation
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var query = ""
     @State private var selected: LyricCandidate?
+
+    private var cardFill: Color {
+        reduceTransparency ? Color(uiColor: .secondarySystemBackground) : .white.opacity(0.09)
+    }
+
+    private var cardBorder: Color {
+        reduceTransparency ? Color.primary.opacity(0.14) : .white.opacity(0.14)
+    }
+
     var body: some View {
-        NavigationStack {
-            List {
-                if let track = coordinator.track {
-                    Section { Text(track.query).font(.subheadline) }
-                }
-                if quickSettingsNavigation != nil, !coordinator.searchErrors.isEmpty, coordinator.searching.isEmpty {
-                    Section {
-                        Button("player.tryAgain", systemImage: "arrow.clockwise") { coordinator.search(query) }
-                    }
-                }
-                ForEach(coordinator.settings.priority) { source in
-                    Section(source.name) {
-                        if coordinator.searching.contains(source) {
-                            ProgressView()
-                        }
-                        ForEach(coordinator.candidates[source] ?? []) { candidate in
-                            Button { selected = candidate } label: {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(candidate.title).foregroundStyle(.primary)
-                                    Text(candidate.artists.joined(separator: ", ") + " · " + candidate.album).font(.caption).foregroundStyle(.secondary)
-                                    if AppDiagnosticsVisibility.shared.isUnlocked {
-                                        Text("\(candidate.score)% · " + candidate.evidence.joined(separator: " · ")).font(.caption2).foregroundStyle(.secondary)
-                                    }
-                                }
+        Group {
+            if quickSettingsNavigation != nil {
+                searchBody
+                    .lyricsQuickSettingsDestination("lyrics.find")
+            } else {
+                NavigationStack {
+                    searchBody
+                        .navigationTitle("lyrics.find")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbarBackground(.hidden, for: .navigationBar)
+                        .toolbar {
+                            ToolbarItem(placement: .cancellationAction) {
+                                Button("common.done", action: close)
+                                    .keyboardShortcut(.cancelAction)
                             }
                         }
-                        if let error = coordinator.searchErrors[source] {
-                            Text(error).font(.caption).foregroundStyle(.secondary)
-                        } else if !coordinator.searching.contains(source), coordinator.candidates[source]?.isEmpty == true {
-                            Text("lyrics.error.notFound")
-                        }
-                    }
                 }
+                .presentationBackground { LyricsSearchBlurBackdrop() }
             }
-            .navigationTitle("lyrics.find")
-            .modifier(LyricsSearchField(query: $query, inline: quickSettingsNavigation != nil))
-            .lyricsQuickSettingsDestination("lyrics.find")
-            .task(id: query) {
-                coordinator.cancelSearch()
-                do { try await Task.sleep(for: .milliseconds(350)); try Task.checkCancellation(); coordinator.search(query) }
-                catch {}
-            }
-            .toolbar {
-                if quickSettingsNavigation == nil {
-                    ToolbarItem(placement: .cancellationAction) { Button("common.done", action: close).keyboardShortcut(.cancelAction) }
-                }
-            }
-            .sheet(item: $selected) { candidate in
-                LyricsPreviewView(coordinator: coordinator, candidate: candidate, onApply: close)
-            }
+        }
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
+        .task(id: query) {
+            coordinator.cancelSearch()
+            do {
+                try await Task.sleep(for: .milliseconds(350))
+                try Task.checkCancellation()
+                coordinator.search(query)
+            } catch {}
+        }
+        .sheet(item: $selected) { candidate in
+            LyricsPreviewView(coordinator: coordinator, candidate: candidate, onApply: close)
         }
         .onDisappear { coordinator.cancelSearch() }
         .onChange(of: coordinator.track?.spotifyID) { _, _ in close() }
+    }
+
+    private var searchBody: some View {
+        VStack(spacing: 0) {
+            searchInputBar
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 10)
+
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    if let track = coordinator.track {
+                        HStack(spacing: 8) {
+                            Image(systemName: "music.note")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white.opacity(0.68))
+                                .accessibilityHidden(true)
+                            Text(track.query)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.white.opacity(0.88))
+                                .lineLimit(2)
+                        }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .strokeBorder(cardBorder, lineWidth: 0.5)
+                        }
+                    }
+
+                    if !coordinator.searchErrors.isEmpty, coordinator.searching.isEmpty {
+                        Button {
+                            AppHaptics.shared.play(.controlTap)
+                            coordinator.search(query)
+                        } label: {
+                            Label("player.tryAgain", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .background(cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                        .strokeBorder(cardBorder, lineWidth: 0.5)
+                                }
+                        }
+                        .buttonStyle(LyricsCandidateCardStyle())
+                    }
+
+                    ForEach(coordinator.activeSources) { source in
+                        VStack(alignment: .leading, spacing: 10) {
+                            HStack(spacing: 8) {
+                                Text(source.name)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.white.opacity(0.76))
+                                    .accessibilityAddTraits(.isHeader)
+                                if coordinator.searching.contains(source) {
+                                    ProgressView()
+                                        .controlSize(.small)
+                                        .tint(.white)
+                                }
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.horizontal, 4)
+
+                            if let items = coordinator.candidates[source], !items.isEmpty {
+                                LazyVStack(spacing: 10) {
+                                    ForEach(items) { candidate in
+                                        candidateCard(candidate)
+                                            .onAppear {
+                                                coordinator.probeCandidateIfNeeded(candidate)
+                                            }
+                                    }
+                                }
+                            } else if let error = coordinator.searchErrors[source] {
+                                statusCard(error, icon: "exclamationmark.triangle")
+                            } else if !coordinator.searching.contains(source), coordinator.candidates[source]?.isEmpty == true {
+                                statusCard(String(localized: "lyrics.error.notFound"), icon: "magnifyingglass")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 4)
+                .padding(.bottom, 28)
+            }
+            .scrollIndicators(.hidden)
+            .scrollContentBackground(.hidden)
+            .scrollDismissesKeyboard(.interactively)
+        }
+    }
+
+    private var searchInputBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.white.opacity(0.72))
+                .accessibilityHidden(true)
+            TextField("lyrics.search.prompt", text: $query)
+                .submitLabel(.search)
+                .foregroundStyle(.white)
+                .tint(MusicProductStyle.accent)
+                .accessibilityIdentifier("quickSettingsLyricsSearchField")
+            if !query.isEmpty {
+                Button("lyrics.clearSearch", systemImage: "xmark.circle.fill") {
+                    AppHaptics.shared.play(.controlTap)
+                    query = ""
+                }
+                .labelStyle(.iconOnly)
+                .foregroundStyle(.white.opacity(0.7))
+                .frame(width: 36, height: 36)
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 44)
+        .modifier(LyricsSearchGlassFieldSurface())
+    }
+
+    private func candidateCard(_ candidate: LyricCandidate) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+        let subtitleParts = [candidate.artists.joined(separator: ", "), candidate.album]
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        let probeState = coordinator.candidateProbes[candidate.id] ?? .idle
+
+        return Button {
+            AppHaptics.shared.play(.controlTap)
+            selected = candidate
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(candidate.title)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+
+                if !subtitleParts.isEmpty {
+                    Text(subtitleParts.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.68))
+                        .lineLimit(1)
+                }
+
+                LyricsCandidateBadgesView(score: candidate.score, probeState: probeState)
+                    .padding(.top, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(cardFill, in: shape)
+            .overlay {
+                shape.strokeBorder(cardBorder, lineWidth: 0.5)
+            }
+            .contentShape(shape)
+        }
+        .buttonStyle(LyricsCandidateCardStyle())
+    }
+
+    private func statusCard(_ text: String, icon: String) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon)
+                .font(.caption)
+                .foregroundStyle(.white.opacity(0.58))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.72))
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(cardBorder, lineWidth: 0.5)
+        }
     }
 
     private func close() {
@@ -121,35 +471,22 @@ struct LyricsSearchView: View {
     }
 }
 
-private struct LyricsSearchField: ViewModifier {
-    @Binding var query: String
-    let inline: Bool
+private struct LyricsSearchGlassFieldSurface: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     func body(content: Content) -> some View {
-        if inline {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        if reduceTransparency {
             content
-                .scrollDismissesKeyboard(.interactively)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                        TextField("lyrics.search.prompt", text: $query)
-                            .submitLabel(.search)
-                            .accessibilityIdentifier("quickSettingsLyricsSearchField")
-                        if !query.isEmpty {
-                            Button("lyrics.clearSearch", systemImage: "xmark.circle.fill") { query = "" }
-                                .labelStyle(.iconOnly)
-                                .frame(width: 44, height: 44)
-                                .buttonStyle(MusicContentButtonStyle())
-                        }
-                    }
-                    .padding(.horizontal, 12)
-                    .frame(minHeight: 44)
-                    .background(Color(uiColor: .tertiarySystemFill), in: RoundedRectangle(cornerRadius: 13))
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 8)
-                }
+                .background(Color(uiColor: .secondarySystemBackground), in: shape)
+                .overlay { shape.strokeBorder(Color.primary.opacity(0.18), lineWidth: 0.5) }
+        } else if #available(iOS 26.0, *) {
+            content
+                .glassEffect(.regular.interactive(), in: shape)
         } else {
-            content.searchable(text: $query, prompt: "lyrics.search.prompt")
+            content
+                .background(.ultraThinMaterial, in: shape)
+                .overlay { shape.strokeBorder(.white.opacity(0.16), lineWidth: 0.5) }
         }
     }
 }
@@ -159,36 +496,81 @@ private struct LyricsPreviewView: View {
     let candidate: LyricCandidate
     var onApply: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private var previewProbeState: CandidateProbeState {
+        if let preview = coordinator.preview, preview.candidate.id == candidate.id {
+            let isInstrumental = preview.isInstrumental
+            return .ready(
+                CandidateLyricFeatures(
+                    hasWordTiming: !isInstrumental && preview.precision == .word && preview.wordTimedLineRatio > 0,
+                    hasTranslation: !isInstrumental && preview.translationCoverage > 0,
+                    isInstrumental: isInstrumental
+                )
+            )
+        }
+        return coordinator.candidateProbes[candidate.id] ?? (coordinator.isPreviewing ? .probing : .idle)
+    }
+
     var body: some View {
         NavigationStack {
             List {
-                Section { Text(candidate.title); Text(candidate.source.name + " · " + candidate.artists.joined(separator: ", ")) }
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(candidate.title)
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text(candidate.source.name + " · " + candidate.artists.joined(separator: ", "))
+                            .font(.subheadline)
+                            .foregroundStyle(.white.opacity(0.72))
+                        LyricsCandidateBadgesView(score: candidate.score, probeState: previewProbeState)
+                            .padding(.top, 2)
+                    }
+                    .padding(.vertical, 4)
+                    .listRowBackground(reduceTransparency ? Color(uiColor: .secondarySystemBackground) : .white.opacity(0.09))
+                }
                 if coordinator.isPreviewing {
                     ProgressView("lyrics.preview.loading")
+                        .tint(.white)
+                        .listRowBackground(Color.clear)
                 }
                 if let error = coordinator.previewError {
                     Text(error)
+                        .foregroundStyle(.white.opacity(0.8))
+                        .listRowBackground(reduceTransparency ? Color(uiColor: .secondarySystemBackground) : .white.opacity(0.09))
                 }
                 if let preview = coordinator.preview, preview.candidate.id == candidate.id {
                     if preview.isInstrumental {
                         Text("lyrics.status.instrumental")
+                            .foregroundStyle(.white.opacity(0.84))
+                            .listRowBackground(reduceTransparency ? Color(uiColor: .secondarySystemBackground) : .white.opacity(0.09))
                     }
                     ForEach(preview.lines) { line in
-                        if AppDiagnosticsVisibility.shared.isUnlocked {
-                            LyricDiagnosticRow(line: line)
-                        } else {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Text(line.text)
-                                if !line.translation.isEmpty {
-                                    Text(line.translation).font(.caption).foregroundStyle(.secondary)
+                        Group {
+                            if AppDiagnosticsVisibility.shared.isUnlocked {
+                                LyricDiagnosticRow(line: line)
+                            } else {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(line.text)
+                                        .foregroundStyle(.white)
+                                    if !line.translation.isEmpty {
+                                        Text(line.translation)
+                                            .font(.caption)
+                                            .foregroundStyle(.white.opacity(0.68))
+                                    }
                                 }
+                                .padding(.vertical, 2)
                             }
-                            .padding(.vertical, 2)
                         }
+                        .listRowBackground(reduceTransparency ? Color(uiColor: .secondarySystemBackground) : .white.opacity(0.06))
                     }
                 }
             }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
             .navigationTitle("lyrics.preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.hidden, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("common.done") { dismiss() }.keyboardShortcut(.cancelAction) }
                 ToolbarItem(placement: .confirmationAction) {
@@ -201,6 +583,9 @@ private struct LyricsPreviewView: View {
             .onDisappear { coordinator.cancelPreview() }
             .onChange(of: coordinator.track?.spotifyID) { _, _ in dismiss() }
         }
+        .presentationBackground { LyricsSearchBlurBackdrop() }
+        .foregroundStyle(.white)
+        .preferredColorScheme(.dark)
     }
 }
 

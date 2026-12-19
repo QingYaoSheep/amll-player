@@ -632,7 +632,7 @@ final class AMLLNativeCanvas: UIView {
         romanConfiguration.romanization = false
         romanConfiguration.translation = false
         romanConfiguration.paragraphSpacing = 0
-        let romanFont = font.withSize(max(10, size * (configuration.auxiliaryScale ?? 0.5)))
+        let romanFont = font.withSize(max(10, size * (configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale)))
         let romanLayout = cue.map {
             AMLLCoreTextLayout(line: $0.line, width: width, font: romanFont, configuration: romanConfiguration,
                                preservesWordTiming: animateRomanization, centered: centered)

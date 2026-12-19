@@ -387,7 +387,7 @@ final class AMLLCoreTextLayout {
     init(line: LyricLine, width: CGFloat, font: UIFont, configuration: LyricsRenderConfiguration,
          romanizationReserve: CGFloat = 0, preservesWordTiming: Bool = false, centered: Bool = false) {
         self.font = font
-        auxiliaryPointSize = max(10, font.pointSize * (configuration.auxiliaryScale ?? 0.5))
+        auxiliaryPointSize = max(10, font.pointSize * (configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale))
         let availableWidth = max(1, width)
         func originX(for contentWidth: CGFloat) -> CGFloat {
             if centered { return (availableWidth - contentWidth) / 2 }
@@ -499,7 +499,7 @@ final class AMLLCoreTextLayout {
         let text = texts.joined()
         let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: UIColor.white, .kern: configuration.tracking]
         let rubyFont = font.withSize(max(10, font.pointSize * 0.5))
-        let romanFont = font.withSize(max(10, font.pointSize * (configuration.auxiliaryScale ?? 0.5)))
+        let romanFont = font.withSize(max(10, font.pointSize * (configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale)))
         let unambiguousRomanization = line.words.enumerated().allSatisfy { index, word in
             guard !(word.romanWord ?? "").isEmpty else { return true }
             return atoms.filter {
@@ -914,7 +914,7 @@ final class AMLLCoreTextLayout {
             y += font.pointSize * 0.3
         }
         for auxiliary in auxiliaryTexts {
-            let auxiliaryFont = font.withSize(max(10, font.pointSize * (configuration.auxiliaryScale ?? 0.5)))
+            let auxiliaryFont = font.withSize(max(10, font.pointSize * (configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale)))
             let value = NSAttributedString(string: auxiliary.text, attributes: [.font: auxiliaryFont, .foregroundColor: UIColor.white.withAlphaComponent(0.3)])
             let typesetter = CTTypesetterCreateWithAttributedString(value)
             var cursor = 0

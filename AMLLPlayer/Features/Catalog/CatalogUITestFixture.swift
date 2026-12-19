@@ -28,7 +28,6 @@
                 preferences.configuration.fontSize = 40
                 preferences.configuration.sizePreset = nil
             }
-            if arguments.contains("--lyrics-custom-profile-ui-testing") { preferences.activate(.custom) }
             let service: MusicServiceID
             if let index = arguments.firstIndex(of: "--quick-settings-service"), index + 1 < arguments.count {
                 service = MusicServiceID(rawValue: arguments[index + 1]) ?? .spotify

@@ -238,6 +238,7 @@ final class LyricsBlossomMechanismTests: XCTestCase {
                 var environment = AMLLRenderEnvironment(width: 400, height: 900, screenWidth: 400, fontSize: 32)
                 environment.animationStyle = .appleMusic164
                 var options = LyricsBlossomAnimationOptions()
+                options.apply(.appleMusic164)
                 options.selection = family
                 environment.appleMusicAnimation = options
                 var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,

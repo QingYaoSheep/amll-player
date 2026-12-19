@@ -7,19 +7,24 @@ import UIKit
 /// reaches about 55pt at the next row and visually settles in roughly 0.6s.
 @MainActor enum LyricsAuxiliaryMotion {
     static let parameters = LyricsAnimationMotion(style: .appleMusic164).initialVertical
+    static let native273ShowParameters = LyricsXNativeSpring.translationIn.amllParameters
+    static let native273HideParameters = LyricsXNativeSpring.translationOut.amllParameters
     static let enteringDuration = 0.4
     static let exitingDuration = 0.16
     static let enteringCurve = UnitCurve.bezier(startControlPoint: .init(x: 0.37, y: 0), endControlPoint: .init(x: 0.63, y: 1))
     static let exitingCurve = enteringCurve
-    static let settlingDuration: Double = {
+    static let settlingDuration: Double = settlingDuration(for: parameters)
+
+    static func settlingDuration(for parameters: AMLLSpringParameters) -> Double {
         let spring = CASpringAnimation()
         spring.mass = parameters.mass; spring.stiffness = parameters.stiffness; spring.damping = parameters.damping
         return spring.settlingDuration
-    }()
+    }
 
-    static func sample(from: Double, velocity: Double = 0, to: Double, elapsed: Double) -> (position: Double, velocity: Double) {
+    static func sample(from: Double, velocity: Double = 0, to: Double, elapsed: Double,
+                       parameters: AMLLSpringParameters = Self.parameters) -> (position: Double, velocity: Double) {
         guard elapsed > 0 else { return (from, velocity) }
-        guard elapsed < settlingDuration else { return (to, 0) }
+        guard elapsed < settlingDuration(for: parameters) else { return (to, 0) }
         // Presentation uses the same physical coefficients without inheriting
         // the lyric source solver's signed arrival/derivative stopping rules.
         let damping = parameters.damping / (2 * parameters.mass)
@@ -83,14 +88,21 @@ import UIKit
     private var pending: [Int: CGFloat] = [:]
     private var previousVelocities: [Int: Double] = [:]
     private var kinds = Set<LyricsAuxiliaryKind>()
+    var springParameters: AMLLSpringParameters = LyricsAuxiliaryMotion.parameters
     var hasPending: Bool { !pending.isEmpty }
 
     func reset() { rows.removeAll(); pending.removeAll(); previousVelocities.removeAll(); startsAt = nil; kinds.removeAll() }
 
-    func capture(_ positions: [Int: CGFloat], kinds: Set<LyricsAuxiliaryKind>, now: Double = CACurrentMediaTime()) {
+    func capture(_ positions: [Int: CGFloat], kinds: Set<LyricsAuxiliaryKind>,
+                 parameters: AMLLSpringParameters = LyricsAuxiliaryMotion.parameters,
+                 now: Double = CACurrentMediaTime()) {
+        let activeParameters = springParameters
         previousVelocities = rows.mapValues { row in
-            LyricsAuxiliaryMotion.sample(from: row.from, velocity: row.velocity, to: 0, elapsed: startsAt.map { now - $0 } ?? 0).velocity
+            LyricsAuxiliaryMotion.sample(from: row.from, velocity: row.velocity, to: 0,
+                                         elapsed: startsAt.map { now - $0 } ?? 0,
+                                         parameters: activeParameters).velocity
         }
+        springParameters = parameters
         pending = positions; self.kinds = kinds; startsAt = nil; capturedAt = now
         rows.removeAll()
     }
@@ -110,12 +122,13 @@ import UIKit
             startsAt = max(capturedAt, kinds.map { fade.start($0) }.max() ?? capturedAt)
         }
         return CGFloat(LyricsAuxiliaryMotion.sample(from: row.from, velocity: row.velocity, to: 0,
-            elapsed: startsAt.map { now - $0 } ?? 0).position)
+            elapsed: startsAt.map { now - $0 } ?? 0, parameters: springParameters).position)
     }
 
     var isAnimating: Bool {
         guard !rows.isEmpty else { return false }
-        return startsAt.map { CACurrentMediaTime() < $0 + LyricsAuxiliaryMotion.settlingDuration } ?? true
+        let settle = LyricsAuxiliaryMotion.settlingDuration(for: springParameters)
+        return startsAt.map { CACurrentMediaTime() < $0 + settle } ?? true
     }
 
     func finishFrame(visible: Set<Int>) {

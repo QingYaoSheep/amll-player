@@ -3,7 +3,11 @@ import Foundation
 extension LyricsRenderConfiguration {
     func resolvedLyricBlurMaximum(isPad: Bool) -> Double {
         if animationStyle == .appleMusic164 {
-            return LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad)) * 6 / 8
+            let base = LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad))
+            if (appleMusicAnimation ?? .init()).usesNative273Scale {
+                return base * LyricsXNativeDefaults.blurMax / 8
+            }
+            return base * 6 / 8
         }
         if tabletTypography != nil { return TabletLyricTypography.maximumBlur(level: lyricBlurLevel) }
         return LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad))
@@ -25,6 +29,19 @@ enum LyricsAnimationBlur {
     static func blossom(distance: Int, special: Bool = false, maximum: Double = 6) -> Double {
         let source = special ? 6 : min(6, max(0, (Double(distance) - 0.25) * 1.25))
         return source * maximum / 6
+    }
+
+    /// iOS 27 LyricsX native blur (`ed1f9c`, `ed28c8`, `ed9a58`, `ee0a4c`):
+    /// caps at 4 pt (scaled around default level 5), uses 3 pt on exit-remove path,
+    /// and skips positive blur writes when increased contrast is active (always allowing 0 reset).
+    static func native273(distance: Int, removing: Bool = false,
+                          increasedContrast: Bool = false, enabled: Bool = true,
+                          maximum: Double = LyricsXNativeDefaults.blurMax) -> Double {
+        guard distance > 0 else { return 0 }
+        guard enabled, !increasedContrast else { return 0 }
+        let raw = removing ? LyricsXNativeDefaults.blurExitRemove : Double(distance)
+        let capped = min(LyricsXNativeDefaults.blurMax, max(0, raw))
+        return capped * maximum / LyricsXNativeDefaults.blurMax
     }
 
     static func displayRadius(_ radius: Double, style: LyricsAnimationStyle) -> Double {

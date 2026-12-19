@@ -626,6 +626,8 @@ final class LyricsAnimationStyleTests: XCTestCase {
 
     func testSourcePresetsMatchByFieldsAndManualEditsBecomeCustom() throws {
         var options = LyricsBlossomAnimationOptions()
+        XCTAssertEqual(options.matchedPreset, .appleMusic273Native)
+        options.apply(.appleMusic164)
         XCTAssertEqual(options.matchedPreset, .appleMusic164)
         options.apply(.advance)
         XCTAssertEqual(options.selection, 0)
@@ -641,8 +643,8 @@ final class LyricsAnimationStyleTests: XCTestCase {
         options.apply(.appleMusic27)
         XCTAssertEqual(options.word, 3, "Preset fields use stored values, not the UI's swapped index")
         XCTAssertEqual(options.matchedPreset, .appleMusic27)
-        XCTAssertEqual(LyricsBlossomAnimationOptions.Control.word.choices.map(\.value), [0, 1, 3, 2])
-        XCTAssertEqual(LyricsBlossomAnimationOptions.Control.word.choices.map(\.title), ["16.4", "26.4", "27", "关闭"])
+        XCTAssertEqual(LyricsBlossomAnimationOptions.Control.word.choices.map(\.value), [0, 1, 3, 4, 2])
+        XCTAssertEqual(LyricsBlossomAnimationOptions.Control.word.choices.map(\.title), ["16.4", "26.4", "27", "27.3 Native", "关闭"])
         let decoded = try JSONDecoder().decode(LyricsBlossomAnimationOptions.self, from: Data("{}".utf8))
         XCTAssertEqual(decoded, LyricsBlossomAnimationOptions())
         options.emphasis = 1
@@ -659,6 +661,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         var environment = AMLLRenderEnvironment(width: 400, height: 700, screenWidth: 400, fontSize: 32)
         environment.animationStyle = .appleMusic164
         var options = LyricsBlossomAnimationOptions()
+        options.apply(.appleMusic164)
         options.maximumLines = 3
         environment.appleMusicAnimation = options
         var limited = AMLLFrameEngine(document: .init(lines: lines), environment: environment, heights: Array(repeating: 60, count: 4))
@@ -694,7 +697,7 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(restored.configuration.appleMusicAnimation?.matchedPreset, .custom)
         restored.configuration.restoreCurrentAnimationDefaults()
         XCTAssertEqual(restored.configuration.appleMusicAnimation, LyricsBlossomAnimationOptions())
-        XCTAssertEqual(restored.configuration.appleMusicAnimation?.matchedPreset, .appleMusic164)
+        XCTAssertEqual(restored.configuration.appleMusicAnimation?.matchedPreset, .appleMusic273Native)
     }
 
     func testAppleMusic164WordFloatLatchesWithoutDropBackAndIncreasesLift() {
@@ -723,6 +726,9 @@ final class LyricsAnimationStyleTests: XCTestCase {
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false), 32, accuracy: 0.000_001)
 
         phoneConfig.selectAnimationStyle(.appleMusic164)
+        var apple164 = LyricsBlossomAnimationOptions()
+        apple164.apply(.appleMusic164)
+        phoneConfig.appleMusicAnimation = apple164
         XCTAssertEqual(phoneConfig.resolvedWordGradientWidthInEms, 0.7, accuracy: 0.000_001)
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: false) * 0.05, 2.3, accuracy: 0.000_001)
         XCTAssertEqual(phoneConfig.wordFloatLiftUnit(fontPointSize: 32, isBackground: true) * 0.1, 2.3, accuracy: 0.000_001)
@@ -778,6 +784,9 @@ final class LyricsAnimationStyleTests: XCTestCase {
 
         var configuration = LyricsRenderConfiguration()
         configuration.selectAnimationStyle(.appleMusic164)
+        var apple164 = LyricsBlossomAnimationOptions()
+        apple164.apply(.appleMusic164)
+        configuration.appleMusicAnimation = apple164
         configuration.blurInactive = false
         configuration.emphasizeWords = true
         configuration.hdr = .init(enabled: false)

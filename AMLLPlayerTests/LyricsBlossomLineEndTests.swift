@@ -92,6 +92,11 @@ final class LyricsBlossomLineEndTests: XCTestCase {
         for style in [LyricsAnimationStyle.amll, .appleMusic164] {
             var environment = AMLLRenderEnvironment(width: 400, height: 900, screenWidth: 400, fontSize: 32)
             environment.animationStyle = style
+            if style == .appleMusic164 {
+                var options = LyricsBlossomAnimationOptions()
+                options.apply(.appleMusic164)
+                environment.appleMusicAnimation = options
+            }
             var engine = AMLLFrameEngine(document: document, environment: environment, heights: Array(repeating: 50, count: 5))
             _ = engine.render(.init(position: 0, playing: true), delta: 0)
             let queued = engine.render(.init(position: 1.71, playing: true), delta: 0.01)
@@ -135,6 +140,9 @@ final class LyricsBlossomLineEndTests: XCTestCase {
             var environment = AMLLRenderEnvironment(width: 400, height: 900, screenWidth: 400, fontSize: 32)
             environment.alignPosition = 0.5 // Keep preceding rows visible in the family-3 sweep.
             environment.animationStyle = .appleMusic164
+            var options = LyricsBlossomAnimationOptions()
+            options.apply(.appleMusic164)
+            environment.appleMusicAnimation = options
             var engine = AMLLFrameEngine(document: .init(lines: lines), environment: environment,
                                          heights: Array(repeating: 50, count: lines.count))
             _ = engine.render(.init(position: 4.1, playing: true), delta: 0)

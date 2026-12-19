@@ -99,8 +99,8 @@ struct LyricsBlossomBackgroundAlpha: Sendable {
     var value: Double { min(1, max(0, spring.position)) }
     var arrived: Bool { spring.arrived }
 
-    mutating func update(visible: Bool, delta: Double, immediately: Bool) {
-        let target = visible ? 0.30 : 0
+    mutating func update(visible: Bool, delta: Double, immediately: Bool, visibleTarget: Double = 0.30) {
+        let target = visible ? visibleTarget : 0
         if immediately {
             spring.resume(position: target, velocity: 0, target: target)
         } else if abs(spring.target - target) > 0.0002 {

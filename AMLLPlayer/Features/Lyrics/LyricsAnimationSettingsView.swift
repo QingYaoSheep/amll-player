@@ -87,6 +87,19 @@ struct LyricsAnimationSettingsView: View {
                         .padding(.horizontal, 16)
                         .padding(.vertical, 10)
                         .frame(minHeight: 48)
+
+                        if blossom.usesNative273Emphasis {
+                            SettingsDivider(inset: 16)
+                            Toggle("中/日文启用 27.3 长音强调", isOn: Binding(
+                                get: { blossom.allowNative273CJKEmphasis },
+                                set: { enabled in
+                                    var next = blossom
+                                    next.allowNative273CJKEmphasis = enabled
+                                    preferences.configuration.appleMusicAnimation = next.validated()
+                                }
+                            ).hapticSelection())
+                            .accessibilityIdentifier("blossom.native273CJK")
+                        }
                     }
                 }
             }

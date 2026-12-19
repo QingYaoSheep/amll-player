@@ -102,6 +102,7 @@ final class LyricsAnimationEvidenceTests: XCTestCase {
         var environment = AMLLRenderEnvironment(width: 400, height: 700, screenWidth: 400, fontSize: 32)
         environment.animationStyle = .appleMusic164
         var options = LyricsBlossomAnimationOptions()
+        options.apply(.appleMusic164)
         options.background = 1
         environment.appleMusicAnimation = options
         environment.advance = 0.3

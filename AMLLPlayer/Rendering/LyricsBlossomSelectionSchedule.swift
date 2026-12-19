@@ -52,7 +52,7 @@ struct LyricsBlossomSelectionSchedule {
     private var positionTicket: Ticket?
     private var bypassClock = false
 
-    static func supported(_ family: Int) -> Bool { family == 2 || family == 3 || family == 0 }
+    static func supported(_ family: Int) -> Bool { family == 2 || family == 3 || family == 0 || family == 4 }
 
     static func lead(family: Int = 0, gap: Double = 0, adaptive: Bool = false) -> Double {
         let u = (min(0.75, max(0.2, gap)) - 0.2) / 0.55

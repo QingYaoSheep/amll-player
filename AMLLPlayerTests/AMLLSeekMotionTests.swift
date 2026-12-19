@@ -15,6 +15,7 @@ final class AMLLSeekMotionTests: XCTestCase {
         if let appleSelection {
             env.animationStyle = .appleMusic164
             var options = LyricsBlossomAnimationOptions()
+            options.apply(.appleMusic164)
             options.selection = appleSelection
             env.appleMusicAnimation = options
         }

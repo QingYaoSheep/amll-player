@@ -224,13 +224,14 @@ struct LyricsAppearanceView: View {
                         Text("Mesh 网格").tag(LyricsRenderConfiguration.BackgroundMode.mesh)
                         Text("Mesh网格（取色模式2）").tag(LyricsRenderConfiguration.BackgroundMode.meshColorMode2)
                         Text("Pixi 流动封面").tag(LyricsRenderConfiguration.BackgroundMode.pixi)
-                        Text("Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
+                        Text("原版 Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.appleMusicNative)
+                        Text("Apple Music 背景（复刻）").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
                         Text("纯色").tag(LyricsRenderConfiguration.BackgroundMode.solid)
                         Text("双色渐变").tag(LyricsRenderConfiguration.BackgroundMode.gradient)
                     }
                     .settingsPickerRow("背景模式", icon: "paintbrush", iconColor: MusicProductStyle.accent)
 
-                    if preferences.profile == .amll && preferences.configuration.backgroundMode != .flowing {
+                    if preferences.profile == .amll && preferences.configuration.backgroundMode?.isAppleBackdrop != true {
                         SettingsDivider(inset: 16)
                         adjustment("appearance.dimming", key: \.backgroundDimming, fallback: 0.16, range: 0 ... 0.8, step: 0.04)
                     }
@@ -244,13 +245,16 @@ struct LyricsAppearanceView: View {
                             in: 0 ... 80,
                             step: 5
                         )
+                    } else if preferences.configuration.backgroundMode == .appleMusicNative {
+                        SettingsDivider(inset: 16)
+                        Toggle("跟随音乐律动", isOn: $preferences.configuration.nativeAppleBackdrop.audioReactive.hapticSelection())
                     } else if preferences.configuration.backgroundMode == .flowing {
                         SettingsDivider(inset: 16)
                         NavigationLink {
                             AppleBackgroundSettings(model: model)
                                 .toolbar(.visible, for: .navigationBar)
                         } label: {
-                            SettingsRowLabel(title: "调节 Apple Music 背景", icon: "slider.horizontal.3",
+                            SettingsRowLabel(title: "调节 Apple Music 背景（复刻）", icon: "slider.horizontal.3",
                                              iconColor: MusicProductStyle.accent, navigates: true)
                         }
                         .buttonStyle(SettingsRowButtonStyle())

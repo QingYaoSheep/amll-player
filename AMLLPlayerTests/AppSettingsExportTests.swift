@@ -183,6 +183,8 @@ import XCTest
         sourceModel.lockScreenLyricsKeepAliveIdleTimeout = .fiveMinutes
         sourceModel.lockScreenLyricsAlignment = .leading
         sourceModel.lyricsKeepScreenAwake = true
+        sourceModel.renderPreferences.configuration.backgroundMode = .appleMusicNative
+        sourceModel.renderPreferences.configuration.nativeAppleBackdrop.audioReactive = false
         sourceModel.netEasePlayback.quality = .lossless
         sourceModel.netEasePlayback.restorePlaybackModes(shuffle: true, repeatMode: .one)
         let data = try AppSettingsExport(
@@ -208,6 +210,8 @@ import XCTest
         XCTAssertEqual(model.renderPreferences.profile, .custom)
         XCTAssertEqual(model.renderPreferences.configuration.fontSize, 44)
         XCTAssertFalse(model.renderPreferences.configuration.bold)
+        XCTAssertEqual(model.renderPreferences.configuration.backgroundMode, .appleMusicNative)
+        XCTAssertFalse(model.renderPreferences.configuration.nativeAppleBackdrop.audioReactive)
         XCTAssertEqual(model.desktopLyricsPreferences.settings.aspect, .tall)
         XCTAssertEqual(model.desktopLyricsPreferences.settings.plusLighter, false)
         XCTAssertEqual(try cache.selection(for: "netease:456"), .init(candidate: candidate, offset: -0.75))

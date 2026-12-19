@@ -56,9 +56,10 @@ enum AMLLLyricSizePreset: String, Codable, CaseIterable, Sendable {
 
 struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
     enum BackgroundMode: String, Codable, CaseIterable {
-        case mesh, meshColorMode2, pixi, flowing, solid, gradient
+        case mesh, meshColorMode2, pixi, appleMusicNative, flowing, solid, gradient
 
         var isMesh: Bool { self == .mesh || self == .meshColorMode2 }
+        var isAppleBackdrop: Bool { self == .flowing || self == .appleMusicNative }
     }
     struct BackgroundColor: Codable, Equatable, Sendable {
         var red: Double
@@ -130,6 +131,11 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
     var appleBackdrop: AppleMusicBackgroundConfiguration {
         get { appleMusicBackground ?? .init() }
         set { appleMusicBackground = newValue.validated() }
+    }
+    var nativeAppleMusicBackground: NativeAppleMusicBackgroundConfiguration?
+    var nativeAppleBackdrop: NativeAppleMusicBackgroundConfiguration {
+        get { nativeAppleMusicBackground ?? .init() }
+        set { nativeAppleMusicBackground = newValue }
     }
     var backgroundColor: BackgroundColor?
     var backgroundGradientEnd: BackgroundColor?

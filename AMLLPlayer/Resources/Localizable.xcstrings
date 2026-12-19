@@ -290,6 +290,22 @@
         }
       }
     },
+    "Apple Music 背景（复刻）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music Background (Replica)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Music 背景（复刻）"
+          }
+        }
+      }
+    },
     "Apple Music 返回了无法识别的响应。": {
       "extractionState": "manual",
       "localizations": {
@@ -10010,6 +10026,22 @@
         }
       }
     },
+    "原版 Apple Music 背景": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Original Apple Music Background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "原版 Apple Music 背景"
+          }
+        }
+      }
+    },
     "双人房": {
       "extractionState": "manual",
       "localizations": {
@@ -15737,6 +15769,22 @@
         }
       }
     },
+    "调节 Apple Music 背景（复刻）": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust Apple Music Background (Replica)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调节 Apple Music 背景（复刻）"
+          }
+        }
+      }
+    },
     "账号与音乐来源": {
       "localizations": {
         "en": {
@@ -15766,6 +15814,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "账户与音乐来源，%@"
+          }
+        }
+      }
+    },
+    "跟随音乐律动": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio Reactive"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随音乐律动"
           }
         }
       }

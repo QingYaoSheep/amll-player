@@ -225,7 +225,7 @@ struct ImmersiveArtworkMedia: UIViewRepresentable {
                 reflectionStillView.image = uiImage
             }
 
-            if (backgroundHost?.rootView.mode == .flowing) != (pendingConfiguration.background?.mode == .flowing) {
+            if (backgroundHost?.rootView.mode.isAppleBackdrop == true) != (pendingConfiguration.background?.mode.isAppleBackdrop == true) {
                 appliedLayout = nil
             }
             if let background = pendingConfiguration.background {
@@ -363,7 +363,7 @@ struct ImmersiveArtworkMedia: UIViewRepresentable {
             let effectiveDimming = tuning.layers[ImmersiveArtworkLayer.dimming.rawValue] == nil
                 ? layout.backgroundDimming : tuning[.dimming].opacity
             place(dimmingSurface, layout.dimming ?? bounds)
-            dimmingSurface.isHidden = !tuning[.dimming].enabled || backgroundHost?.rootView.mode == .flowing
+            dimmingSurface.isHidden = !tuning[.dimming].enabled || (backgroundHost?.rootView.mode.isAppleBackdrop == true)
             dimmingSurface.backgroundColor = UIColor.black.withAlphaComponent(CGFloat(effectiveDimming * layout.pageOpacity))
 
             place(videoPlane, layout.video)

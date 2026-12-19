@@ -87,7 +87,16 @@ struct FullscreenLyricsPlayer: View {
                         informationTextBottom: immersiveInformationTextBottom,
                         artworkAdjustment: ImmersiveArtworkComposition.calibratedDefault[.video]) : nil
                 ZStack {
-                    if configuration.backgroundMode == .flowing {
+                    if configuration.backgroundMode == .appleMusicNative {
+                        if layout == nil {
+                            NativeAppleMusicBackground(url: model.playbackSnapshot?.item?.artworkURL,
+                                active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,
+                                settings: configuration.nativeAppleBackdrop, lyrics: configuration.showLyrics,
+                                playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease,
+                                allowsForegroundBlending: configuration.showLyrics)
+                                .allowsHitTesting(false)
+                        }
+                    } else if configuration.backgroundMode == .flowing {
                         if layout == nil {
                             AppleMusicBackground(url: model.playbackSnapshot?.item?.artworkURL,
                                 active: pageVisible && scenePhase == .active && !search && !devices && !quickSettings.suspendsPage,

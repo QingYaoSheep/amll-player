@@ -105,7 +105,7 @@ struct AppleBackgroundSettings: View {
             .frame(maxWidth: 740).frame(maxWidth: .infinity)
         }
         .background(embedded ? Color.clear : Color(uiColor: .systemGroupedBackground))
-        .navigationTitle("Apple Music 背景")
+        .navigationTitle("Apple Music 背景（复刻）")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { visible = true }
         .onDisappear { visible = false }

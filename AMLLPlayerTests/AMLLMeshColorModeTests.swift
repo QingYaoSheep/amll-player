@@ -81,7 +81,7 @@ final class AMLLMeshColorModeTests: XCTestCase {
         preferences.configuration.backgroundBlur = 55
         preferences.configuration.fontSize = 41
         preferences.configuration.hdr = .init(enabled: true)
-        for mode in [LyricsRenderConfiguration.BackgroundMode.meshColorMode2, .mesh, .pixi, .flowing, .solid, .gradient] {
+        for mode in [LyricsRenderConfiguration.BackgroundMode.meshColorMode2, .mesh, .pixi, .appleMusicNative, .flowing, .solid, .gradient] {
             preferences.configuration.backgroundMode = mode
             let restored = LyricsRenderPreferences(defaults: defaults)
             XCTAssertEqual(restored.configuration, preferences.configuration)

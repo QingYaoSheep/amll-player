@@ -520,7 +520,7 @@ struct AMLLLyricsPlayer: View {
                 visible: showsInlineCover && (currentStillFrame != nil || showsInlineVideo),
                 presentsFrame: showsInlineVideo && artworkLoader.hasPresentedFrame,
                 radius: configuration.artworkCornerRadius ?? (tabletCover != nil || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
-                    ? 14 : configuration.showLyrics ? 11 : 12), dimming: configuration.backgroundMode == .flowing ? 0 : (configuration.backgroundDimming ?? 0.16))
+                    ? 14 : configuration.showLyrics ? 11 : 12), dimming: (configuration.backgroundMode?.isAppleBackdrop == true) ? 0 : (configuration.backgroundDimming ?? 0.16))
         var video = canKeepVideo ? immersiveVideo(item) : nil
         if !immersive && !showsInlineVideo { video?.active = false }
         return ImmersiveArtworkMedia(video: video,
@@ -552,14 +552,15 @@ struct AMLLLyricsPlayer: View {
             blur: configuration.backgroundBlur, mode: configuration.backgroundMode ?? .mesh,
             color: configuration.backgroundColor ?? .sourceDefault,
             gradientEnd: configuration.backgroundGradientEnd ?? .sourceDefault,
-            apple: configuration.appleBackdrop, lyricsVisible: configuration.showLyrics,
+            apple: configuration.appleBackdrop, nativeApple: configuration.nativeAppleBackdrop,
+            lyricsVisible: configuration.showLyrics,
             playing: model.playbackSnapshot?.isPlaying == true, netEase: model.selectedMusicService == .netease, dimming: 0,
             meshForegroundBlending: meshForegroundBlending,
             preferredFramesPerSecond: preferredFramesPerSecond)
     }
 
     private func needsMeshForegroundBlending(immersive: Bool) -> Bool {
-        if configuration.backgroundMode == .flowing {
+        if configuration.backgroundMode?.isAppleBackdrop == true {
             return configuration.showLyrics && !immersive && !reduceTransparency
         }
         guard #available(iOS 27.0, *) else { return false }

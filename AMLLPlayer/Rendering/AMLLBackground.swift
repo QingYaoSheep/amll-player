@@ -10,6 +10,7 @@ struct AMLLBackground: View {
     var gradientEnd: LyricsRenderConfiguration.BackgroundColor = .sourceDefault
     var flowing: FlowingBackgroundConfiguration = .init()
     var apple: AppleMusicBackgroundConfiguration = .init()
+    var nativeApple: NativeAppleMusicBackgroundConfiguration = .init()
     var lyricsVisible = true
     var playing = false
     var netEase = false
@@ -53,6 +54,13 @@ struct AMLLBackground: View {
             if mode == .pixi {
                 AMLLPixiBackground(artworkURL: artworkURL, active: active && mode == .pixi, blurEnabled: !suppressBlur,
                                    preferredFramesPerSecond: preferredFramesPerSecond)
+            }
+            if mode == .appleMusicNative {
+                NativeAppleMusicBackground(url: artworkURL, active: active, settings: nativeApple,
+                                           lyrics: lyricsVisible, playing: playing, netEase: netEase,
+                                           suppressBlur: suppressBlur,
+                                           allowsForegroundBlending: meshForegroundBlending,
+                                           preferredFramesPerSecond: preferredFramesPerSecond)
             }
             if mode == .flowing {
                 AppleMusicBackground(url: artworkURL, active: active, settings: effectiveApple,

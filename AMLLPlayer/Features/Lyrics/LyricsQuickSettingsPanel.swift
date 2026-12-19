@@ -355,7 +355,7 @@ struct LyricsQuickSettingsPanel: View {
             LyricsSearchView(coordinator: model.lyrics)
         case .appleBackground:
             AppleBackgroundSettings(model: model, embedded: true)
-                .lyricsQuickSettingsDestination("Apple Music 背景")
+                .lyricsQuickSettingsDestination("Apple Music 背景（复刻）")
         case .aiTranslation:
             AITranslationSettingsView(coordinator: model.lyrics)
         }
@@ -491,7 +491,8 @@ struct LyricsQuickSettingsPanel: View {
                     Text("Mesh 网格").tag(LyricsRenderConfiguration.BackgroundMode.mesh)
                     Text("Mesh网格（取色模式2）").tag(LyricsRenderConfiguration.BackgroundMode.meshColorMode2)
                     Text("Pixi 流动封面").tag(LyricsRenderConfiguration.BackgroundMode.pixi)
-                    Text("Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
+                    Text("原版 Apple Music 背景").tag(LyricsRenderConfiguration.BackgroundMode.appleMusicNative)
+                    Text("Apple Music 背景（复刻）").tag(LyricsRenderConfiguration.BackgroundMode.flowing)
                     Text("纯色").tag(LyricsRenderConfiguration.BackgroundMode.solid)
                     Text("双色渐变").tag(LyricsRenderConfiguration.BackgroundMode.gradient)
                 }
@@ -499,10 +500,42 @@ struct LyricsQuickSettingsPanel: View {
                 .accessibilityIdentifier("quickSettingsBackground")
                 .accessibilityValue(Text(backgroundTitle))
 
-                if configuration.backgroundMode == .flowing {
+                if configuration.backgroundMode == .appleMusicNative {
+                    quickNativeBackground
+                } else if configuration.backgroundMode == .flowing {
                     quickBackground
                 }
             }
+        }
+    }
+
+    private var quickNativeBackground: some View {
+        VStack(spacing: 0) {
+            QuickSettingsDivider(inset: 58)
+            Toggle(isOn: Binding(
+                get: { model.renderPreferences.configuration.nativeAppleBackdrop.audioReactive },
+                set: { next in
+                    if model.renderPreferences.configuration.nativeAppleBackdrop.audioReactive != next {
+                        AppHaptics.shared.play(.selection)
+                    }
+                    model.renderPreferences.configuration.nativeAppleBackdrop.audioReactive = next
+                }
+            )) {
+                HStack(spacing: 14) {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(MusicProductStyle.accent)
+                        .frame(width: 28, height: 28)
+                    Text("跟随音乐律动")
+                        .font(.body)
+                        .foregroundStyle(.white)
+                }
+            }
+            .tint(MusicProductStyle.accent)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(minHeight: 48)
+            .accessibilityIdentifier("quickSettingsNativeAppleAudioReactive")
         }
     }
 
@@ -995,7 +1028,8 @@ struct LyricsQuickSettingsPanel: View {
         case .mesh: String(localized: "Mesh 网格")
         case .meshColorMode2: String(localized: "Mesh网格（取色模式2）")
         case .pixi: String(localized: "Pixi 流动封面")
-        case .flowing: String(localized: "Apple Music 背景")
+        case .appleMusicNative: String(localized: "原版 Apple Music 背景")
+        case .flowing: String(localized: "Apple Music 背景（复刻）")
         case .solid: String(localized: "纯色")
         case .gradient: String(localized: "双色渐变")
         }

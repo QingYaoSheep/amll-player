@@ -89,7 +89,7 @@ struct MusicBrowserView: View {
         }
         .tabViewStyle(.sidebarAdaptable)
     }
-    private func navigation(@ViewBuilder content: () -> some View) -> some View {
+    private func navigation<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
         MusicTabNavigationStack(
             model: model,
             usesTabAccessory: usesTabAccessory,

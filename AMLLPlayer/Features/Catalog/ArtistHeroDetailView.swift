@@ -35,8 +35,79 @@ enum ArtistReleaseDateFormatter {
     }
 }
 
+/// Pure layout and transition geometry for the Apple Music (img3366) artist hero header:
+/// keeps the upper portrait crisp while the lower background rises upward over the lower half
+/// with progressive system variable blur and a solid bottom landing for zero horizontal seam.
+enum ArtistHeroBackdropMetrics {
+    static let upwardBlurRadius: CGFloat = 28
+
+    static func heroHeight(width: CGFloat, isWide: Bool) -> CGFloat {
+        if isWide { return min(480, max(380, width * 0.45)) }
+        return min(560, max(460, width * 1.24))
+    }
+
+    static func transitionZoneHeight(heroHeight: CGFloat) -> CGFloat {
+        max(0, heroHeight * 0.50)
+    }
+
+    static func blurFullStrengthY(transitionHeight: CGFloat) -> CGFloat {
+        max(0, transitionHeight * 0.72)
+    }
+
+    static func blurProfile(width: CGFloat, transitionHeight: CGFloat) -> ImmersiveBackgroundBlurProfile {
+        ImmersiveBackgroundBlurProfile(
+            frame: CGRect(x: 0, y: 0, width: max(0, width), height: max(0, transitionHeight)),
+            fullStrengthY: blurFullStrengthY(transitionHeight: transitionHeight)
+        )
+    }
+
+    struct FadeStop: Sendable, Equatable {
+        let location: Double
+        let opacity: Double
+    }
+
+    /// Upward smooth S-curve fade (`0.0` transparent at mid-portrait -> `1.0` solid page color at 88%–100%).
+    static let upwardColorFadeStops: [FadeStop] = [
+        .init(location: 0.00, opacity: 0.00),
+        .init(location: 0.16, opacity: 0.04),
+        .init(location: 0.32, opacity: 0.16),
+        .init(location: 0.48, opacity: 0.38),
+        .init(location: 0.62, opacity: 0.64),
+        .init(location: 0.74, opacity: 0.86),
+        .init(location: 0.84, opacity: 0.97),
+        .init(location: 0.88, opacity: 1.00),
+        .init(location: 1.00, opacity: 1.00),
+    ]
+}
+
+/// Bridges `ImmersiveBackdropBlurView` (`CAFilter("variableBlur")` with automatic Gaussian fallback)
+/// above the lower half of the artist portrait so the bottom edge melts seamlessly upward into the backdrop.
+private struct ArtistHeroUpwardBlurView: UIViewRepresentable {
+    let width: CGFloat
+    let height: CGFloat
+    let radius: CGFloat
+    let hidden: Bool
+
+    func makeUIView(context _: Context) -> ImmersiveBackdropBlurView {
+        ImmersiveBackdropBlurView()
+    }
+
+    func updateUIView(_ uiView: ImmersiveBackdropBlurView, context _: Context) {
+        let profile = ArtistHeroBackdropMetrics.blurProfile(width: width, transitionHeight: height)
+        uiView.configure(
+            profile: profile,
+            radius: radius,
+            topFeatherLength: 0,
+            opacity: 1.0,
+            clearThroughY: 0,
+            hidden: hidden || width <= 0 || height <= 0
+        )
+    }
+}
+
 /// 1:1 Apple Music (iOS 26/27) style Artist Detail page:
-/// - Full-bleed stretchy portrait softly blurred into a deep sampled ambient canvas
+/// - Full-bleed stretchy portrait with upward system variable blur + extracted lower-bottom color backdrop above its lower edge
+/// - Seamless full-page extracted dominant color gently deepening downward (always immersive rich color + white text)
 /// - Centered display name + 3-button hero bar (`i` info sheet · large white `▶` · `★` favorite/follow)
 /// - Inline frosted Latest Release card with cover, date, title, track count, and `+` library button
 /// - Borderless `热门歌曲 >` (top 5, tapping header opens full list)
@@ -51,10 +122,10 @@ struct ArtistHeroDetailView<Children: View>: View {
     let onFailure: (String) -> Void
     @ViewBuilder let childrenContent: () -> Children
 
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.displayScale) private var scale
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var heroImage: UIImage?
     @State private var loadedHeroURL: URL?
@@ -75,8 +146,7 @@ struct ArtistHeroDetailView<Children: View>: View {
     }
 
     private var baseHeroHeight: CGFloat {
-        if isWide { return min(480, max(380, width * 0.45)) }
-        return min(540, max(430, width * 1.18))
+        ArtistHeroBackdropMetrics.heroHeight(width: width, isWide: isWide)
     }
 
     private var compactHeaderOpacity: Double {
@@ -96,123 +166,196 @@ struct ArtistHeroDetailView<Children: View>: View {
     }
 
     var body: some View {
-        let accentGlow = theme.accentGlow(for: colorScheme)
+        let palette = theme.artistBackdropPalette()
+        let accentGlow = theme.accentGlow(for: .dark)
 
-        ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: theme, height: max(820, baseHeroHeight + 380), intensity: 1.0)
+        // Root `Color.clear` strictly honors top safe area so floating compact header aligns with `<` and `[ Share | ••• ]`,
+        // while the background & ScrollView overlay bleed edge-to-edge under the status bar.
+        Color.clear
+            .background {
+                LinearGradient(
+                    stops: [
+                        .init(color: palette.topBackground, location: 0.0),
+                        .init(color: palette.topBackground, location: 0.45),
+                        .init(color: palette.midBackground, location: 0.72),
+                        .init(color: palette.bottomBackground, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: palette)
+                .ignoresSafeArea()
+            }
+            .overlay {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 0) {
+                        heroHeader(palette: palette, accentGlow: accentGlow)
 
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
-                    heroHeader(accentGlow: accentGlow)
+                        VStack(alignment: .leading, spacing: 28) {
+                            if let latest = detail.latestRelease {
+                                latestReleaseCard(latest, accentGlow: accentGlow)
+                            }
 
-                    VStack(alignment: .leading, spacing: 28) {
-                        if let latest = detail.latestRelease {
-                            latestReleaseCard(latest, accentGlow: accentGlow)
+                            if !detail.highlights.isEmpty {
+                                topSongsSection
+                            }
+
+                            childrenContent()
+
+                            if !detail.featuredCollections.isEmpty {
+                                featuredCollectionsSection
+                                    .musicScrollBlurReveal()
+                            }
+
+                            if !detail.relatedArtists.isEmpty {
+                                relatedArtistsSection
+                                    .musicScrollBlurReveal()
+                            }
                         }
-
-                        if !detail.highlights.isEmpty {
-                            topSongsSection
-                        }
-
-                        childrenContent()
-
-                        if !detail.featuredCollections.isEmpty {
-                            featuredCollectionsSection
-                                .musicScrollBlurReveal()
-                        }
-
-                        if !detail.relatedArtists.isEmpty {
-                            relatedArtistsSection
-                                .musicScrollBlurReveal()
+                        .padding(.horizontal, 20)
+                        .padding(.top, 10)
+                        .padding(.bottom, 48)
+                        .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .background {
+                            LinearGradient(
+                                stops: [
+                                    .init(color: palette.topBackground, location: 0.0),
+                                    .init(color: palette.midBackground, location: 0.36),
+                                    .init(color: palette.bottomBackground, location: 1.0),
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                            .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: palette)
                         }
                     }
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 40)
-                    .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+                }
+                .scrollIndicators(.hidden)
+                .musicHideTopScrollEdge()
+                .contentMargins(.top, 0, for: .scrollContent)
+                .onScrollGeometryChange(for: CGFloat.self) { geometry in
+                    geometry.contentOffset.y + geometry.contentInsets.top
+                } action: { _, next in
+                    scrollY = next
+                }
+                .ignoresSafeArea(edges: .top)
+            }
+            .overlay(alignment: .top) {
+                if compactHeaderOpacity > 0.02 {
+                    floatingCompactHeader(accentGlow: accentGlow)
+                        .opacity(compactHeaderOpacity)
+                        .offset(y: reduceMotion ? 0 : (1.0 - compactHeaderOpacity) * -10)
+                        .allowsHitTesting(compactHeaderOpacity > 0.5)
+                        .padding(.horizontal, detail.item.externalURL != nil ? 112 : 74)
+                        .padding(.top, 8)
                 }
             }
-            .scrollIndicators(.hidden)
-            .musicHideTopScrollEdge()
-            .contentMargins(.top, 0, for: .scrollContent)
-            .onScrollGeometryChange(for: CGFloat.self) { geometry in
-                geometry.contentOffset.y + geometry.contentInsets.top
-            } action: { _, next in
-                scrollY = next
+            .environment(\.colorScheme, .dark)
+            .sheet(isPresented: $showingAboutSheet) {
+                ArtistAboutSheet(detail: detail, heroImage: loadedHeroURL == heroURL ? heroImage : nil, theme: theme)
             }
-            .ignoresSafeArea(edges: .top)
-
-            if compactHeaderOpacity > 0.02 {
-                floatingCompactHeader(accentGlow: accentGlow)
-                    .opacity(compactHeaderOpacity)
-                    .offset(y: reduceMotion ? 0 : (1.0 - compactHeaderOpacity) * -10)
-                    .allowsHitTesting(compactHeaderOpacity > 0.5)
-                    .padding(.horizontal, detail.item.externalURL != nil ? 112 : 74)
-                    .padding(.top, 8)
+            .sheet(isPresented: $showingLogin) {
+                MusicLoginSheet(model: model, service: detail.item.service)
             }
-        }
-        .sheet(isPresented: $showingAboutSheet) {
-            ArtistAboutSheet(detail: detail, heroImage: loadedHeroURL == heroURL ? heroImage : nil, theme: theme)
-        }
-        .sheet(isPresented: $showingLogin) {
-            MusicLoginSheet(model: model, service: detail.item.service)
-        }
-        .task(id: detail.item.id) {
-            isFavorited = detail.item.inFavorites
-            latestAdded = detail.latestRelease?.item.inFavorites == true
-        }
-        .task(id: "\(heroURL?.absoluteString ?? ""):\(Int(width * scale))") {
-            guard let url = heroURL else {
-                heroImage = nil
-                loadedHeroURL = nil
-                return
+            .task(id: detail.item.id) {
+                isFavorited = detail.item.inFavorites
+                latestAdded = detail.latestRelease?.item.inFavorites == true
             }
-            let targetPixels = Int(max(width, baseHeroHeight) * scale)
-            let loaded = await CatalogImageCache.shared.image(url, pixels: min(1400, max(600, targetPixels)))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
-                loadedHeroURL = url
-                heroImage = loaded
+            .task(id: "\(heroURL?.absoluteString ?? ""):\(Int(width * scale))") {
+                guard let url = heroURL else {
+                    heroImage = nil
+                    loadedHeroURL = nil
+                    return
+                }
+                let targetPixels = Int(max(width, baseHeroHeight) * scale)
+                let loaded = await CatalogImageCache.shared.image(url, pixels: min(1400, max(600, targetPixels)))
+                guard !Task.isCancelled else { return }
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) {
+                    loadedHeroURL = url
+                    heroImage = loaded
+                }
             }
-        }
     }
 
-    private func heroHeader(accentGlow: Color) -> some View {
+    private func heroHeader(palette: ArtistBackdropPalette, accentGlow: Color) -> some View {
         let stretch = max(0, -scrollY)
-        let parallax = scrollY > 0 && !reduceMotion ? scrollY * 0.36 : 0
+        let parallax = scrollY > 0 && !reduceMotion ? scrollY * 0.28 : 0
         let totalHeight = baseHeroHeight + stretch
+        let transitionHeight = ArtistHeroBackdropMetrics.transitionZoneHeight(heroHeight: baseHeroHeight)
 
         return ZStack(alignment: .bottom) {
-            // Full-bleed stretchy portrait dissolving seamlessly into the deep sampled canvas.
-            SeamlessArtworkBleed(
-                image: loadedHeroURL == heroURL ? heroImage : nil,
-                placeholderSymbol: "person.fill",
-                theme: theme,
-                bleedColor: .clear,
-                blurStart: 0.52,
-                blurRadius: 30,
-                alignment: .top,
-                dissolvesToClear: true
-            )
-            .frame(width: width, height: totalHeight)
-            .offset(y: -stretch + parallax)
-            .clipped()
+            // Layer 1: Full-bleed crisp artist portrait (stretches upward seamlessly on pull-down, subtle parallax on scroll-up).
+            Group {
+                if let image = (loadedHeroURL == heroURL ? heroImage : nil) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: width, height: totalHeight, alignment: .top)
+                        .offset(y: parallax)
+                        .frame(width: width, height: totalHeight, alignment: .top)
+                        .clipped()
+                } else {
+                    LinearGradient(
+                        colors: [palette.topBackground.opacity(0.72), palette.topBackground],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    .overlay(alignment: .top) {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: 72, weight: .light))
+                            .foregroundStyle(.white.opacity(0.28))
+                            .padding(.top, max(96, baseHeroHeight * 0.28))
+                    }
+                    .frame(width: width, height: totalHeight)
+                }
+            }
 
-            // Dual-clear soft scrim keeping white display text crisp with zero horizontal band.
+            // Layer 1.5: Subtle top status-bar protection scrim for bright/light artist photos.
+            VStack(spacing: 0) {
+                LinearGradient(
+                    stops: [
+                        .init(color: .black.opacity(0.26), location: 0.0),
+                        .init(color: .black.opacity(0.10), location: 0.52),
+                        .init(color: .clear, location: 1.0),
+                    ],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                .frame(height: 118)
+                Spacer(minLength: 0)
+            }
+            .frame(width: width, height: totalHeight)
+            .allowsHitTesting(false)
+
+            // Layer 2: Background progressive variable blur sitting ABOVE the portrait, fading smoothly upward from hero bottom.
+            if !reduceTransparency {
+                ArtistHeroUpwardBlurView(
+                    width: width,
+                    height: transitionHeight,
+                    radius: ArtistHeroBackdropMetrics.upwardBlurRadius,
+                    hidden: false
+                )
+                .frame(width: width, height: transitionHeight)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+
+            // Layer 3: Extracted lower-bottom background color fading smoothly upward over the blurred lower portrait,
+            // landing on 100% solid `palette.topBackground` at the bottom edge for zero horizontal seam.
             LinearGradient(
-                stops: [
-                    .init(color: .clear, location: 0.0),
-                    .init(color: .black.opacity(colorScheme == .dark ? 0.32 : 0.24), location: 0.46),
-                    .init(color: .black.opacity(colorScheme == .dark ? 0.20 : 0.14), location: 0.78),
-                    .init(color: .clear, location: 1.0),
-                ],
+                stops: ArtistHeroBackdropMetrics.upwardColorFadeStops.map {
+                    Gradient.Stop(color: palette.topBackground.opacity($0.opacity), location: $0.location)
+                },
                 startPoint: .top,
                 endPoint: .bottom
             )
-            .frame(height: 240)
+            .frame(width: width, height: transitionHeight)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.55), value: palette)
             .allowsHitTesting(false)
+            .accessibilityHidden(true)
 
-            // Centered artist name + Apple Music 3-button hero bar (`i` / large white `▶` / `★`).
+            // Layer 4: Centered artist name + Apple Music 3-button hero bar (`i` / large white `▶` / `★`).
             VStack(alignment: .center, spacing: 18) {
                 ArtistDisplayNameView(
                     name: detail.item.name,
@@ -220,9 +363,10 @@ struct ArtistHeroDetailView<Children: View>: View {
                     alignment: .center,
                     foreground: .white
                 )
+                .shadow(color: palette.bottomBackground.opacity(0.45), radius: 14, y: 4)
                 .accessibilityIdentifier("catalogDetailTitle")
 
-                heroActions(accentGlow: accentGlow)
+                heroActions(palette: palette, accentGlow: accentGlow)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 18)
@@ -232,7 +376,7 @@ struct ArtistHeroDetailView<Children: View>: View {
         .frame(width: width, height: baseHeroHeight, alignment: .bottom)
     }
 
-    private func heroActions(accentGlow: Color) -> some View {
+    private func heroActions(palette: ArtistBackdropPalette, accentGlow: Color) -> some View {
         let primaryPlayItem = detail.highlights.first(where: { $0.item.canPlay })?.item
         let starred = isFavorited == true
 
@@ -254,7 +398,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                 .accessibilityLabel("关于歌手")
                 .accessibilityIdentifier("artistInfoButton")
 
-                // Center: Large solid white Play button.
+                // Center: Large solid white Play button with extracted deep-toned glyph ink (matching img3366).
                 Button {
                     guard let primaryPlayItem else { return }
                     guard model.isConnected(to: primaryPlayItem.service) else { showingLogin = true; return }
@@ -266,7 +410,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                 } label: {
                     Image(systemName: "play.fill")
                         .font(.system(size: 24, weight: .bold))
-                        .foregroundStyle(Color(red: 0.10, green: 0.12, blue: 0.20))
+                        .foregroundStyle(palette.playGlyphInk)
                         .offset(x: 2)
                         .frame(width: 62, height: 62)
                         .background(.white, in: Circle())
@@ -367,7 +511,7 @@ struct ArtistHeroDetailView<Children: View>: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .musicLiquidGlass(in: Capsule(), interactive: true)
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.30 : 0.10), radius: 12, y: 4)
+        .shadow(color: .black.opacity(0.30), radius: 12, y: 4)
         .frame(maxWidth: 420)
     }
 
@@ -387,9 +531,9 @@ struct ArtistHeroDetailView<Children: View>: View {
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(.white.opacity(colorScheme == .dark ? 0.22 : 0.50), lineWidth: 0.5)
+                        .strokeBorder(.white.opacity(0.22), lineWidth: 0.5)
                 }
-                .shadow(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.14), radius: 12, y: 6)
+                .shadow(color: .black.opacity(0.34), radius: 12, y: 6)
 
             VStack(alignment: .leading, spacing: 4) {
                 if let dateText = ArtistReleaseDateFormatter.display(row.item.releaseDate) {
@@ -453,7 +597,7 @@ struct ArtistHeroDetailView<Children: View>: View {
             }
         }
         .padding(14)
-        .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, tint: colorScheme == .dark ? .white.opacity(0.04) : nil)
+        .musicLiquidGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), interactive: false, tint: .white.opacity(0.06))
     }
 
     private func addLatestRelease(_ item: MusicCatalogItem) {
@@ -565,7 +709,7 @@ struct ArtistHeroDetailView<Children: View>: View {
                                                     lineWidth: 0.75
                                                 )
                                         }
-                                        .shadow(color: .black.opacity(colorScheme == .dark ? 0.34 : 0.12), radius: 12, y: 6)
+                                        .shadow(color: .black.opacity(0.34), radius: 12, y: 6)
                                     Text(row.item.name)
                                         .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
@@ -693,67 +837,71 @@ struct ArtistTopSongsView: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
+        Color.clear
+            .background {
+                MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
+                    .ignoresSafeArea()
+            }
+            .overlay {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(artistName)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text("热门歌曲")
+                                .font(.largeTitle.bold())
+                        }
+                        .padding(.top, 56)
 
-            ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(artistName)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Text("热门歌曲")
-                            .font(.largeTitle.bold())
-                    }
-                    .padding(.top, 56)
-
-                    LazyVStack(spacing: 0) {
-                        ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                            if index > 0 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.09))
-                                    .frame(height: 0.5)
-                                    .padding(.leading, 56)
+                        LazyVStack(spacing: 0) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(Color.primary.opacity(0.09))
+                                        .frame(height: 0.5)
+                                        .padding(.leading, 56)
+                                }
+                                CatalogRowView(
+                                    model: model,
+                                    row: row,
+                                    tapToPlay: true,
+                                    compact: true,
+                                    subtitleStyle: .artistTopSong
+                                )
                             }
-                            CatalogRowView(
-                                model: model,
-                                row: row,
-                                tapToPlay: true,
-                                compact: true,
-                                subtitleStyle: .artistTopSong
-                            )
                         }
                     }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 36)
-                .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
+                .scrollIndicators(.hidden)
+                .musicHideTopScrollEdge()
             }
-            .scrollIndicators(.hidden)
-            .musicHideTopScrollEdge()
-
-            HStack {
-                Button {
-                    AppHaptics.shared.play(.selection)
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+            .overlay(alignment: .top) {
+                HStack {
+                    Button {
+                        AppHaptics.shared.play(.selection)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                    .musicLiquidGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("返回")
+                    Spacer()
                 }
-                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
-                .musicLiquidGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("返回")
-                Spacer()
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-        }
-        .background { MusicInteractivePopEnabler() }
-        .musicBorderlessNavigation()
+            .background { MusicInteractivePopEnabler() }
+            .musicBorderlessNavigation()
     }
 }
 
@@ -768,57 +916,61 @@ struct ArtistAllAlbumsView: View {
 
     var body: some View {
         let state = store.page(query)
-        ZStack(alignment: .top) {
-            MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(artistName)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.secondary)
-                        Text("catalog.albums")
-                            .font(.largeTitle.bold())
-                    }
-                    .padding(.top, 56)
-
-                    MusicCatalogGrid(model: model, rows: state.rows)
-
-                    CatalogPageFooter(state: state) { more, force in
-                        await state.load(query: query, provider: store.provider, more: more, force: force)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.bottom, 36)
-                .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
-                .frame(maxWidth: .infinity)
+        Color.clear
+            .background {
+                MusicAmbientCanvas(theme: .defaultTheme, height: 520, intensity: 0.72)
+                    .ignoresSafeArea()
             }
-            .scrollIndicators(.hidden)
-            .musicHideTopScrollEdge()
+            .overlay {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(artistName)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(.secondary)
+                            Text("catalog.albums")
+                                .font(.largeTitle.bold())
+                        }
+                        .padding(.top, 56)
 
-            HStack {
-                Button {
-                    AppHaptics.shared.play(.selection)
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                        MusicCatalogGrid(model: model, rows: state.rows)
+
+                        CatalogPageFooter(state: state) { more, force in
+                            await state.load(query: query, provider: store.provider, more: more, force: force)
+                        }
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 36)
+                    .frame(maxWidth: MusicCatalogLayout.maximumWidth, alignment: .leading)
+                    .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
-                .musicLiquidGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("返回")
-                Spacer()
+                .scrollIndicators(.hidden)
+                .musicHideTopScrollEdge()
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-        }
-        .background { MusicInteractivePopEnabler() }
-        .musicBorderlessNavigation()
-        .task(id: query) {
-            await state.load(query: query, provider: store.provider)
-        }
+            .overlay(alignment: .top) {
+                HStack {
+                    Button {
+                        AppHaptics.shared.play(.selection)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                    .musicLiquidGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("返回")
+                    Spacer()
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+            }
+            .background { MusicInteractivePopEnabler() }
+            .musicBorderlessNavigation()
+            .task(id: query) {
+                await state.load(query: query, provider: store.provider)
+            }
     }
 }

@@ -30,8 +30,11 @@ private struct CatalogDetailContent: View {
     @State private var heroTheme: MusicArtworkTheme = .defaultTheme
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Group {
+        let isArtistHero = kind == .artist && state.value != nil
+        // Root `Color.clear` strictly honors top safe area so floating chrome never clips into the status bar
+        // even when `ArtistHeroDetailView` bleeds its full-width portrait under the Dynamic Island.
+        Color.clear
+            .overlay {
                 if kind == .artist, let detail = state.value {
                     ArtistHeroDetailView(
                         model: model,
@@ -56,34 +59,35 @@ private struct CatalogDetailContent: View {
                     collectionDetailScrollView
                 }
             }
+            .overlay(alignment: .top) {
+                // Borderless floating Liquid Glass top navigation controls pinned cleanly below the status bar.
+                HStack(spacing: 12) {
+                    Button {
+                        AppHaptics.shared.play(.selection)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "chevron.backward")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
+                    .musicLiquidGlass(in: Circle(), interactive: true)
+                    .accessibilityLabel("返回")
+                    .accessibilityIdentifier("catalogDetailBack")
 
-            // Borderless floating Liquid Glass top navigation controls (zero SwiftUI nav bar).
-            HStack(spacing: 12) {
-                Button {
-                    AppHaptics.shared.play(.selection)
-                    dismiss()
-                } label: {
-                    Image(systemName: "chevron.backward")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.primary)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
+                    Spacer(minLength: 8)
+
+                    if let detail = state.value {
+                        topTrailingControls(for: detail)
+                    }
                 }
-                .buttonStyle(MusicTactilePressStyle(pressedScale: 0.92))
-                .musicLiquidGlass(in: Circle(), interactive: true)
-                .accessibilityLabel("返回")
-                .accessibilityIdentifier("catalogDetailBack")
-
-                Spacer(minLength: 8)
-
-                if let detail = state.value {
-                    topTrailingControls(for: detail)
-                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .environment(\.colorScheme, isArtistHero ? .dark : colorScheme)
             }
-            .padding(.horizontal, 16)
-            .padding(.top, 8)
-        }
-        .background { MusicInteractivePopEnabler() }
+            .background { MusicInteractivePopEnabler() }
         .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { measured in
             if measured > 0 { width = measured }
         }

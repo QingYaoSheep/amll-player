@@ -3,6 +3,26 @@ import SwiftUI
 import UIKit
 import simd
 
+/// Apple Music style immersive dark-rich backdrop palette derived from the lower-bottom
+/// dominant region of an artist portrait. Always stays deeply legible with white foreground chrome.
+struct ArtistBackdropPalette: Sendable, Equatable {
+    typealias RGB = SIMD3<Float>
+
+    let topRGB: RGB
+    let midRGB: RGB
+    let bottomRGB: RGB
+    let playGlyphInkRGB: RGB
+
+    var topBackground: Color { Self.color(topRGB) }
+    var midBackground: Color { Self.color(midRGB) }
+    var bottomBackground: Color { Self.color(bottomRGB) }
+    var playGlyphInk: Color { Self.color(playGlyphInkRGB) }
+
+    private static func color(_ rgb: RGB) -> Color {
+        Color(red: Double(rgb.x), green: Double(rgb.y), blue: Double(rgb.z))
+    }
+}
+
 /// Extracted OkLab + edge-color theme for seamless artwork-to-background fusion.
 /// All values are immutable `Sendable` SIMD vectors so rendering modifiers stay Swift 6 safe.
 struct MusicArtworkTheme: Sendable, Equatable {
@@ -14,6 +34,7 @@ struct MusicArtworkTheme: Sendable, Equatable {
     let shadow: RGB
     let bottomEdge: RGB
     let topEdge: RGB
+    let artistBottomDominant: RGB
 
     static let defaultTheme = MusicArtworkTheme(
         primary: RGB(0.76, 0.16, 0.28),
@@ -21,11 +42,12 @@ struct MusicArtworkTheme: Sendable, Equatable {
         accent: RGB(0.95, 0.34, 0.44),
         shadow: RGB(0.10, 0.05, 0.11),
         bottomEdge: RGB(0.26, 0.09, 0.18),
-        topEdge: RGB(0.55, 0.14, 0.30)
+        topEdge: RGB(0.55, 0.14, 0.30),
+        artistBottomDominant: RGB(0.30, 0.08, 0.14)
     )
 
     static func extract(from image: CGImage) -> MusicArtworkTheme {
-        let size = 48
+        let size = 64
         let bytesPerRow = size * 4
         var bytes = [UInt8](repeating: 0, count: bytesPerRow * size)
         let drawn: Bool = bytes.withUnsafeMutableBytes { buffer in
@@ -46,8 +68,9 @@ struct MusicArtworkTheme: Sendable, Equatable {
         guard drawn else { return .defaultTheme }
 
         let palette = ArtworkPalette(rgba: bytes)
-        let bottomEdge = averageEdgeColor(bytes: bytes, width: size, rows: 39 ..< size) ?? palette.shadow
-        let topEdge = averageEdgeColor(bytes: bytes, width: size, rows: 0 ..< 7) ?? palette.primary
+        let bottomEdge = averageEdgeColor(bytes: bytes, width: size, rows: 52 ..< size) ?? palette.shadow
+        let topEdge = averageEdgeColor(bytes: bytes, width: size, rows: 0 ..< 9) ?? palette.primary
+        let artistBottomDominant = extractLowerBottomDominant(bytes: bytes, width: size, height: size) ?? bottomEdge
 
         return MusicArtworkTheme(
             primary: clamped(palette.primary),
@@ -55,7 +78,37 @@ struct MusicArtworkTheme: Sendable, Equatable {
             accent: clamped(palette.accent),
             shadow: clamped(palette.shadow),
             bottomEdge: clamped(bottomEdge),
-            topEdge: clamped(topEdge)
+            topEdge: clamped(topEdge),
+            artistBottomDominant: clamped(artistBottomDominant)
+        )
+    }
+
+    /// Calibrated Apple Music style artist page backdrop colors derived from the lower-bottom
+    /// dominant color (`artistBottomDominant`) in perceptual OkLab space so hue stays faithful
+    /// while luminance guarantees crisp white typography in both Light and Dark system appearances.
+    func artistBackdropPalette() -> ArtistBackdropPalette {
+        let lab = Self.rgbToOkLab(artistBottomDominant)
+        let chroma = sqrt(lab.y * lab.y + lab.z * lab.z)
+        let isChromatic = chroma >= 0.02
+
+        let minL: Float = isChromatic ? 0.22 : 0.16
+        let maxL: Float = isChromatic ? 0.34 : 0.28
+        let topL = min(maxL, max(minL, lab.x))
+        let chromaBoost: Float = isChromatic ? 1.14 : 1.0
+
+        let topA = lab.y * chromaBoost
+        let topB = lab.z * chromaBoost
+
+        let topRGB = Self.okLabToSrgbInGamut(RGB(topL, topA, topB))
+        let midRGB = Self.okLabToSrgbInGamut(RGB(max(0.12, topL * 0.84), topA * 0.94, topB * 0.94))
+        let bottomRGB = Self.okLabToSrgbInGamut(RGB(max(0.08, topL * 0.64), topA * 0.84, topB * 0.84))
+        let playInkRGB = Self.okLabToSrgbInGamut(RGB(max(0.06, topL * 0.52), topA * 0.82, topB * 0.82))
+
+        return ArtistBackdropPalette(
+            topRGB: topRGB,
+            midRGB: midRGB,
+            bottomRGB: bottomRGB,
+            playGlyphInkRGB: playInkRGB
         )
     }
 
@@ -141,6 +194,208 @@ struct MusicArtworkTheme: Sendable, Equatable {
         }
         guard totalWeight > 0 else { return nil }
         return sum / totalWeight
+    }
+
+    /// OkLab k-means++ dominant color extraction over the lower half near the bottom edge (`52%–100%`).
+    /// Strongly weights pixels near the bottom junction and the visible center crop so white clothing,
+    /// skin highlights, or dark boots do not wash the backdrop out into muddy gray-brown.
+    private static func extractLowerBottomDominant(bytes: [UInt8], width: Int, height: Int) -> RGB? {
+        guard width > 0, height > 2 else { return nil }
+        let startRow = max(0, Int((Float(height) * 0.52).rounded(.down)))
+        let span = max(1, height - 1 - startRow)
+
+        struct Cluster {
+            var weight: Float = 0
+            var rgb: RGB = .zero
+            var lab: RGB = .zero
+
+            mutating func append(_ sample: Cluster) {
+                weight += sample.weight
+                rgb += sample.rgb * sample.weight
+                lab += sample.lab * sample.weight
+            }
+
+            mutating func finish() {
+                guard weight > 0 else { return }
+                rgb /= weight
+                lab /= weight
+            }
+
+            var chroma: Float { sqrt(lab.y * lab.y + lab.z * lab.z) }
+        }
+
+        var bins = [Cluster](repeating: Cluster(), count: 4096)
+        for row in startRow ..< height {
+            let vNorm = Float(row - startRow) / Float(span)
+            let verticalWeight = 0.35 + 0.65 * powf(vNorm, 1.4)
+            for col in 0 ..< width {
+                let offset = (row * width + col) * 4
+                let a = Float(bytes[offset + 3]) / 255.0
+                guard a > 0.05 else { continue }
+                let hNorm = (Float(col) + 0.5) / Float(width)
+                let horizontalWeight: Float = (hNorm >= 0.12 && hNorm <= 0.88) ? 1.0 : 0.68
+                let weight = a * verticalWeight * horizontalWeight
+
+                let r = min(1, Float(bytes[offset]) / 255.0 / a)
+                let g = min(1, Float(bytes[offset + 1]) / 255.0 / a)
+                let b = min(1, Float(bytes[offset + 2]) / 255.0 / a)
+
+                let rBin = min(15, Int(r * 15.99))
+                let gBin = min(15, Int(g * 15.99))
+                let bBin = min(15, Int(b * 15.99))
+                let idx = (rBin << 8) | (gBin << 4) | bBin
+                bins[idx].rgb += RGB(r, g, b) * weight
+                bins[idx].weight += weight
+            }
+        }
+
+        var samples: [Cluster] = []
+        samples.reserveCapacity(128)
+        var chromaticWeight: Float = 0
+        var totalSampleWeight: Float = 0
+        for bin in bins where bin.weight > 0 {
+            var c = bin
+            c.rgb /= c.weight
+            c.lab = rgbToOkLab(c.rgb)
+            totalSampleWeight += c.weight
+            if c.chroma >= 0.035 && c.lab.x >= 0.08 && c.lab.x <= 0.88 {
+                chromaticWeight += c.weight
+            }
+            samples.append(c)
+        }
+        guard !samples.isEmpty else { return nil }
+
+        let hasMeaningfulChroma = totalSampleWeight > 0 && (chromaticWeight / totalSampleWeight) >= 0.08
+        if hasMeaningfulChroma {
+            for i in samples.indices {
+                let c = samples[i]
+                if c.lab.x > 0.84 && c.chroma < 0.055 {
+                    samples[i].weight *= 0.14
+                } else if c.lab.x < 0.07 && c.chroma < 0.03 {
+                    samples[i].weight *= 0.22
+                }
+            }
+        }
+
+        guard let first = samples.max(by: { $0.weight < $1.weight }) else { return nil }
+        var centers = [first]
+        while centers.count < 5 {
+            var bestScore: Float = 0
+            var nextSeed = first
+            for sample in samples {
+                var minDist = Float.greatestFiniteMagnitude
+                for seed in centers {
+                    minDist = min(minDist, simd_distance_squared(sample.lab, seed.lab))
+                }
+                let score = minDist * sqrt(sample.weight)
+                if score > bestScore {
+                    bestScore = score
+                    nextSeed = sample
+                }
+            }
+            guard bestScore > 0.0001 else { break }
+            centers.append(nextSeed)
+        }
+
+        for _ in 0 ..< 6 {
+            var sums = [Cluster](repeating: Cluster(), count: centers.count)
+            for sample in samples {
+                var bestIndex = 0
+                var bestDist = Float.greatestFiniteMagnitude
+                for j in centers.indices {
+                    let dist = simd_distance_squared(sample.lab, centers[j].lab)
+                    if dist < bestDist {
+                        bestDist = dist
+                        bestIndex = j
+                    }
+                }
+                sums[bestIndex].append(sample)
+            }
+            for j in sums.indices where sums[j].weight > 0 {
+                sums[j].finish()
+                centers[j] = sums[j]
+            }
+        }
+
+        let winner = centers.max { lhs, rhs in
+            func rank(_ c: Cluster) -> Float {
+                guard c.weight > 0 else { return -1 }
+                if !hasMeaningfulChroma {
+                    return c.weight
+                }
+                let chromaFactor = 0.18 + min(c.chroma, 0.24) * 3.2
+                let highlightPenalty = max(0.20, 1.0 - max(0, c.lab.x - 0.80) * 1.8)
+                let blackPenalty: Float = (c.lab.x < 0.08 && c.chroma < 0.03) ? 0.35 : 1.0
+                return powf(c.weight, 0.72) * chromaFactor * highlightPenalty * blackPenalty
+            }
+            return rank(lhs) < rank(rhs)
+        }
+        return winner?.rgb
+    }
+
+    private static func srgbToLinear(_ c: Float) -> Float {
+        let clamped = max(0, min(1, c))
+        return clamped <= 0.04045 ? clamped / 12.92 : powf((clamped + 0.055) / 1.055, 2.4)
+    }
+
+    private static func linearToSrgb(_ c: Float) -> Float {
+        let clamped = max(0, min(1, c))
+        return clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * powf(clamped, 1.0 / 2.4) - 0.055
+    }
+
+    private static func rgbToOkLab(_ rgb: RGB) -> RGB {
+        let r = srgbToLinear(rgb.x)
+        let g = srgbToLinear(rgb.y)
+        let b = srgbToLinear(rgb.z)
+        let l = cbrtf(max(0, 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b))
+        let m = cbrtf(max(0, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b))
+        let s = cbrtf(max(0, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b))
+        return RGB(
+            0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+            1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+            0.0259040371 * l + 0.7827717740 * m - 0.8086757660 * s
+        )
+    }
+
+    private static func okLabToLinearRGB(_ lab: RGB) -> RGB {
+        let l_ = lab.x + 0.3963377774 * lab.y + 0.2158037573 * lab.z
+        let m_ = lab.x - 0.1055613458 * lab.y - 0.0638541728 * lab.z
+        let s_ = lab.x - 0.0894841775 * lab.y - 1.2914855480 * lab.z
+        let l = l_ * l_ * l_
+        let m = m_ * m_ * m_
+        let s = s_ * s_ * s_
+        return RGB(
+            4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+            -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+            -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s
+        )
+    }
+
+    private static func okLabToSrgbInGamut(_ lab: RGB) -> RGB {
+        let clampedL = max(0, min(1, lab.x))
+        let direct = okLabToLinearRGB(RGB(clampedL, lab.y, lab.z))
+        if direct.x >= 0, direct.x <= 1,
+           direct.y >= 0, direct.y <= 1,
+           direct.z >= 0, direct.z <= 1
+        {
+            return RGB(linearToSrgb(direct.x), linearToSrgb(direct.y), linearToSrgb(direct.z))
+        }
+        var lo: Float = 0
+        var hi: Float = 1
+        for _ in 0 ..< 10 {
+            let mid = (lo + hi) * 0.5
+            let candidate = okLabToLinearRGB(RGB(clampedL, lab.y * mid, lab.z * mid))
+            if candidate.x >= 0, candidate.x <= 1,
+               candidate.y >= 0, candidate.y <= 1,
+               candidate.z >= 0, candidate.z <= 1
+            {
+                lo = mid
+            } else {
+                hi = mid
+            }
+        }
+        let inGamut = okLabToLinearRGB(RGB(clampedL, lab.y * lo, lab.z * lo))
+        return RGB(linearToSrgb(inGamut.x), linearToSrgb(inGamut.y), linearToSrgb(inGamut.z))
     }
 
     private static func clamped(_ rgb: RGB) -> RGB {

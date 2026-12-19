@@ -33,6 +33,93 @@ final class MusicRedesignEngineTests: XCTestCase {
         XCTAssertEqual(lightMesh[7], lightMesh[8])
     }
 
+    func testArtistBottomDominantExtractsCrimsonAndNavyDespiteWhiteClothing() throws {
+        let size = CGSize(width: 120, height: 120)
+
+        // img3366-like composition: dark crimson lower backdrop + bright white dresses + dark boots at bottom.
+        let crimsonImage = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.42, green: 0.03, blue: 0.05, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            // Center white clothing highlight band in lower half
+            UIColor(red: 0.96, green: 0.95, blue: 0.95, alpha: 1).setFill()
+            context.fill(CGRect(x: 44, y: 40, width: 32, height: 48))
+            // Small dark boots near bottom
+            UIColor(red: 0.03, green: 0.03, blue: 0.03, alpha: 1).setFill()
+            context.fill(CGRect(x: 48, y: 96, width: 24, height: 24))
+        }
+        let crimsonTheme = MusicArtworkTheme.extract(from: try XCTUnwrap(crimsonImage.cgImage))
+        XCTAssertGreaterThan(crimsonTheme.artistBottomDominant.x, crimsonTheme.artistBottomDominant.y * 2.5)
+        XCTAssertGreaterThan(crimsonTheme.artistBottomDominant.x, crimsonTheme.artistBottomDominant.z * 2.0)
+
+        let crimsonPalette = crimsonTheme.artistBackdropPalette()
+        XCTAssertGreaterThan(crimsonPalette.topRGB.x, crimsonPalette.topRGB.y * 2.5)
+        XCTAssertGreaterThan(MusicArtworkTheme.luminance(crimsonPalette.topRGB), MusicArtworkTheme.luminance(crimsonPalette.bottomRGB))
+        XCTAssertLessThan(MusicArtworkTheme.luminance(crimsonPalette.topRGB), 0.22)
+
+        // Laufey-like composition: deep midnight navy curtain + silver-white dress in center.
+        let navyImage = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.07, green: 0.09, blue: 0.28, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            UIColor(red: 0.92, green: 0.93, blue: 0.96, alpha: 1).setFill()
+            context.fill(CGRect(x: 46, y: 24, width: 28, height: 74))
+        }
+        let navyTheme = MusicArtworkTheme.extract(from: try XCTUnwrap(navyImage.cgImage))
+        XCTAssertGreaterThan(navyTheme.artistBottomDominant.z, navyTheme.artistBottomDominant.x * 1.8)
+        let navyPalette = navyTheme.artistBackdropPalette()
+        XCTAssertGreaterThan(navyPalette.topRGB.z, navyPalette.topRGB.x * 1.8)
+        XCTAssertGreaterThan(MusicArtworkTheme.luminance(navyPalette.topRGB), MusicArtworkTheme.luminance(navyPalette.bottomRGB))
+    }
+
+    func testArtistBackdropPaletteHandlesBrightPastelAndMonochromePortraits() throws {
+        let size = CGSize(width: 96, height: 96)
+
+        // Bright warm pink/beige portrait: must preserve warm hue while adapting dark enough for white titles.
+        let pastelImage = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(red: 0.94, green: 0.72, blue: 0.76, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let pastelPalette = MusicArtworkTheme.extract(from: try XCTUnwrap(pastelImage.cgImage)).artistBackdropPalette()
+        XCTAssertGreaterThan(pastelPalette.topRGB.x, pastelPalette.topRGB.y)
+        XCTAssertLessThan(MusicArtworkTheme.luminance(pastelPalette.topRGB), 0.24)
+        XCTAssertGreaterThan(MusicArtworkTheme.luminance(pastelPalette.topRGB), 0.02)
+
+        // Monochrome grayscale portrait: stays neutral charcoal with no NaN or bogus color cast.
+        let monoImage = UIGraphicsImageRenderer(size: size).image { context in
+            UIColor(white: 0.28, alpha: 1).setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+        }
+        let monoPalette = MusicArtworkTheme.extract(from: try XCTUnwrap(monoImage.cgImage)).artistBackdropPalette()
+        XCTAssertTrue(monoPalette.topRGB.x.isFinite && monoPalette.topRGB.y.isFinite && monoPalette.topRGB.z.isFinite)
+        XCTAssertEqual(monoPalette.topRGB.x, monoPalette.topRGB.y, accuracy: 0.03)
+        XCTAssertEqual(monoPalette.topRGB.y, monoPalette.topRGB.z, accuracy: 0.03)
+        XCTAssertGreaterThan(MusicArtworkTheme.luminance(monoPalette.topRGB), MusicArtworkTheme.luminance(monoPalette.bottomRGB))
+    }
+
+    func testArtistHeroBackdropMetricsEnsuresSeamlessBottomFusion() {
+        let stops = ArtistHeroBackdropMetrics.upwardColorFadeStops
+        XCTAssertGreaterThanOrEqual(stops.count, 5)
+        XCTAssertEqual(stops.first?.location ?? -1, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(stops.first?.opacity ?? -1, 0.0, accuracy: 0.0001)
+        XCTAssertEqual(stops.last?.location ?? -1, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(stops.last?.opacity ?? -1, 1.0, accuracy: 0.0001)
+        // Must reach 1.0 before the bottom edge and stay solid 1.0 to eliminate any horizontal seam.
+        let penultimate = stops[stops.count - 2]
+        XCTAssertLessThan(penultimate.location, 0.95)
+        XCTAssertEqual(penultimate.opacity, 1.0, accuracy: 0.0001)
+
+        for index in 1 ..< stops.count {
+            XCTAssertGreaterThan(stops[index].location, stops[index - 1].location)
+            XCTAssertGreaterThanOrEqual(stops[index].opacity, stops[index - 1].opacity)
+        }
+
+        let heroH = ArtistHeroBackdropMetrics.heroHeight(width: 393, isWide: false)
+        let zoneH = ArtistHeroBackdropMetrics.transitionZoneHeight(heroHeight: heroH)
+        let profile = ArtistHeroBackdropMetrics.blurProfile(width: 393, transitionHeight: zoneH)
+        XCTAssertGreaterThan(zoneH, 180)
+        XCTAssertEqual(profile.strength(at: 0), 0, accuracy: 0.001)
+        XCTAssertEqual(profile.strength(at: zoneH), 1, accuracy: 0.001)
+    }
+
     func testArtistDisplayTypographySelectsExpandedForLatinAndBalancedForCJK() {
         let latin = ArtistDisplayTypography.spec(for: "Laufey", baseSize: 44)
         XCTAssertTrue(latin.usesExpandedWidth)

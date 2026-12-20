@@ -132,7 +132,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
     @ViewBuilder private var transport: some View {
         if usesNativePadMetrics {
             let playSide = max(44, layout.play.width)
-            let glyph = typeSize.isAccessibilitySize ? 32 : 26
+            let glyph: CGFloat = typeSize.isAccessibilitySize ? 32 : 26
             let fitsOuter = model.selectedMusicService != .spotify
                 && layout.shuffle != nil && layout.repeatButton != nil
                 && layout.progress.width >= (layout.repeatButton!.maxX - layout.shuffle!.minX)

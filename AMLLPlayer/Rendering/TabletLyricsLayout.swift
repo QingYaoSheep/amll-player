@@ -48,7 +48,7 @@ struct TabletLyricsLayout: Equatable {
         pageKind = kind
 
         let footer = max(0, h - bottomInset - actionHeight - 4)
-        let metadataHeight = max(46, accessibilitySize ? 64 : 50)
+        let metadataHeight: CGFloat = max(46, accessibilitySize ? 64 : 50)
         let usableTop = max(0, topInset)
 
         switch kind {
@@ -106,21 +106,21 @@ struct TabletLyricsLayout: Equatable {
             floatingActionsTrailing = max(4, (rightMargin - 44) / 2)
             floatingActionsTop = dual ? output.lyrics.minY + 4 : output.lyrics.minY + 12
 
-            let fadeTop = dual ? max(0, 42 * d) : 0
-            let fadeTopWidth = dual ? 48 * d : 80
-            let fadeBottom = dual ? max(1, output.lyrics.height - 68 * d) : output.lyrics.height
-            let fadeBottomWidth = dual ? 96 * d : 120
+            let fadeTop: CGFloat = dual ? max(0, 42 * d) : 0
+            let fadeTopWidth: CGFloat = dual ? 48 * d : 80
+            let fadeBottom: CGFloat = dual ? max(1, output.lyrics.height - 68 * d) : output.lyrics.height
+            let fadeBottomWidth: CGFloat = dual ? 96 * d : 120
             let height = max(1, output.lyrics.height)
             let clampedBottom = min(height, max(1, fadeBottom))
             let clampedTop = min(clampedBottom * 0.25, fadeTop)
             let full = max(clampedTop, clampedBottom - min(clampedBottom * 0.4, fadeBottomWidth))
             let localMidY: Double? = dual ? Double(output.artwork.midY - output.lyrics.minY) : nil
             let anchorRatio: Double = dual
-                ? min(0.85, max(0.15, max(0, output.artwork.midY - output.lyrics.minY) / height))
+                ? min(0.85, max(0.15, Double(max(0, output.artwork.midY - output.lyrics.minY) / height)))
                 : 0.20
             let margin: Double = dual ? 8.0 : Double(max(78, max(safeLeft, safeRight)))
             typography = TabletLyricTypography(
-                density: max(0.75, d),
+                density: Double(max(0.75, d)),
                 mini: false,
                 anchor: anchorRatio,
                 centersFocus: dual,
@@ -145,8 +145,9 @@ struct TabletLyricsLayout: Equatable {
             let progressHeight = max(30, 20 * s)
             let seekY = min(h / 2 - progressHeight / 2 + 34 * s, max(usableTop, footer - 104))
             progress = CGRect(x: left, y: seekY, width: width, height: progressHeight)
-            metadata = CGRect(x: left, y: max(usableTop, min(h / 2 - 10 * d - 60 * s, seekY - metadataHeight - 8)),
-                              width: width, height: metadataHeight)
+            let metadataCeiling: CGFloat = h / 2 - 10 * d - 60 * s
+            let metadataY: CGFloat = max(usableTop, min(metadataCeiling, seekY - metadataHeight - 8))
+            metadata = CGRect(x: left, y: metadataY, width: width, height: metadataHeight)
             titleStack = metadata
             metadataButtons = []
             transportWidth = width
@@ -180,10 +181,10 @@ struct TabletLyricsLayout: Equatable {
             let aligns = kind.alignsToArtwork(container: CGSize(width: w, height: h))
             let localMidY: Double? = aligns ? Double(cover.midY - lyrics.minY) : nil
             let anchorRatio: Double = aligns
-                ? min(0.85, max(0.15, (cover.midY - lyrics.minY) / height))
+                ? min(0.85, max(0.15, Double((cover.midY - lyrics.minY) / height)))
                 : 0.20
             typography = TabletLyricTypography(
-                density: d,
+                density: Double(d),
                 mini: true,
                 anchor: anchorRatio,
                 centersFocus: aligns,
@@ -203,7 +204,9 @@ struct TabletLyricsLayout: Equatable {
             let smallSide = min(max(0.1 * w, 72), w * 0.4)
             let controlsTop = max(0, min(h * 0.7, footer - 125))
             let collapsedTop = max(usableTop, h * 0.15)
-            let largeSide = max(1, min(w * 0.8, h * 0.5 - margin * d, max(1, controlsTop - collapsedTop - metadataHeight - 16)))
+            let remainingCoverHeight: CGFloat = max(1, controlsTop - collapsedTop - metadataHeight - 16)
+            let halfHeightLimit: CGFloat = h * 0.5 - margin * d
+            let largeSide: CGFloat = max(1, min(w * 0.8, min(halfHeightLimit, remainingCoverHeight)))
             let side = showsLyrics ? smallSide : largeSide
             let headerTop = max(usableTop + 16, grabber.maxY + 24)
             cover = CGRect(x: showsLyrics ? margin : (w - side) / 2,
@@ -242,7 +245,7 @@ struct TabletLyricsLayout: Equatable {
             let height = max(1, lyrics.height)
             let full = max(0, height - min(height * 0.4, 150))
             typography = TabletLyricTypography(
-                density: d,
+                density: Double(d),
                 mini: false,
                 anchor: 0.12,
                 centersFocus: false,
@@ -250,7 +253,7 @@ struct TabletLyricsLayout: Equatable {
                 pageKind: kind,
                 localArtworkMidY: nil,
                 horizontalMargin: nil,
-                nativePrimarySize: max(28, 48 * d)
+                nativePrimarySize: Double(max(28, 48 * d))
             )
         }
     }

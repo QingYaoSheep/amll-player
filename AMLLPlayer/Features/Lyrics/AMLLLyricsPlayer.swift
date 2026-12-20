@@ -11,6 +11,8 @@ struct AMLLLyricsPlayer: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.layoutDirection) private var layoutDirection
     @State private var immersiveInformationHeight: CGFloat = 64
     @State private var immersiveInformationTextBottom: CGFloat?
     @State private var stillArtwork = ImmersiveStillArtwork()
@@ -44,18 +46,33 @@ struct AMLLLyricsPlayer: View {
     var body: some View {
         GeometryReader { safeArea in
             playerPage(roomSafeTop: max(safeArea.safeAreaInsets.top, safeArea.frame(in: .global).minY),
-                       tabletSafeBottom: safeArea.safeAreaInsets.bottom)
+                       tabletSafeBottom: safeArea.safeAreaInsets.bottom,
+                       tabletSafeLeft: safeArea.safeAreaInsets.leading,
+                       tabletSafeRight: safeArea.safeAreaInsets.trailing)
         }
     }
 
-    private func playerPage(roomSafeTop: CGFloat, tabletSafeBottom: CGFloat) -> some View {
+    private func playerPage(roomSafeTop: CGFloat, tabletSafeBottom: CGFloat,
+                            tabletSafeLeft: CGFloat, tabletSafeRight: CGFloat) -> some View {
         GeometryReader { geometry in
             let room = model.selectedMusicService == .netease ? model.netEasePlayback.listeningRoom : nil
             let metrics = pageMetrics(size: geometry.size, roomIsActive: room != nil, roomSafeTop: roomSafeTop)
-            let tabletTopInset = max(roomSafeTop, metrics.handleTop + 24)
-            let tabletLayout = usesTabletLyricsLayout ? TabletLyricsLayout(size: geometry.size,
-                showsLyrics: configuration.showLyrics, showsControls: configuration.showControls,
-                topInset: tabletTopInset, bottomInset: tabletSafeBottom) : nil
+            let roomEdgeStartY = room != nil
+                ? roomSafeTop + NetEaseRoomCapsule.minimumHeight + NetEaseRoomCapsule.safeAreaSpacing * 2
+                : 0
+            let tabletLayout = usesTabletLyricsLayout ? TabletLyricsLayout(
+                size: geometry.size,
+                showsLyrics: configuration.showLyrics,
+                showsControls: configuration.showControls,
+                topInset: roomSafeTop,
+                bottomInset: tabletSafeBottom,
+                safeLeft: tabletSafeLeft,
+                safeRight: tabletSafeRight,
+                edgeStartY: roomEdgeStartY,
+                accessibilitySize: dynamicTypeSize.isAccessibilitySize,
+                metadataButtonCount: model.selectedMusicService == .spotify ? 1 : 2,
+                rtl: layoutDirection == .rightToLeft
+            ) : nil
             let drag = dismissalTransform(height: geometry.size.height)
             let lyricLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom)
             let canvasLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom, retainingHidden: true)
@@ -72,7 +89,7 @@ struct AMLLLyricsPlayer: View {
                 Group {
                     if let snapshot = model.playbackSnapshot, let item = snapshot.item {
                         player(snapshot: snapshot, item: item, metrics: metrics, size: geometry.size, lyricLayout: canvasLayout,
-                               tabletLayout: tabletLayout, tabletTopInset: tabletTopInset, bottomInset: tabletSafeBottom)
+                               tabletLayout: tabletLayout, tabletTopInset: roomSafeTop, bottomInset: tabletSafeBottom)
                     } else {
                         ContentUnavailableView("player.noPlayback", systemImage: "music.note",
                                                description: Text("player.noPlaybackSubtitle"))
@@ -100,7 +117,7 @@ struct AMLLLyricsPlayer: View {
             .scaleEffect(drag.scale)
             .offset(y: drag.offset)
             .opacity(immersive ? 1 : drag.opacity)
-            .overlay(alignment: .top) { dismissalHandle(metrics: metrics, room: room) }
+            .overlay(alignment: .top) { dismissalHandle(metrics: metrics, tabletLayout: tabletLayout, room: room) }
             .overlay(alignment: .top) {
                 if configuration.showLyrics {
                     AITranslationStatusPill(state: model.lyrics.aiTranslationState)
@@ -712,8 +729,9 @@ struct AMLLLyricsPlayer: View {
         }
     }
 
-    private func dismissalHandle(metrics: AppleMusicLyricsLayoutMetrics, room: NetEaseListeningRoom?) -> some View {
-        Group {
+    private func dismissalHandle(metrics: AppleMusicLyricsLayoutMetrics, tabletLayout: TabletLyricsLayout?, room: NetEaseListeningRoom?) -> some View {
+        let handleTopPadding = tabletLayout.map { max(0, $0.grabber.midY - 22) } ?? (metrics.handleTop - 20)
+        return Group {
             if let room {
                 NetEaseRoomCapsule(room: room, activity: model.netEasePlayback.roomActivity,
                                    focusRevision: quickSettings.roomFocusRevision,
@@ -724,7 +742,8 @@ struct AMLLLyricsPlayer: View {
                 Button { dismiss() } label: {
                     Capsule()
                         .fill(.white.opacity(0.48))
-                        .frame(width: metrics.handleSize.width, height: metrics.handleSize.height)
+                        .frame(width: tabletLayout?.grabber.width ?? metrics.handleSize.width,
+                               height: tabletLayout?.grabber.height ?? metrics.handleSize.height)
                         .frame(maxWidth: .infinity).frame(height: 44)
                 }
                 .buttonStyle(.plain)
@@ -733,7 +752,7 @@ struct AMLLLyricsPlayer: View {
             }
         }
         .foregroundStyle(.white)
-        .padding(.top, metrics.handleTop - 20)
+        .padding(.top, handleTopPadding)
         .contentShape(Rectangle())
         .simultaneousGesture(dismissGesture, including: usesSystemZoom ? .none : .all)
     }

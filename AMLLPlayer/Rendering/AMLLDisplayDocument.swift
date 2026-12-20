@@ -11,6 +11,8 @@ struct AMLLDisplayDocument: Sendable {
 
     let source: [LyricLine]
     let blossomGrouping: Bool
+    let credits: LyricsCreditContent?
+    let creditsGroupIndex: Int?
     let voices: [[Int]]
     let lines: [LyricLine]
     /// Source singing boundaries, before the display optimizer advances lines.
@@ -25,20 +27,21 @@ struct AMLLDisplayDocument: Sendable {
     let timings: [AMLLGroupTiming]
     let singingTimings: [AMLLGroupTiming]
 
-    init(lines source: [LyricLine], blossom: Bool = false) {
+    init(lines source: [LyricLine], blossom: Bool = false, credits: LyricsCreditContent? = nil) {
         self.source = source
         blossomGrouping = blossom
+        self.credits = credits
         let sourceStarts = source.map { line in
             line.precision == .word ? (line.words.first?.start ?? line.start) : line.start
         }
         let sourceEnds = source.map { line in
             line.precision == .word ? (line.words.last?.end ?? line.end) : line.end
         }
-        actualLineStarts = sourceStarts
-        actualLineEnds = sourceEnds
-        sourceLineStarts = source.map(\.start)
-        sourceLineEnds = source.map(\.end)
-        sourceBackgroundFlags = source.map(\.isBackground)
+        var actualStarts = sourceStarts
+        var actualEnds = sourceEnds
+        var rawStarts = source.map(\.start)
+        var rawEnds = source.map(\.end)
+        var backgroundFlags = source.map(\.isBackground)
         var lines = source
         for index in lines.indices {
             // Keep the display copy lossless. TTML's `xml:space="preserve"`
@@ -125,7 +128,7 @@ struct AMLLDisplayDocument: Sendable {
             }
         }
         var children = groups.map { $0.background.map { [$0] } ?? [] }
-        if blossom, sourceBackgroundFlags.contains(true), sourceBackgroundFlags.contains(false) {
+        if blossom, backgroundFlags.contains(true), backgroundFlags.contains(false) {
             // Keep source indices stable even when the time sort interleaves different paragraphs.
             groups = []
             children = []
@@ -161,10 +164,7 @@ struct AMLLDisplayDocument: Sendable {
                 }
             }
         }
-        voices = children
-        self.lines = lines
-        self.groups = groups
-        singingTimings = groups.enumerated().map { index, group in
+        var computedSingingTimings = groups.enumerated().map { index, group -> AMLLGroupTiming in
             if blossom {
                 let keys = children[index] + [group.main]
                 return AMLLGroupTiming(startTime: (keys.map { sourceStarts[$0] }.min() ?? 0) * 1000,
@@ -176,10 +176,47 @@ struct AMLLDisplayDocument: Sendable {
         }
         // A background from a different paragraph can be adjacent after
         // time sorting. Never let that accidental neighbour create a gap.
-        if blossom && sourceBackgroundFlags.contains(true) {
-            timings = singingTimings
+        var computedTimings: [AMLLGroupTiming]
+        if blossom && backgroundFlags.contains(true) {
+            computedTimings = computedSingingTimings
         } else {
-            timings = groups.map { .init(startTime: starts[$0.main], endTime: ends[$0.main]) }
+            computedTimings = groups.map { .init(startTime: starts[$0.main], endTime: ends[$0.main]) }
         }
+        var appendedCreditsIndex: Int?
+        if let credits, !credits.names.isEmpty, !source.isEmpty {
+            let label = credits.kind == .songwriters
+                ? String(localized: "render.creditLabel.songwriters")
+                : String(localized: "render.creditLabel.lyricAuthor")
+            let isChinese = Locale.current.language.languageCode?.identifier == "zh"
+            let separator = isChinese ? "：" : ": "
+            let creditText = label + separator + credits.names.joined(separator: ", ")
+            let sentinelStart = max(0, sourceEnds.filter(\.isFinite).max() ?? 0) + 86_400
+            let sentinelEnd = sentinelStart + 1
+            let creditLineIndex = lines.count
+            lines.append(LyricLine(id: "__amll_credits__", text: creditText, start: sentinelStart,
+                                   end: sentinelEnd, words: [], precision: .line, isCredits: true))
+            actualStarts.append(sentinelStart)
+            actualEnds.append(sentinelEnd)
+            rawStarts.append(sentinelStart)
+            rawEnds.append(sentinelEnd)
+            backgroundFlags.append(false)
+            groups.append(.init(main: creditLineIndex, background: nil, backgroundFirst: false))
+            children.append([])
+            let sentinelTiming = AMLLGroupTiming(startTime: sentinelStart * 1000, endTime: sentinelEnd * 1000)
+            computedTimings.append(sentinelTiming)
+            computedSingingTimings.append(sentinelTiming)
+            appendedCreditsIndex = groups.count - 1
+        }
+        actualLineStarts = actualStarts
+        actualLineEnds = actualEnds
+        sourceLineStarts = rawStarts
+        sourceLineEnds = rawEnds
+        sourceBackgroundFlags = backgroundFlags
+        creditsGroupIndex = appendedCreditsIndex
+        voices = children
+        self.lines = lines
+        self.groups = groups
+        singingTimings = computedSingingTimings
+        timings = computedTimings
     }
 }

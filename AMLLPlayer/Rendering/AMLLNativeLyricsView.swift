@@ -1,4 +1,5 @@
 import CoreImage
+import CoreText
 import CryptoKit
 import SwiftUI
 import UIKit
@@ -298,7 +299,9 @@ final class AMLLNativeCanvas: UIView {
         else { auxiliaryFade.update(configuration, animated: active && rendersOffscreenOrAttached, reduceMotion: reduceMotion) }
         let regroup = self.configuration.animationStyle != configuration.animationStyle
             && document.lines.contains(where: \.isBackground)
-        if documentChanged || regroup || self.configuration.obsceneWordMask != configuration.obsceneWordMask {
+        let creditsChanged = self.configuration.credits != configuration.credits
+            || self.desktopSettings?.mode != desktopSettings?.mode
+        if documentChanged || regroup || creditsChanged || self.configuration.obsceneWordMask != configuration.obsceneWordMask {
             hdrTime = nil
             source = document
             sourceVersion = documentVersion
@@ -314,8 +317,10 @@ final class AMLLNativeCanvas: UIView {
                     displayLines[index].words[wordIndex].romanWord = nil
                 }
             }
+            let creditsContent = desktopSettings?.mode == .singleLine ? nil : configuration.credits.content(in: document)
             display = AMLLDisplayDocument(lines: (configuration.obsceneWordMask ?? .init()).apply(to: displayLines),
-                                          blossom: configuration.animationStyle == .appleMusic164)
+                                          blossom: configuration.animationStyle == .appleMusic164,
+                                          credits: creditsContent)
             engine = nil; dirty = true
             fadeSize = .zero
             hasDuet = display?.lines.contains(where: \.isDuet) ?? false
@@ -433,6 +438,7 @@ final class AMLLNativeCanvas: UIView {
         var paragraphSpacing: Double?
         var tabletDensity: Double?
         var auxiliaryScale: Double?
+        var credits: LyricsRenderConfiguration.Credits
         var animatedRomanization: Bool
     }
 
@@ -470,6 +476,7 @@ final class AMLLNativeCanvas: UIView {
               horizontalPadding: value.horizontalPadding,
               paragraphSpacing: value.paragraphSpacing, tabletDensity: value.tabletTypography?.density,
               auxiliaryScale: value.auxiliaryScale,
+              credits: value.credits,
               animatedRomanization: value.romanization && value.animationStyle == .appleMusic164)
     }
 
@@ -500,9 +507,22 @@ final class AMLLNativeCanvas: UIView {
             return
         }
         guard let fadeTop, bounds.height > 0 else { layer.mask = nil; return }
+        let fadeEnd: CGFloat
+        if configuration.immersiveLyrics != true, fadeTop > 0 {
+            let primaryFont = AMLLLyricsFont.make(
+                pointSize: resolvedPointSize,
+                weight: configuration.bold || traitCollection.legibilityWeight == .bold ? .bold : .regular
+            )
+            let ascent = CTFontGetAscent(primaryFont as CTFont)
+            let effectiveHeight = max(1, bounds.height - fadeTop)
+            let activeTop = fadeTop + max(0, effectiveHeight * 0.12 - ascent)
+            fadeEnd = min(fadeTop + 48, max(fadeTop + 16, activeTop - 4))
+        } else {
+            fadeEnd = fadeTop + 64
+        }
         let stops: [(CGFloat, CGFloat)] = [
             (0, 0), (min(0.8, max(0, fadeTop) / bounds.height), 0),
-            (min(0.9, max(0, fadeTop + 64) / bounds.height), 1), (0.82, 1), (1, 0),
+            (min(0.9, max(0, fadeEnd) / bounds.height), 1), (0.82, 1), (1, 0),
         ].sorted { $0.0 < $1.0 }
         viewportFade.frame = bounds
         viewportFade.startPoint = CGPoint(x: 0.5, y: 0)
@@ -545,6 +565,28 @@ final class AMLLNativeCanvas: UIView {
         environment.layoutDirection = direction
         environment.alignPosition = configuration.anchor
         environment.tabletTypography = configuration.tabletTypography
+        let primaryFont = AMLLLyricsFont.make(
+            pointSize: resolvedPointSize,
+            weight: configuration.bold || traitCollection.legibilityWeight == .bold ? .bold : .regular
+        )
+        environment.primaryFontAscent = Double(CTFontGetAscent(primaryFont as CTFont))
+        if configuration.immersiveLyrics == true || desktopSettings != nil {
+            environment.pageAnchorMode = nil
+        } else if let tablet = configuration.tabletTypography {
+            if let midY = tablet.localArtworkMidY {
+                environment.pageAnchorMode = .artworkCenter(localMidY: midY)
+            } else if tablet.pageKind == .compact {
+                environment.pageAnchorMode = .compact(viewportTopInset: 0)
+            } else {
+                environment.pageAnchorMode = .regular
+            }
+        } else {
+            let pageSize = window?.bounds.size ?? bounds.size
+            let kind = LyricsPageKind.resolve(pageSize)
+            environment.pageAnchorMode = kind == .compact
+                ? .compact(viewportTopInset: Double(fadeTop ?? 0))
+                : .regular
+        }
         environment.reduceMotion = reduceMotion
         environment.reduceTransparency = reduceTransparency || reduceTransparencyEnabled
         environment.boldText = traits.legibilityWeight == .bold
@@ -597,6 +639,20 @@ final class AMLLNativeCanvas: UIView {
         let line = display!.lines[index]
         let configuration = configurationOverride ?? auxiliaryFade.layoutConfiguration(self.configuration)
         let baseSize = resolvedPointSize
+        if line.isCredits {
+            var creditConfiguration = configuration
+            creditConfiguration.translation = false
+            creditConfiguration.romanization = false
+            creditConfiguration.paragraphSpacing = 0
+            let creditFont = AMLLLyricsFont.make(pointSize: max(14, baseSize * 0.52), weight: .medium)
+            let width = max(1, bounds.width - rowInset(line) * 2)
+            let centered = desktopSettings?.alignment == .centered
+            let original = AMLLCoreTextLayout(line: line, width: width, font: creditFont,
+                                              configuration: creditConfiguration, centered: centered)
+            let result = RowLayouts(original: original, romanization: nil, romanizationCue: nil, alignedRomanization: false)
+            if configurationOverride == nil { layouts[index] = result }
+            return result
+        }
         let size = max(10, baseSize * (line.isBackground ? 0.7 : 1))
         // `size` is already Dynamic Type adjusted by `resolvedPointSize`.
         // Applying UIFontMetrics.scaledFont here would scale the same value a
@@ -786,7 +842,7 @@ final class AMLLNativeCanvas: UIView {
                     pendingRasterMilliseconds += (CACurrentMediaTime() - rasterStarted) * 1_000
                 }
                 view.onSeek = { [weak self] in
-                    guard let self, canSeek else { return }
+                    guard let self, canSeek, !display.lines[row.lineIndex].isCredits else { return }
                     onInteraction(.seek(lineID: display.lines[row.lineIndex].id))
                 }
                 rowViews[row.lineIndex] = view; addSubview(view)
@@ -820,8 +876,8 @@ final class AMLLNativeCanvas: UIView {
                 slotOffsets[kind] = target - actual + auxiliarySlotReflow.offset(index: key, fade: auxiliaryFade)
             }
             view.setAuxiliarySlotOffsets(slotOffsets)
-            view.setCanSeek(canSeek)
-            view.setPressFeedbackEnabled((usesApple164Appearance || usesNative273Scale) && canSeek && !reduceMotion,
+            view.setCanSeek(canSeek && !line.isCredits)
+            view.setPressFeedbackEnabled((usesApple164Appearance || usesNative273Scale) && canSeek && !line.isCredits && !reduceMotion,
                                          highlightPill: usesNative273Scale)
             let gain = hdr.brightness(for: row)
             view.updateVisuals(renderer: brightness > 1 ? hdrRenderer : nil,
@@ -894,7 +950,12 @@ final class AMLLNativeCanvas: UIView {
     }
 
     private var requestsBlurImages: Bool {
-        configuration.blurInactive && !reduceMotion && !reduceTransparency && !UIAccessibility.isReduceTransparencyEnabled
+        if configuration.animationStyle == .appleMusic164,
+           (configuration.appleMusicAnimation ?? .init()).usesNative273Scale,
+           UIAccessibility.isDarkerSystemColorsEnabled {
+            return false
+        }
+        return configuration.blurInactive && !reduceMotion && !reduceTransparency && !UIAccessibility.isReduceTransparencyEnabled
     }
 
     private func scheduleBlurRefresh(visible: [AMLLFrameState.Row]) {

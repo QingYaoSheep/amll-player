@@ -159,6 +159,54 @@ struct LyricLine: Codable, Equatable, Sendable, Identifiable {
     // Source order survives provider time sorting and generated pronunciation copies.
     var ttmlParagraph: Int? = nil
     var ttmlVoice: Int? = nil
+    var isCredits = false
+
+    init(id: String, text: String, start: Double, end: Double,
+         words: [LyricWord] = [], translation: String = "", romanization: String = "",
+         isBackground: Bool = false, isDuet: Bool = false, agent: String? = nil,
+         isRTL: Bool = false, precision: LyricsPrecision = .line,
+         generatedRomanization: [RomanizationToken]? = nil,
+         generatedRomanizationLanguage: String? = nil,
+         ttmlParagraph: Int? = nil, ttmlVoice: Int? = nil, isCredits: Bool = false) {
+        self.id = id
+        self.text = text
+        self.start = start
+        self.end = end
+        self.words = words
+        self.translation = translation
+        self.romanization = romanization
+        self.isBackground = isBackground
+        self.isDuet = isDuet
+        self.agent = agent
+        self.isRTL = isRTL
+        self.precision = precision
+        self.generatedRomanization = generatedRomanization
+        self.generatedRomanizationLanguage = generatedRomanizationLanguage
+        self.ttmlParagraph = ttmlParagraph
+        self.ttmlVoice = ttmlVoice
+        self.isCredits = isCredits
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(String.self, forKey: .id)
+        text = try values.decode(String.self, forKey: .text)
+        start = try values.decode(Double.self, forKey: .start)
+        end = try values.decode(Double.self, forKey: .end)
+        words = try values.decodeIfPresent([LyricWord].self, forKey: .words) ?? []
+        translation = try values.decodeIfPresent(String.self, forKey: .translation) ?? ""
+        romanization = try values.decodeIfPresent(String.self, forKey: .romanization) ?? ""
+        isBackground = try values.decodeIfPresent(Bool.self, forKey: .isBackground) ?? false
+        isDuet = try values.decodeIfPresent(Bool.self, forKey: .isDuet) ?? false
+        agent = try values.decodeIfPresent(String.self, forKey: .agent)
+        isRTL = try values.decodeIfPresent(Bool.self, forKey: .isRTL) ?? false
+        precision = try values.decodeIfPresent(LyricsPrecision.self, forKey: .precision) ?? .line
+        generatedRomanization = try values.decodeIfPresent([RomanizationToken].self, forKey: .generatedRomanization)
+        generatedRomanizationLanguage = try values.decodeIfPresent(String.self, forKey: .generatedRomanizationLanguage)
+        ttmlParagraph = try values.decodeIfPresent(Int.self, forKey: .ttmlParagraph)
+        ttmlVoice = try values.decodeIfPresent(Int.self, forKey: .ttmlVoice)
+        isCredits = try values.decodeIfPresent(Bool.self, forKey: .isCredits) ?? false
+    }
 }
 
 struct RomanizationToken: Codable, Equatable, Sendable {

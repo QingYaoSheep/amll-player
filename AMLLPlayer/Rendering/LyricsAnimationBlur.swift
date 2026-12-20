@@ -3,10 +3,12 @@ import Foundation
 extension LyricsRenderConfiguration {
     func resolvedLyricBlurMaximum(isPad: Bool) -> Double {
         if animationStyle == .appleMusic164 {
-            let base = LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad))
-            if (appleMusicAnimation ?? .init()).usesNative273Scale {
+            let options = appleMusicAnimation ?? .init()
+            if options.usesNative273Scale {
+                let base = LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: false))
                 return base * LyricsXNativeDefaults.blurMax / 8
             }
+            let base = LyricsAnimationBlur.maximum(LyricsAnimationBlur.level(lyricBlurLevel, isPad: isPad))
             return base * 6 / 8
         }
         if tabletTypography != nil { return TabletLyricTypography.maximumBlur(level: lyricBlurLevel) }
@@ -42,6 +44,10 @@ enum LyricsAnimationBlur {
         let raw = removing ? LyricsXNativeDefaults.blurExitRemove : Double(distance)
         let capped = min(LyricsXNativeDefaults.blurMax, max(0, raw))
         return capped * maximum / LyricsXNativeDefaults.blurMax
+    }
+
+    static func native273Scaled(_ rawRadius: Double, maximum: Double = LyricsXNativeDefaults.blurMax) -> Double {
+        min(LyricsXNativeDefaults.blurMax, max(0, rawRadius)) * maximum / LyricsXNativeDefaults.blurMax
     }
 
     static func displayRadius(_ radius: Double, style: LyricsAnimationStyle) -> Double {

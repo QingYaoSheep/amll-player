@@ -390,8 +390,8 @@ final class LyricsRenderPreferences {
     }
 }
 
-struct LyricsCreditContent: Equatable {
-    enum Kind: String { case lyricAuthor, songwriters }
+struct LyricsCreditContent: Equatable, Sendable {
+    enum Kind: String, Sendable { case lyricAuthor, songwriters }
     var kind: Kind
     var names: [String]
 }

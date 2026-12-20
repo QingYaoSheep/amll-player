@@ -10,8 +10,10 @@ struct LyricsAnimationSettingsView: View {
 
     private var blurLevel: Binding<Double> {
         Binding(get: {
-            Double(LyricsAnimationBlur.level(preferences.configuration.lyricBlurLevel,
-                                             isPad: UIDevice.current.userInterfaceIdiom == .pad))
+            let usesNativePadParity = preferences.configuration.animationStyle == .appleMusic164
+                && blossom.usesNative273Scale
+            return Double(LyricsAnimationBlur.level(preferences.configuration.lyricBlurLevel,
+                                                    isPad: !usesNativePadParity && UIDevice.current.userInterfaceIdiom == .pad))
         }, set: { preferences.configuration.lyricBlurLevel = Int($0.rounded()) })
     }
 
@@ -90,7 +92,7 @@ struct LyricsAnimationSettingsView: View {
 
                         if blossom.usesNative273Emphasis {
                             SettingsDivider(inset: 16)
-                            Toggle("中/日文启用 27.3 长音强调", isOn: Binding(
+                            Toggle("中/日文启用 27.0 长音强调", isOn: Binding(
                                 get: { blossom.allowNative273CJKEmphasis },
                                 set: { enabled in
                                     var next = blossom

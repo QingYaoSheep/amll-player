@@ -32,17 +32,17 @@ struct LyricsBlossomAnimationOptions: Codable, Equatable, Sendable {
             case .word: String(localized: "逐词歌词点亮与取消时的外观过渡。")
             case .scale: String(localized: "调整歌词行缩放及移出焦点时的退亮。")
             case .emphasis: String(localized: "长音、强调词及其结束阶段的动画。")
-            case .selection: String(localized: "选择句子的规则；27 与 27.3 Native 逻辑支持重叠多行。")
+            case .selection: String(localized: "选择句子的规则；27 与 27.0 Native 逻辑支持重叠多行。")
             }
         }
 
         var choices: [(value: Int, title: String)] {
             switch self {
-            case .background: [(0, "16"), (1, "26"), (2, "27.3 Native")]
-            case .word: [(0, "16.4"), (1, "26.4"), (3, "27"), (4, "27.3 Native"), (2, "关闭")]
-            case .scale: [(1, "16.4"), (2, "26.4"), (3, "27.3 Native")]
-            case .emphasis: [(0, "16.4"), (1, "26.4"), (2, "27.3 Native")]
-            case .selection: [(3, "16.4"), (0, "16.4 advance"), (2, "27"), (4, "27.3 Native")]
+            case .background: [(0, "16"), (1, "26"), (2, "27.0 Native")]
+            case .word: [(0, "16.4"), (1, "26.4"), (3, "27"), (4, "27.0 Native"), (2, "关闭")]
+            case .scale: [(1, "16.4"), (2, "26.4"), (3, "27.0 Native")]
+            case .emphasis: [(0, "16.4"), (1, "26.4"), (2, "27.0 Native")]
+            case .selection: [(3, "16.4"), (0, "16.4 advance"), (2, "27"), (4, "27.0 Native")]
             }
         }
     }
@@ -56,7 +56,7 @@ struct LyricsBlossomAnimationOptions: Codable, Equatable, Sendable {
             case .advance: "16.4 advance"
             case .appleMusic264: "26.4"
             case .appleMusic27: "27"
-            case .appleMusic273Native: "27.3 Native"
+            case .appleMusic273Native: "27.0 Native"
             case .custom: String(localized: "自定义")
             }
         }

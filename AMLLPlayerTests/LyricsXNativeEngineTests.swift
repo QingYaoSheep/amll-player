@@ -133,7 +133,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
         XCTAssertEqual(LyricsAnimationBlur.native273(distance: 2, increasedContrast: true), 0.0, accuracy: 1e-9)
         XCTAssertEqual(LyricsAnimationBlur.native273(distance: 0, enabled: false), 0.0, accuracy: 1e-9)
 
-        // Default iPhone blur level 5 maps 27.3 Native to exact 4pt and scales proportionally with slider.
+        // Default iPhone blur level 5 maps 27.0 Native to exact 4pt and scales proportionally with slider.
         var config = LyricsRenderConfiguration()
         config.selectAnimationStyle(.appleMusic164)
         XCTAssertEqual(config.resolvedLyricBlurMaximum(isPad: false), 4.0, accuracy: 1e-9)
@@ -296,7 +296,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
         }
         var env = AMLLRenderEnvironment(width: 400, height: 700, screenWidth: 400, fontSize: 32)
         env.animationStyle = .appleMusic164
-        env.appleMusicAnimation = LyricsBlossomAnimationOptions() // defaults to 27.3 Native
+        env.appleMusicAnimation = LyricsBlossomAnimationOptions() // defaults to 27.0 Native
         XCTAssertEqual(env.appleMusicAnimation?.matchedPreset, .appleMusic273Native)
 
         var engine = AMLLFrameEngine(document: .init(lines: lines), environment: env, heights: Array(repeating: 60, count: 5))
@@ -312,7 +312,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
         let resumed = engine.render(.init(position: 4.15, playing: true), delta: 0.15)
         XCTAssertFalse(resumed.browsing)
 
-        // Mix-and-match: 27.3 Native selection + 16.4 word + 26.4 scale + 27.3 Native emphasis -> .custom.
+        // Mix-and-match: 27.0 Native selection + 16.4 word + 26.4 scale + 27.0 Native emphasis -> .custom.
         var mixed = LyricsBlossomAnimationOptions()
         mixed.word = 0
         mixed.scale = 2
@@ -322,7 +322,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
         XCTAssertFalse(mixed.usesNative273Word)
         XCTAssertFalse(mixed.usesNative273Scale)
 
-        // CJK toggle does NOT break 27.3 Native preset match.
+        // CJK toggle does NOT break 27.0 Native preset match.
         var nativeWithCJK = LyricsBlossomAnimationOptions()
         nativeWithCJK.allowNative273CJKEmphasis = true
         XCTAssertEqual(nativeWithCJK.matchedPreset, .appleMusic273Native)
@@ -347,7 +347,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
                 + (root.sublayers ?? []).flatMap { halos(in: $0) }
         }
 
-        // Default 27.3 Native: zh-Hans disables long-note halo, keeps 30pt feather & -2pt lift.
+        // Default 27.0 Native: zh-Hans disables long-note halo, keeps 30pt feather & -2pt lift.
         var config = LyricsRenderConfiguration()
         config.selectAnimationStyle(.appleMusic164)
         config.emphasizeWords = true
@@ -365,7 +365,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
                              input: .init(position: time, playing: true), active: false, reduceMotion: false)
             canvas.advanceFrame(delta: 1.0 / 60.0)
         }
-        XCTAssertTrue(halos(in: canvas.layer).isEmpty, "Default 27.3 Native must disable long-note halo on zh-Hans")
+        XCTAssertTrue(halos(in: canvas.layer).isEmpty, "Default 27.0 Native must disable long-note halo on zh-Hans")
 
         func pieceLayers(in root: CALayer) -> [CALayer] {
             (root.mask is CAGradientLayer && !root.isHidden && root.opacity > 0 && root.bounds.width > 0 ? [root] : [])
@@ -377,7 +377,7 @@ final class LyricsXNativeEngineTests: XCTestCase {
         XCTAssertLessThan(firstPiece.affineTransform().ty, -1.0, "Ordinary -2pt syllable lift must remain active on zh-Hans")
         let activeMask = try XCTUnwrap(firstPiece.mask as? CAGradientLayer)
         let measuredFeather = abs(activeMask.endPoint.x - activeMask.startPoint.x) * firstPiece.bounds.width
-        XCTAssertEqual(Double(measuredFeather), 30.0, accuracy: 0.1, "27.3 Native must preserve exact 30pt gradient feather")
+        XCTAssertEqual(Double(measuredFeather), 30.0, accuracy: 0.1, "27.0 Native must preserve exact 30pt gradient feather")
 
         // Enabling CJK toggle unlocks long-note halo on zh-Hans.
         var cjkOptions = LyricsBlossomAnimationOptions()
@@ -397,5 +397,120 @@ final class LyricsXNativeEngineTests: XCTestCase {
         XCTAssertEqual(unlockedHalos.count, 1)
         XCTAssertEqual(unlockedHalos[0].shadowRadius, 5.0, accuracy: 0.01)
         XCTAssertGreaterThan(unlockedHalos[0].shadowOpacity, 0.05)
+    }
+
+    // MARK: - 5. iOS 27.0 Native LineBlur Reference Parity & Songwriters Credits End-to-End
+
+    func testNativeLineBlurMatchesReferenceModelAndExamplesJson() {
+        typealias Row = LyricsXNativeLineBlur.Row
+        let rows = (0 ..< 9).map { Row(index: $0, frame: CGRect(x: 0, y: CGFloat($0 * 60), width: 300, height: 60)) }
+        let viewport = CGRect(x: 0, y: 0, width: 320, height: 540)
+        func radii(_ selected: [Int]) -> [Double] {
+            rows.enumerated().map { k, r in LyricsXNativeLineBlur.target(r, ordinal: k, selected: selected) }
+        }
+        XCTAssertEqual(radii([3]), [3, 3, 3, 0, 2, 3, 4, 4, 4])
+        XCTAssertEqual(radii([2, 5]), [3, 3, 0, 0, 0, 0, 2, 3, 4])
+        XCTAssertEqual(LyricsXNativeLineBlur.target(Row(index: 4, frame: .zero, songwriters: true), ordinal: 0, selected: [3]), 0)
+        XCTAssertEqual(LyricsXNativeLineBlur.target(Row(index: 5, frame: .zero, songwriters: true), ordinal: 0, selected: [3]), 3)
+
+        var state = LyricsXNativeLineBlur.State()
+        let writes = state.update(rows: rows, viewport: viewport, selected: [3])
+        XCTAssertEqual(writes.count, 8)
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [3]), [])
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [4], mode: 1), [])
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [3], hasDelegate: false, enabled: false), [])
+        XCTAssertEqual(state.blurred.count, 8)
+        XCTAssertNil(state.selectionEvent(index: 3, removed: true, canBlur: false))
+        XCTAssertEqual(state.selectionEvent(index: 3, removed: true, canBlur: true),
+                       .init(index: 3, radius: 3, animated: true))
+        XCTAssertEqual(state.selectionEvent(index: 3, removed: false, canBlur: false),
+                       .init(index: 3, radius: 0, animated: true))
+
+        let cleared = state.update(rows: rows, viewport: viewport, selected: [3], increasedContrast: true, mode: 1)
+        XCTAssertEqual(cleared.count, 8)
+        XCTAssertTrue(cleared.allSatisfy { $0.radius == 0 && !$0.animated })
+        XCTAssertTrue(state.blurred.isEmpty)
+
+        let idle = state.update(rows: rows, viewport: viewport, selected: [])
+        XCTAssertEqual(idle.map { [$0.index, Int($0.radius)] },
+                       [[1, 3], [2, 4], [3, 4], [4, 4], [5, 4], [6, 4], [7, 4], [8, 4]])
+
+        let small = CGRect(x: 0, y: 120, width: 320, height: 180)
+        XCTAssertEqual(LyricsXNativeLineBlur.candidates(rows, viewport: small, selected: [3]).map(\.index), [2, 3, 4])
+        let cleanup = state.update(rows: rows, viewport: small, selected: [3])
+        XCTAssertEqual(state.blurred[2], 3)
+        XCTAssertEqual(state.blurred[4], 2)
+        XCTAssertEqual(state.blurred.count, 2)
+        XCTAssertEqual(cleanup.filter { !$0.animated }.count, 5)
+
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [3], enabled: false).count, 2)
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [], supplied: [rows[3]]),
+                       [.init(index: 3, radius: 3, animated: true)])
+        XCTAssertEqual(state.update(rows: rows, viewport: viewport, selected: [], supplied: []),
+                       [.init(index: 3, radius: 0, animated: false)])
+
+        var gap = rows
+        gap[2] = Row(index: 2, frame: CGRect(x: 350, y: 120, width: 300, height: 60))
+        XCTAssertEqual(LyricsXNativeLineBlur.candidates(gap, viewport: viewport, selected: [3]).map(\.index), [3, 4, 5, 6, 7, 8])
+        XCTAssertEqual(LyricsXNativeLineBlur.controlPoints, [0.33, 0, 0.2, 0.1])
+    }
+
+    func testNative270BlurParityAcrossPhoneAndPadAndSongwritersEndToEnd() throws {
+        var config = LyricsRenderConfiguration()
+        config.selectAnimationStyle(.appleMusic164)
+        XCTAssertEqual(LyricsBlossomAnimationOptions.Preset.appleMusic273Native.title, "27.0 Native")
+        XCTAssertEqual(config.resolvedLyricBlurMaximum(isPad: false), 4.0, accuracy: 1e-9)
+        XCTAssertEqual(config.resolvedLyricBlurMaximum(isPad: true), 4.0, accuracy: 1e-9)
+        config.lyricBlurLevel = 10
+        XCTAssertEqual(config.resolvedLyricBlurMaximum(isPad: true), 6.0, accuracy: 1e-9)
+        XCTAssertEqual(LyricsAnimationBlur.native273Scaled(2, maximum: 6.0), 3.0, accuracy: 1e-9)
+
+        let lines = (0 ..< 4).map { idx in
+            let s = Double(idx * 2)
+            return LyricLine(id: "l\(idx)", text: "Line \(idx)", start: s, end: s + 2,
+                             words: [.init(text: "Line \(idx)", start: s, end: s + 2)], precision: .word)
+        }
+        let credits = LyricsCreditContent(kind: .songwriters, names: ["Alice", "Bob"])
+        let display = AMLLDisplayDocument(lines: lines, blossom: true, credits: credits)
+        XCTAssertEqual(display.creditsGroupIndex, 4)
+        XCTAssertEqual(display.groups.count, 5)
+        XCTAssertTrue(display.lines[4].isCredits)
+
+        var env = AMLLRenderEnvironment(width: 402, height: 900, screenWidth: 402, fontSize: 32)
+        env.animationStyle = .appleMusic164
+        env.appleMusicAnimation = LyricsBlossomAnimationOptions()
+        env.enableBlur = true
+        env.lyricBlurMaximum = 4.0
+        var engine = AMLLFrameEngine(document: display, environment: env, heights: Array(repeating: 60, count: 5))
+
+        // Mid-song (line 1 active): credits row at index 4 is blurred (min(4, 4 - 1 + 1) = 4).
+        _ = engine.render(.init(position: 2.5, playing: true), delta: 0)
+        let midState = engine.render(.init(position: 2.7, playing: true), delta: 0.2)
+        XCTAssertEqual(midState.rows[0].blur, 3.0, accuracy: 0.01)
+        XCTAssertEqual(midState.rows[1].blur, 0.0, accuracy: 0.01)
+        XCTAssertEqual(midState.rows[2].blur, 2.0, accuracy: 0.01)
+        XCTAssertEqual(midState.rows[3].blur, 3.0, accuracy: 0.01)
+        XCTAssertEqual(midState.rows[4].blur, 4.0, accuracy: 0.01)
+
+        // Final line (index 3) active: adjacent songwriters row (index 4 == last + 1) stays crisp (blur = 0).
+        _ = engine.render(.init(position: 6.5, playing: true, seekRevision: 1), delta: 0)
+        let finalState = engine.render(.init(position: 6.7, playing: true, seekRevision: 1), delta: 0.2)
+        let creditRow = try XCTUnwrap(finalState.rows.first(where: { $0.lineIndex == 4 }))
+        XCTAssertEqual(creditRow.blur, 0.0, accuracy: 0.01)
+        XCTAssertFalse(creditRow.active)
+        XCTAssertEqual(creditRow.scale, 1.0, accuracy: 0.001)
+        XCTAssertEqual(creditRow.visualFocus, .waiting)
+        XCTAssertNil(finalState.interlude)
+
+        // Far past final line: never inserts an interlude before the credits row or selects it.
+        let postState = engine.render(.init(position: 100.0, playing: true, seekRevision: 2), delta: 0)
+        XCTAssertNil(postState.interlude)
+        XCTAssertFalse(postState.rows.first(where: { $0.lineIndex == 4 })?.active ?? true)
+
+        // Increased contrast immediately clears all blur.
+        env.increasedContrast = true
+        engine.resize(environment: env, heights: Array(repeating: 60, count: 5))
+        let contrastState = engine.render(.init(position: 2.5, playing: true, seekRevision: 3), delta: 0)
+        XCTAssertTrue(contrastState.rows.allSatisfy { $0.blur == 0 })
     }
 }

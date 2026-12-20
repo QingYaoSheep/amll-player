@@ -1452,3 +1452,97 @@ enum LyricsXNativeLayoutBuilder {
         )
     }
 }
+
+/// Semantic reconstruction of iOS 27.0 (24A437) `LineBlur` (`ed1fd0`–`ed9a88`, `e9e274`–`e9e2fc`).
+enum LyricsXNativeLineBlur {
+    struct Row: Equatable, Sendable {
+        let index: Int
+        let frame: CGRect
+        var songwriters: Bool = false
+    }
+
+    struct Write: Equatable, Sendable {
+        let index: Int
+        let radius: Double
+        let animated: Bool
+        var duration: Double { animated ? LyricsXNativeDefaults.blurDuration : 0 }
+    }
+
+    static let controlPoints: [Float] = [0.33, 0, 0.2, 0.1]
+
+    /// `ed96a4`: array is indexed by lineIndex, not flattened display fragments.
+    static func candidates(_ rows: [Row], viewport: CGRect, selected: [Int]) -> [Row] {
+        let anchor = selected.first ?? 0
+        guard rows.indices.contains(anchor) else { return [] }
+        var found: [Row] = []
+        for i in stride(from: anchor, through: 0, by: -1) {
+            guard rows[i].frame.intersects(viewport) else { break }
+            found.append(rows[i])
+        }
+        for i in (anchor + 1) ..< rows.count {
+            guard rows[i].frame.intersects(viewport) else { break }
+            found.append(rows[i])
+        }
+        found.sort { $0.index < $1.index }
+        if selected.isEmpty && !found.isEmpty { found.removeFirst() }
+        return found
+    }
+
+    /// `ed24c4`..`ed2b18`: `first` and `last` preserve selection order.
+    static func target(_ row: Row, ordinal: Int, selected: [Int]) -> Double {
+        guard let first = selected.first, let last = selected.last else {
+            return min(LyricsXNativeDefaults.blurMax, Double(ordinal + 3))
+        }
+        let i = row.index
+        if row.songwriters && i == last + 1 { return 0 }
+        if i > last { return min(LyricsXNativeDefaults.blurMax, Double(i - last + 1)) }
+        return i < first ? LyricsXNativeDefaults.blurExitRemove : 0
+    }
+
+    struct State: Equatable, Sendable {
+        private(set) var blurred: [Int: Double] = [:]
+
+        mutating func apply(_ i: Int, _ raw: Double, animated: Bool) -> Write? {
+            let value = min(LyricsXNativeDefaults.blurMax, raw)
+            guard blurred[i, default: 0] != value else { return nil }
+            if value == 0 {
+                blurred.removeValue(forKey: i)
+            } else {
+                blurred[i] = value
+            }
+            return Write(index: i, radius: value, animated: animated)
+        }
+
+        mutating func update(rows: [Row], viewport: CGRect, selected: [Int],
+                             supplied: [Row]? = nil, hasDelegate: Bool = true,
+                             enabled: Bool = true, increasedContrast: Bool = false,
+                             mode: Int = 0) -> [Write] {
+            guard hasDelegate else { return [] }
+            guard enabled && !increasedContrast else {
+                let changes = blurred.keys.sorted().map { Write(index: $0, radius: 0, animated: false) }
+                blurred.removeAll()
+                return changes
+            }
+            guard mode != 1 else { return [] }
+            let visible = supplied ?? LyricsXNativeLineBlur.candidates(rows, viewport: viewport, selected: selected)
+            var stale = Set(blurred.keys)
+            var changes: [Write] = []
+            for (k, row) in visible.enumerated() {
+                stale.remove(row.index)
+                if let w = apply(row.index, LyricsXNativeLineBlur.target(row, ordinal: k, selected: selected), animated: true) {
+                    changes.append(w)
+                }
+            }
+            for i in stale.sorted() {
+                if let w = apply(i, 0, animated: false) { changes.append(w) }
+            }
+            return changes
+        }
+
+        /// `ee0a4c` and `ed93d4` are separate from the batch update.
+        mutating func selectionEvent(index: Int, removed: Bool, canBlur: Bool) -> Write? {
+            if removed && !canBlur { return nil }
+            return apply(index, removed ? LyricsXNativeDefaults.blurExitRemove : 0, animated: true)
+        }
+    }
+}

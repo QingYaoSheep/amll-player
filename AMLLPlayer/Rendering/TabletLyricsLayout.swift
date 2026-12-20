@@ -1,124 +1,142 @@
 import Foundation
 
-/// Window-local layout for the ordinary iPad player. The density and control
-/// scales are independent in the small horizontal window.
+/// Window-local layout for the ordinary iPad player. Routes `regular` and
+/// `regularExtended` windows through the reconstructed iOS 27 `PadLyricsLayout`,
+/// while keeping adaptive geometry for `compactExtended` and narrow `compact` windows.
 struct TabletLyricsLayout: Equatable {
     enum Mode: Equatable { case wide, narrow, mini }
 
     let mode: Mode
+    let pageKind: LyricsPageKind
+    let grabber: CGRect
     let cover: CGRect
     let metadata: CGRect
+    let titleStack: CGRect
+    let metadataButtons: [CGRect]
     let progress: CGRect
+    let previous: CGRect
+    let play: CGRect
+    let next: CGRect
+    let shuffle: CGRect?
+    let repeatButton: CGRect?
+    let lyricsButton: CGRect
+    let queueButton: CGRect
+    let route: CGRect
     let transportCenter: CGPoint
     let transportWidth: CGFloat
     let transportSpacing: CGFloat
     let buttonSize: CGFloat
     let glyphSize: CGFloat
     let volume: CGRect?
+    let lyricsGuide: CGRect
     let lyrics: CGRect
+    let floatingActionsTrailing: CGFloat
+    let floatingActionsTop: CGFloat
     let typography: TabletLyricTypography
     let scale: CGFloat
-
-    var progressTrackThickness: CGFloat {
-        switch mode {
-        case .wide: 6.0 * scale
-        case .narrow: 11.25 * scale
-        case .mini: 7.5
-        }
-    }
+    let progressTrackThickness: CGFloat
 
     init(size: CGSize, showsLyrics: Bool, showsControls: Bool = true,
-         topInset: CGFloat = 0, bottomInset: CGFloat = 0, actionHeight: CGFloat = 44)
+         topInset: CGFloat = 0, bottomInset: CGFloat = 0,
+         safeLeft: CGFloat = 0, safeRight: CGFloat = 0, edgeStartY: CGFloat = 0,
+         actionHeight: CGFloat = 44, accessibilitySize: Bool = false,
+         metadataButtonCount: Int = 2, rtl: Bool = false)
     {
-        let w = max(1, size.width), h = max(1, size.height)
-        let horizontal = w / h >= 1.30
-        mode = horizontal && w <= 720 && h <= 400 ? .mini : horizontal ? .wide : .narrow
-        let d = switch mode {
-        case .wide: min(w / 1376, h / 1030)
-        case .narrow: max(0.75, min(w / 626, h / 1382))
-        case .mini: max(0.5, min(w / 1376, h / 1030))
-        }
-        let s = mode == .mini ? 1.7 * d : d
-        scale = s
+        let w = max(1, size.width)
+        let h = max(1, size.height)
+        let kind = LyricsPageKind.resolve(CGSize(width: w, height: h))
+        pageKind = kind
+
         let footer = max(0, h - bottomInset - actionHeight - 4)
-        let metadataHeight = max(46, 52 * s)
+        let metadataHeight = max(46, accessibilitySize ? 64 : 50)
         let usableTop = max(0, topInset)
-        let anchor: CGFloat
-        let fadeTop: CGFloat
-        let fadeTopWidth: CGFloat
-        let fadeBottom: CGFloat
-        let fadeBottomWidth: CGFloat
 
-        switch mode {
-        case .wide:
-            let column = min(0.585 * h, 0.415 * w)
-            let x = showsLyrics ? 0.038 * w : (w - column) / 2
-            let y = max(usableTop, 0.068 * h)
-            let coverMetadataGap = 0.030 * h
-            let metadataProgressGap = 12 * s
-            let progressHeight = 20 * s
-            let progressTransportGap = 42 * s
-            let transportVolumeGap = 52 * s
-            let volumeHeight = 20 * s
-            let lowerBlockHeight = coverMetadataGap + metadataHeight + metadataProgressGap
-                + progressHeight + progressTransportGap + transportVolumeGap + volumeHeight / 2
-            let maxCoverSide = max(1, footer - y - lowerBlockHeight - 16 * s)
-            let side = max(1, min(column, maxCoverSide))
-            cover = CGRect(x: x + (column - side) / 2, y: y, width: side, height: side)
-            let lowerY = y + side + coverMetadataGap
-            metadata = CGRect(x: x, y: lowerY, width: column, height: metadataHeight)
-            progress = CGRect(x: x, y: metadata.maxY + metadataProgressGap, width: column, height: progressHeight)
-            buttonSize = max(44, 68 * s)
-            transportWidth = column
-            transportSpacing = min(104 * s, max(buttonSize, (column - buttonSize) * 0.27))
-            let rawTransportY = progress.maxY + progressTransportGap
-            let maxTransportY = max(progress.maxY + buttonSize / 2, footer - 16 * s - transportVolumeGap)
-            transportCenter = CGPoint(x: x + column / 2, y: min(rawTransportY, maxTransportY))
-            glyphSize = 36 * s
-            let volumeMidY = min(footer - 16 * s, transportCenter.y + transportVolumeGap)
-            volume = CGRect(x: x + 22 * s, y: volumeMidY - volumeHeight / 2,
-                            width: max(1, column - 44 * s), height: volumeHeight)
-            let left = (0.038 * w + column) + max(28, 0.040 * w)
-            let rightInset = max(64, 0.068 * w)
-            let availableHeight = max(1, h - bottomInset)
-            lyrics = CGRect(x: left, y: 0, width: max(1, w - left - rightInset), height: availableHeight)
-            anchor = 0.32 * h
-            fadeTop = max(usableTop, 42 * d)
-            fadeTopWidth = 48 * d
-            fadeBottom = min(availableHeight, h - 68 * d)
-            fadeBottomWidth = 96 * d
+        switch kind {
+        case .regularExtended, .regular:
+            let dual = kind == .regularExtended
+            mode = dual ? .wide : .narrow
+            let d = dual ? min(w / 1194, h / 834) : min(w / 834, h / 1194)
+            scale = max(0.75, min(1.25, d))
+            let output = AppleMusicPadLyricsLayout.resolve(.init(
+                size: CGSize(width: w, height: h),
+                safeLeft: safeLeft,
+                safeRight: safeRight,
+                edgeTop: usableTop,
+                edgeBottom: max(1, h - bottomInset),
+                edgeStartY: edgeStartY,
+                titleHeight: metadataHeight,
+                timeHeight: 42,
+                volumeHeight: 38,
+                volumeLocalTrackY: 15.5,
+                timeGuideMaxY: 17,
+                routeSize: CGSize(width: 44, height: 38),
+                metadataButtonCount: min(3, max(0, metadataButtonCount)),
+                controlsHidden: !showsControls,
+                accessibilitySize: accessibilitySize,
+                collapsedExtended: false,
+                splitView: true,
+                showsLyrics: showsLyrics,
+                rtl: rtl
+            ))
+            grabber = output.grabber
+            cover = output.artwork
+            metadata = output.titleRegion
+            titleStack = output.titleStack
+            metadataButtons = output.metadataButtons
+            progress = output.timeControl
+            volume = output.volume
+            previous = output.previous
+            play = output.play
+            next = output.next
+            shuffle = output.shuffle
+            repeatButton = output.repeatButton
+            lyricsButton = output.lyricsButton
+            queueButton = output.queueButton
+            route = output.route
+            lyricsGuide = output.guide
+            lyrics = output.lyrics
+            buttonSize = max(44, output.play.width)
+            transportCenter = CGPoint(x: output.play.midX, y: output.play.midY)
+            transportWidth = output.timeControl.width
+            transportSpacing = output.next.midX - output.play.midX
+            glyphSize = accessibilitySize ? 32 : 26
+            progressTrackThickness = 7.0
 
-        case .narrow:
-            let margin = min(w * 0.25, max(0.08 * w, 40))
-            let smallSide = min(max(0.1 * w, 80), w * 0.4)
-            let controlsTop = max(0, min(h * 0.7, footer - 125))
-            let collapsedTop = max(usableTop, h * 0.15)
-            let largeSide = max(1, min(w * 0.8, h * 0.5 - margin * s, max(1, controlsTop - collapsedTop - metadataHeight - 16)))
-            let side = showsLyrics ? smallSide : largeSide
-            let headerTop = max(usableTop, 80)
-            cover = CGRect(x: showsLyrics ? margin : (w - side) / 2,
-                           y: showsLyrics ? headerTop : collapsedTop, width: side, height: side)
-            let labelX = showsLyrics ? cover.maxX + 20 : w * 0.1
-            let labelY = showsLyrics ? cover.midY - metadataHeight / 2 : cover.maxY + 8
-            metadata = CGRect(x: labelX, y: labelY, width: max(1, w - labelX - margin), height: metadataHeight)
-            progress = CGRect(x: 0.1 * w, y: controlsTop, width: 0.8 * w, height: 23 * s)
-            transportWidth = 0.8 * w
-            transportSpacing = 138 * s
-            let centerY = min(footer - 22, controlsTop + h * 0.15 - 4.65 * s)
-            buttonSize = min(max(44, 89.7 * s), max(44, 2 * (footer - centerY)))
-            transportCenter = CGPoint(x: w / 2, y: centerY)
-            glyphSize = 48.3 * s
-            volume = nil
-            let ly = headerTop + smallSide
-            let bottom = showsControls ? controlsTop : footer
-            lyrics = CGRect(x: margin, y: ly, width: max(1, w - 2 * margin), height: max(1, bottom - ly))
-            anchor = 140 * d
-            fadeTop = 0
-            fadeTopWidth = 100
-            fadeBottom = lyrics.height
-            fadeBottomWidth = 150
+            let rightMargin = max(dual ? 52 : 78, safeRight)
+            floatingActionsTrailing = max(4, (rightMargin - 44) / 2)
+            floatingActionsTop = dual ? output.lyrics.minY + 4 : output.lyrics.minY + 12
 
-        case .mini:
+            let fadeTop = dual ? max(0, 42 * d) : 0
+            let fadeTopWidth = dual ? 48 * d : 80
+            let fadeBottom = dual ? max(1, output.lyrics.height - 68 * d) : output.lyrics.height
+            let fadeBottomWidth = dual ? 96 * d : 120
+            let height = max(1, output.lyrics.height)
+            let clampedBottom = min(height, max(1, fadeBottom))
+            let clampedTop = min(clampedBottom * 0.25, fadeTop)
+            let full = max(clampedTop, clampedBottom - min(clampedBottom * 0.4, fadeBottomWidth))
+            let localMidY: Double? = dual ? Double(output.artwork.midY - output.lyrics.minY) : nil
+            let anchorRatio: Double = dual
+                ? min(0.85, max(0.15, max(0, output.artwork.midY - output.lyrics.minY) / height))
+                : 0.20
+            let margin: Double = dual ? 8.0 : Double(max(78, max(safeLeft, safeRight)))
+            typography = TabletLyricTypography(
+                density: max(0.75, d),
+                mini: false,
+                anchor: anchorRatio,
+                centersFocus: dual,
+                fade: [clampedTop, min(full, clampedTop + fadeTopWidth), full, clampedBottom].map { Double($0 / height) },
+                pageKind: kind,
+                localArtworkMidY: localMidY,
+                horizontalMargin: margin,
+                nativePrimarySize: 48.0
+            )
+
+        case .compactExtended:
+            mode = .mini
+            let d = max(0.5, min(w / 1376, h / 1030))
+            let s = 1.7 * d
+            scale = s
+            grabber = CGRect(x: (w - 60) / 2, y: max(8, usableTop) + 12, width: 60, height: 4)
             let margin = max(56 * s + 10 + 8 * d, 65 * d)
             let side = max(1, min(w / 2 - 48 * d, h - 2 * margin) / 1.03)
             cover = CGRect(x: w / 4 - side / 2, y: (h - side) / 2, width: side, height: side)
@@ -129,27 +147,112 @@ struct TabletLyricsLayout: Equatable {
             progress = CGRect(x: left, y: seekY, width: width, height: progressHeight)
             metadata = CGRect(x: left, y: max(usableTop, min(h / 2 - 10 * d - 60 * s, seekY - metadataHeight - 8)),
                               width: width, height: metadataHeight)
+            titleStack = metadata
+            metadataButtons = []
             transportWidth = width
             transportSpacing = 95 * s
             buttonSize = max(44, 48 * s)
             transportCenter = CGPoint(x: left + width / 2, y: min(footer - buttonSize / 2, seekY + progressHeight + 30 + 24 * s))
+            let playSide = max(44, buttonSize)
+            play = CGRect(x: transportCenter.x - playSide / 2, y: transportCenter.y - playSide / 2, width: playSide, height: playSide)
+            previous = play.offsetBy(dx: -transportSpacing, dy: 0)
+            next = play.offsetBy(dx: transportSpacing, dy: 0)
+            shuffle = nil
+            repeatButton = nil
+            let barY = max(0, h - bottomInset - 48)
+            lyricsButton = CGRect(x: w / 4 - 92, y: barY + 3, width: 38, height: 38)
+            route = CGRect(x: w / 4 - 44, y: barY + 3, width: 38, height: 38)
+            queueButton = CGRect(x: w / 4 + 54, y: barY + 3, width: 38, height: 38)
             glyphSize = 32 * s
             volume = nil
-            lyrics = CGRect(x: left, y: 0, width: width, height: max(1, h - bottomInset))
-            anchor = h / 2
-            fadeTop = max(usableTop, 23 * s + 32)
-            fadeTopWidth = 60 * s
-            fadeBottom = min(lyrics.height, h - 70 * d)
-            fadeBottomWidth = 100 * d
-        }
+            lyricsGuide = CGRect(x: left, y: 0, width: width, height: max(1, h - bottomInset))
+            lyrics = lyricsGuide
+            progressTrackThickness = 7.0
+            floatingActionsTrailing = 8
+            floatingActionsTop = max(usableTop, 12)
 
-        let height = lyrics.height
-        let bottom = min(height, max(1, fadeBottom))
-        let top = min(bottom * 0.25, fadeTop)
-        let full = max(top, bottom - min(bottom * 0.4, fadeBottomWidth))
-        typography = TabletLyricTypography(density: d, mini: mode == .mini,
-            anchor: min(0.85, max(0.15, anchor / height)), centersFocus: mode != .narrow,
-            fade: [top, min(full, top + fadeTopWidth), full, bottom].map { Double($0 / height) })
+            let height = max(1, lyrics.height)
+            let fadeTop = max(usableTop, 23 * s + 32)
+            let fadeTopWidth = 60 * s
+            let fadeBottom = min(height, max(1, h - 70 * d))
+            let clampedTop = min(fadeBottom * 0.25, fadeTop)
+            let full = max(clampedTop, fadeBottom - min(fadeBottom * 0.4, 100 * d))
+            let aligns = kind.alignsToArtwork(container: CGSize(width: w, height: h))
+            let localMidY: Double? = aligns ? Double(cover.midY - lyrics.minY) : nil
+            let anchorRatio: Double = aligns
+                ? min(0.85, max(0.15, (cover.midY - lyrics.minY) / height))
+                : 0.20
+            typography = TabletLyricTypography(
+                density: d,
+                mini: true,
+                anchor: anchorRatio,
+                centersFocus: aligns,
+                fade: [clampedTop, min(full, clampedTop + fadeTopWidth), full, fadeBottom].map { Double($0 / height) },
+                pageKind: kind,
+                localArtworkMidY: localMidY,
+                horizontalMargin: nil,
+                nativePrimarySize: nil
+            )
+
+        case .compact:
+            mode = .narrow
+            let d = max(0.65, min(w / 626, h / 1382))
+            scale = d
+            grabber = CGRect(x: (w - 60) / 2, y: max(8, usableTop) + 12, width: 60, height: 4)
+            let margin = max(24, max(safeLeft, safeRight), min(78, 0.08 * w))
+            let smallSide = min(max(0.1 * w, 72), w * 0.4)
+            let controlsTop = max(0, min(h * 0.7, footer - 125))
+            let collapsedTop = max(usableTop, h * 0.15)
+            let largeSide = max(1, min(w * 0.8, h * 0.5 - margin * d, max(1, controlsTop - collapsedTop - metadataHeight - 16)))
+            let side = showsLyrics ? smallSide : largeSide
+            let headerTop = max(usableTop + 16, grabber.maxY + 24)
+            cover = CGRect(x: showsLyrics ? margin : (w - side) / 2,
+                           y: showsLyrics ? headerTop : collapsedTop, width: side, height: side)
+            let labelX = showsLyrics ? cover.maxX + 16 : w * 0.1
+            let labelY = showsLyrics ? cover.midY - metadataHeight / 2 : cover.maxY + 8
+            metadata = CGRect(x: labelX, y: labelY, width: max(1, w - labelX - margin), height: metadataHeight)
+            titleStack = metadata
+            metadataButtons = []
+            progress = CGRect(x: 0.1 * w, y: controlsTop, width: 0.8 * w, height: 23 * d)
+            transportWidth = 0.8 * w
+            transportSpacing = min(138 * d, max(48, (transportWidth - 44) * 0.34))
+            let centerY = min(footer - 22, controlsTop + h * 0.15 - 4.65 * d)
+            buttonSize = min(max(44, 60 * d), max(44, 2 * (footer - centerY)))
+            transportCenter = CGPoint(x: w / 2, y: centerY)
+            play = CGRect(x: transportCenter.x - buttonSize / 2, y: transportCenter.y - buttonSize / 2,
+                          width: buttonSize, height: buttonSize)
+            previous = play.offsetBy(dx: -transportSpacing, dy: 0)
+            next = play.offsetBy(dx: transportSpacing, dy: 0)
+            shuffle = nil
+            repeatButton = nil
+            let barY = max(0, h - bottomInset - 48)
+            route = CGRect(x: margin, y: barY + 3, width: 38, height: 38)
+            queueButton = CGRect(x: w - margin - 38, y: barY + 3, width: 38, height: 38)
+            lyricsButton = CGRect(x: queueButton.minX - 46, y: barY + 3, width: 38, height: 38)
+            glyphSize = 32 * d
+            volume = nil
+            let ly = headerTop + smallSide
+            let bottom = showsControls ? controlsTop : footer
+            lyricsGuide = CGRect(x: margin, y: ly, width: max(1, w - 2 * margin), height: max(1, bottom - ly))
+            lyrics = lyricsGuide
+            progressTrackThickness = 7.0
+            floatingActionsTrailing = max(8, (w - lyrics.maxX - 44) / 2)
+            floatingActionsTop = lyrics.minY + 12
+
+            let height = max(1, lyrics.height)
+            let full = max(0, height - min(height * 0.4, 150))
+            typography = TabletLyricTypography(
+                density: d,
+                mini: false,
+                anchor: 0.12,
+                centersFocus: false,
+                fade: [0, min(full, 100), full, height].map { Double($0 / height) },
+                pageKind: kind,
+                localArtworkMidY: nil,
+                horizontalMargin: nil,
+                nativePrimarySize: max(28, 48 * d)
+            )
+        }
     }
 }
 
@@ -159,6 +262,10 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
     let anchor: Double
     let centersFocus: Bool
     let fade: [Double]
+    var pageKind: LyricsPageKind? = nil
+    var localArtworkMidY: Double? = nil
+    var horizontalMargin: Double? = nil
+    var nativePrimarySize: Double? = nil
 
     func blossomFeather(height: Double, alternate: Bool) -> LyricsBlossomViewportFeather {
         if !centersFocus { return .narrow(height: height, coverBottom: 0) }
@@ -167,7 +274,7 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
                      miniTop: miniTop, miniScale: 1.7 * density)
     }
 
-    var primarySize: Double { 48 * density * (mini ? 1.25 : 1) }
+    var primarySize: Double { nativePrimarySize ?? (48 * density * (mini ? 1.25 : 1)) }
     var visualLineLeading: Double { 10 * density }
     var paragraphGap: Double { 40 * density }
 
@@ -195,6 +302,13 @@ struct TabletLyricTypography: Codable, Equatable, Sendable {
     }
 
     func inset(width: CGFloat, duet: Bool, background: Bool, custom: Double?) -> CGFloat {
+        if let margin = horizontalMargin {
+            let baseWidth = max(1, width - CGFloat(margin) * 2)
+            let visibleWidth = baseWidth * (duet ? 0.85 : 1.0)
+            let available = max(1, visibleWidth - 2 * (custom.map { $0 - 20 } ?? 0))
+            let localWidth = background ? available / 0.7 : available
+            return (width - localWidth) / 2
+        }
         let ratio = duet ? 0.80 : 0.95
         let visibleWidth = width * ratio
         let available = max(1, visibleWidth - 2 * (custom.map { $0 - 20 } ?? 0))

@@ -2,65 +2,163 @@
 import XCTest
 
 final class TabletLyricsLayoutTests: XCTestCase {
+    func testPageKindBoundariesAndAnchorFormulasMatchReference() {
+        let cases: [(CGFloat, CGFloat, LyricsPageKind)] = [
+            (393, 852, .compact), (852, 393, .compactExtended), (600, 1100, .compact),
+            (601, 1000, .regular), (601, 999, .compact), (1000, 800, .regularExtended),
+            (999, 800, .compact), (1000, 668, .compactExtended), (1000, 669, .regularExtended),
+            (834, 1194, .regular), (1194, 834, .regularExtended),
+        ]
+        for (w, h, expected) in cases {
+            XCTAssertEqual(LyricsPageKind.resolve(CGSize(width: w, height: h)), expected, "Failed for \(w)×\(h)")
+        }
+
+        let rightAligned = LyricsPageKind.compact.rowXAndWidth(viewWidth: 540, left: 20, right: 20, reducedWidth: true, alignment: 2)
+        XCTAssertEqual(rightAligned.0, 95, accuracy: 0.001)
+        XCTAssertEqual(rightAligned.1, 425, accuracy: 0.001)
+        let centerAligned = LyricsPageKind.compact.rowXAndWidth(viewWidth: 540, left: 20, right: 20, reducedWidth: true, alignment: 1)
+        XCTAssertEqual(centerAligned.0, 57.5, accuracy: 0.001)
+        XCTAssertEqual(centerAligned.1, 425, accuracy: 0.001)
+
+        XCTAssertEqual(LyricsPageKind.compact.rowTop(container: CGSize(width: 393, height: 852),
+                                                     viewportHeight: 500, ascent: 30, localArtwork: .zero, rowHeight: 40), 30, accuracy: 0.001)
+        XCTAssertEqual(LyricsPageKind.compactExtended.rowTop(container: CGSize(width: 800, height: 500),
+                                                             viewportHeight: 500, ascent: 30, localArtwork: .zero, rowHeight: 40), 70, accuracy: 0.001)
+        XCTAssertEqual(LyricsPageKind.regularExtended.rowTop(container: CGSize(width: 1194, height: 834),
+                                                             viewportHeight: 727, ascent: 46,
+                                                             localArtwork: CGRect(x: 0, y: -70, width: 100, height: 100), rowHeight: 32), 0, accuracy: 0.001)
+    }
+
+    func testPadLyricsLayoutMatchesAllFourReferenceFixtures() {
+        func makeInputs(_ w: CGFloat, _ h: CGFloat) -> AppleMusicPadLyricsLayout.Inputs {
+            .init(size: CGSize(width: w, height: h), safeLeft: 0, safeRight: 0, edgeTop: 24,
+                  edgeBottom: h - 20, edgeStartY: 0, titleHeight: 50, timeHeight: 42,
+                  volumeHeight: 38, volumeLocalTrackY: 15.5, timeGuideMaxY: 17,
+                  routeSize: CGSize(width: 112, height: 38), metadataButtonCount: 2,
+                  controlsHidden: false, accessibilitySize: false, collapsedExtended: false,
+                  splitView: w > h, showsLyrics: true, rtl: false)
+        }
+
+        let a = AppleMusicPadLyricsLayout.resolve(makeInputs(1194, 834))
+        XCTAssertEqual(a.correction, .short)
+        assertRect(a.guide, 567, 73, 575, 727)
+        assertRect(a.lyrics, 559, 73, 591, 727)
+        assertRect(a.artwork, 52, 56, 463, 463)
+        XCTAssertEqual(a.metadataButtons.map(\.minX), [483, 435])
+        let aLocalArt = a.artwork.offsetBy(dx: -a.lyrics.minX, dy: -a.lyrics.minY)
+        XCTAssertEqual(a.type.rowTop(container: CGSize(width: 1194, height: 834),
+                                     viewportHeight: a.lyrics.height, ascent: 46, localArtwork: aLocalArt, rowHeight: 64), 182.5, accuracy: 0.001)
+
+        let b = AppleMusicPadLyricsLayout.resolve(makeInputs(834, 1194))
+        XCTAssertEqual(b.correction, .normal)
+        assertRect(b.artwork, 78, 76, 72, 72)
+        assertRect(b.lyrics, 0, 148, 834, 732)
+        XCTAssertEqual(b.type.rowTop(container: CGSize(width: 834, height: 1194),
+                                     viewportHeight: b.lyrics.height, ascent: 46, localArtwork: .zero, rowHeight: 64), 100.4, accuracy: 0.001)
+        XCTAssertEqual(b.lyrics.maxY, b.timeControl.minY + 10, accuracy: 0.001)
+
+        let c = AppleMusicPadLyricsLayout.resolve(makeInputs(1280, 1000))
+        XCTAssertEqual(c.correction, .tall)
+        XCTAssertEqual(c.titleStack.minY, 674, accuracy: 0.001)
+
+        let d = AppleMusicPadLyricsLayout.resolve(makeInputs(1366, 760))
+        XCTAssertLessThan(d.artwork.width, d.timeControl.width)
+
+        let standard = AppleMusicPadLyricsLayout.resolve(makeInputs(1024, 790))
+        XCTAssertEqual(standard.correction, .normal)
+        XCTAssertEqual(standard.titleStack.minY, standard.artwork.maxY + 44, accuracy: 0.001)
+
+        var collapsedHidden = makeInputs(834, 1194)
+        collapsedHidden.controlsHidden = true
+        collapsedHidden.collapsedExtended = true
+        XCTAssertEqual(AppleMusicPadLyricsLayout.resolve(collapsedHidden).lyrics.height, 1118, accuracy: 0.001)
+
+        var accessible = makeInputs(834, 1194)
+        accessible.accessibilitySize = true
+        XCTAssertEqual(AppleMusicPadLyricsLayout.resolve(accessible).play.width, 50, accuracy: 0.001)
+
+        var safe = makeInputs(1194, 834)
+        safe = .init(size: safe.size, safeLeft: 82, safeRight: 64, edgeTop: 24, edgeBottom: 814,
+                     edgeStartY: 0, titleHeight: 50, timeHeight: 42, volumeHeight: 38,
+                     volumeLocalTrackY: 15.5, timeGuideMaxY: 17, routeSize: CGSize(width: 112, height: 38),
+                     metadataButtonCount: 2, splitView: true, showsLyrics: true)
+        let safeOut = AppleMusicPadLyricsLayout.resolve(safe)
+        XCTAssertEqual(safeOut.artwork.minX, 82, accuracy: 0.001)
+        XCTAssertEqual(safeOut.guide.maxX, 1194 - 64, accuracy: 0.001)
+
+        // Portrait with lyrics hidden expands to uncollapsed large square cover.
+        var portraitHidden = makeInputs(834, 1194)
+        portraitHidden.showsLyrics = false
+        XCTAssertGreaterThan(AppleMusicPadLyricsLayout.resolve(portraitHidden).artwork.width, 200)
+    }
+
     func testWideReferenceAndCenteredCoverWhenLyricsAreHidden() throws {
         let size = CGSize(width: 1376, height: 1030)
-        let layout = TabletLyricsLayout(size: size, showsLyrics: true)
+        let layout = TabletLyricsLayout(size: size, showsLyrics: true, topInset: 24, bottomInset: 20)
+        XCTAssertEqual(layout.pageKind, .regularExtended)
         XCTAssertEqual(layout.mode, .wide)
-        assertRect(layout.cover, 52.288, 70.04, 571.04, 571.04)
-        assertRect(layout.metadata, 52.288, 671.98, 571.04, 52)
-        assertRect(layout.lyrics, 678.368, 0, 604.064, 1030)
-        assertRect(layout.progress, 52.288, 735.98, 571.04, 20)
-        XCTAssertEqual(layout.progressTrackThickness, 6.0, accuracy: 0.001)
-        XCTAssertEqual(layout.transportCenter.x, 337.808, accuracy: 0.001)
-        XCTAssertEqual(layout.transportCenter.y, 797.98, accuracy: 0.001)
-        XCTAssertEqual(layout.transportSpacing, 104, accuracy: 0.001)
-        XCTAssertEqual(layout.buttonSize, 68, accuracy: 0.001)
-        XCTAssertEqual(layout.glyphSize, 36, accuracy: 0.001)
-        let volume = try XCTUnwrap(layout.volume)
-        assertRect(volume, 74.288, 839.98, 527.04, 20)
-        XCTAssertEqual(volume.minX - 22, layout.cover.minX, accuracy: 0.001)
-        XCTAssertEqual(volume.maxX + 22, layout.cover.maxX, accuracy: 0.001)
-        XCTAssertEqual(layout.typography.anchor * 1030, 329.6, accuracy: 0.001)
-        XCTAssertEqual(layout.typography.primarySize, 48)
-        for (visualLines, step) in [(1, 98.0), (2, 156.0), (3, 214.0)] {
-            let typography = layout.typography
-            XCTAssertEqual(Double(visualLines) * (typography.primarySize + typography.visualLineLeading) + typography.paragraphGap, step)
-        }
-        let hidden = TabletLyricsLayout(size: size, showsLyrics: false)
+        XCTAssertEqual(layout.progressTrackThickness, 7.0, accuracy: 0.001)
+        XCTAssertEqual(layout.typography.primarySize, 48.0, accuracy: 0.001)
+        XCTAssertEqual(layout.grabber.width, 60, accuracy: 0.001)
+        XCTAssertEqual(layout.grabber.height, 4, accuracy: 0.001)
+        XCTAssertEqual(layout.cover.minX, 52, accuracy: 0.001)
+        XCTAssertEqual(layout.lyricsGuide.maxX, size.width - 52, accuracy: 0.001)
+        XCTAssertNotNil(layout.volume)
+        XCTAssertNotNil(layout.shuffle)
+        XCTAssertNotNil(layout.repeatButton)
+        // Floating search/translation visual circle (36pt) sits inside the 52pt right margin without overlapping text.
+        let visualTrailingCircleMinX = size.width - layout.floatingActionsTrailing - 40
+        XCTAssertGreaterThanOrEqual(visualTrailingCircleMinX, layout.lyricsGuide.maxX)
+
+        let hidden = TabletLyricsLayout(size: size, showsLyrics: false, topInset: 24, bottomInset: 20)
         XCTAssertEqual(hidden.cover.midX, size.width / 2, accuracy: 0.001)
         XCTAssertEqual(hidden.lyrics, layout.lyrics)
 
-        let compact11 = TabletLyricsLayout(size: CGSize(width: 1210, height: 834), showsLyrics: true)
-        XCTAssertEqual(compact11.mode, .wide)
-        assertRect(compact11.cover, 45.98, 56.712, 487.89, 487.89)
-        XCTAssertEqual(compact11.lyrics.minX, 582.27, accuracy: 0.001)
-        XCTAssertEqual(compact11.typography.anchor, 0.32, accuracy: 0.001)
-        let compactVolume = try XCTUnwrap(compact11.volume)
-        XCTAssertLessThanOrEqual(compactVolume.maxY, 834 - 48)
+        let compact11 = TabletLyricsLayout(size: CGSize(width: 1210, height: 834), showsLyrics: true, topInset: 24, bottomInset: 20)
+        XCTAssertEqual(compact11.pageKind, .regularExtended)
+        XCTAssertEqual(compact11.cover.minX, 52, accuracy: 0.001)
+        XCTAssertNotNil(compact11.typography.localArtworkMidY)
+        XCTAssertLessThanOrEqual(try XCTUnwrap(compact11.volume).maxY, 834 - 48)
     }
 
-    func testNarrowAndMiniGeometry() {
-        let narrow = TabletLyricsLayout(size: CGSize(width: 900, height: 800), showsLyrics: true)
-        XCTAssertEqual(narrow.mode, .narrow)
-        assertRect(narrow.cover, 72, 80, 90, 90)
-        assertRect(narrow.lyrics, 72, 170, 756, 390)
-        assertRect(narrow.progress, 90, 560, 720, 17.25)
+    func testNarrowPortraitRegularAndMiniGeometry() {
+        let portrait = TabletLyricsLayout(size: CGSize(width: 834, height: 1194), showsLyrics: true, topInset: 24, bottomInset: 20)
+        XCTAssertEqual(portrait.pageKind, .regular)
+        XCTAssertEqual(portrait.mode, .narrow)
+        XCTAssertEqual(portrait.progressTrackThickness, 7.0, accuracy: 0.001)
+        XCTAssertEqual(portrait.typography.primarySize, 48.0, accuracy: 0.001)
+        XCTAssertEqual(portrait.cover.width, 72, accuracy: 0.001)
+        XCTAssertEqual(portrait.cover.minX, 78, accuracy: 0.001)
+        XCTAssertNotNil(portrait.volume)
+        XCTAssertNotNil(portrait.shuffle)
+        XCTAssertNotNil(portrait.repeatButton)
+        // Bottom buttons span the centered 266pt band.
+        XCTAssertEqual(portrait.queueButton.maxX - portrait.lyricsButton.minX, 266, accuracy: 0.001)
+
+        let hiddenPortrait = TabletLyricsLayout(size: CGSize(width: 834, height: 1194), showsLyrics: false, topInset: 24, bottomInset: 20)
+        XCTAssertGreaterThan(hiddenPortrait.cover.width, 200)
+
         let mini = TabletLyricsLayout(size: CGSize(width: 720, height: 400), showsLyrics: true)
+        XCTAssertEqual(mini.pageKind, .compactExtended)
         XCTAssertEqual(mini.mode, .mini)
-        assertRect(mini.lyrics, 378, 0, 324, 400)
-        assertRect(mini.progress, 378, 213.9, 324, 30)
         XCTAssertEqual(mini.cover.midX, 180, accuracy: 0.001)
         XCTAssertEqual(mini.cover.midY, 200, accuracy: 0.001)
         XCTAssertNil(mini.volume)
-        XCTAssertNil(narrow.volume)
     }
 
     func testWindowBoundariesAndTouchTargets() {
-        for (width, height, mode) in [(1300.0, 1000.0, TabletLyricsLayout.Mode.wide), (1299, 1000, .narrow),
-                                      (720, 400, .mini), (721, 400, .wide), (720, 401, .wide), (320, 620, .narrow)] {
+        for (width, height, expectedKind) in [
+            (1300.0, 1000.0, LyricsPageKind.regularExtended),
+            (1000, 800, .regularExtended),
+            (834, 1194, .regular),
+            (720, 400, .compactExtended),
+            (1000, 668, .compactExtended),
+            (320, 620, .compact),
+            (900, 800, .compact),
+        ] {
             let layout = TabletLyricsLayout(size: CGSize(width: width, height: height), showsLyrics: true,
-                                            topInset: 64, bottomInset: 20)
-            XCTAssertEqual(layout.mode, mode)
+                                            topInset: 24, bottomInset: 20)
+            XCTAssertEqual(layout.pageKind, expectedKind)
             XCTAssertGreaterThanOrEqual(layout.buttonSize, 44)
             XCTAssertGreaterThan(layout.lyrics.height, 0)
             XCTAssertLessThanOrEqual(layout.lyrics.maxY, CGFloat(height))
@@ -68,8 +166,8 @@ final class TabletLyricsLayoutTests: XCTestCase {
         }
     }
 
-    func testConfigurationPreservesUserAdjustmentsAndBlurReachesTheReferenceMaximum() {
-        let layout = TabletLyricsLayout(size: CGSize(width: 1376, height: 1030), showsLyrics: true)
+    func testConfigurationPreservesUserAdjustmentsAndAnchorModesApplyWithoutChangingImmersive() {
+        let layout = TabletLyricsLayout(size: CGSize(width: 1194, height: 834), showsLyrics: true, topInset: 24, bottomInset: 20)
         var preferences = LyricsRenderConfiguration.amllDefault
         preferences.fontSize = 36
         preferences.anchor += 0.06
@@ -77,23 +175,51 @@ final class TabletLyricsLayoutTests: XCTestCase {
         preferences.lyricBlurLevel = 4
         let value = layout.typography.configuration(preferences, in: layout.lyrics.size).validated()
         XCTAssertEqual(value.fontSize, 52)
+        XCTAssertEqual(value.auxiliaryScale, 0.6)
         XCTAssertEqual(value.anchor, layout.typography.anchor + 0.06, accuracy: 0.001)
         XCTAssertEqual(value.paragraphSpacing, 12)
         XCTAssertEqual(value.lyricBlurLevel, 4)
         XCTAssertNil(preferences.tabletTypography)
-        let maximum = TabletLyricTypography.maximumBlur(level: nil)
-        XCTAssertEqual(maximum, 6)
-        XCTAssertEqual(TabletLyricTypography.blur(distance: 0, maximum: maximum), 0)
-        XCTAssertEqual(TabletLyricTypography.blur(distance: 1, maximum: maximum), 2.1875)
-        XCTAssertEqual(TabletLyricTypography.blur(distance: -1, maximum: maximum), 3.4375)
-        XCTAssertEqual(TabletLyricTypography.blur(distance: 7, maximum: maximum), 6)
-        var transition = AMLLSourceTransition()
-        transition.setTarget(6, duration: 0.12, usesTabletBlurCurve: true)
-        transition.update(0.06)
-        XCTAssertGreaterThan(transition.value, 0)
-        XCTAssertLessThan(transition.value, 3)
-        transition.update(0.06)
-        XCTAssertEqual(transition.value, 6)
+
+        // Verify AMLLFrameEngine applies compact/regular/artworkCenter anchors.
+        let lines = [
+            LyricLine(id: "0", text: "Hello world", start: 0, end: 5,
+                      words: [.init(text: "Hello world", start: 0, end: 5)], precision: .word),
+        ]
+        let doc = AMLLDisplayDocument(lines: lines)
+
+        var compactEnv = AMLLRenderEnvironment(width: 402, height: 800, screenWidth: 402, fontSize: 32)
+        compactEnv.alignPosition = LyricsRenderConfiguration().anchor
+        compactEnv.primaryFontAscent = 30
+        compactEnv.pageAnchorMode = .compact(viewportTopInset: 167)
+        compactEnv.reduceMotion = true
+        var compactEngine = AMLLFrameEngine(document: doc, environment: compactEnv, heights: [60])
+        let compactRowY = compactEngine.render(.init(position: 1, playing: true), delta: 0).rows[0].y
+        XCTAssertEqual(compactRowY - 32 * 0.4, 167 + (800 - 167) * 0.12 - 30, accuracy: 0.2)
+
+        var regularEnv = AMLLRenderEnvironment(width: 834, height: 732, screenWidth: 834, fontSize: 48)
+        regularEnv.alignPosition = 0.20
+        regularEnv.tabletTypography = TabletLyricsLayout(size: CGSize(width: 834, height: 1194), showsLyrics: true, topInset: 24, bottomInset: 20).typography
+        regularEnv.primaryFontAscent = 46
+        regularEnv.pageAnchorMode = .regular
+        regularEnv.reduceMotion = true
+        var regularEngine = AMLLFrameEngine(document: doc, environment: regularEnv, heights: [64])
+        let regularRowY = regularEngine.render(.init(position: 1, playing: true), delta: 0).rows[0].y
+        XCTAssertEqual(regularRowY - 48 * 0.4, 732 * 0.20 - 46, accuracy: 0.2)
+
+        var dualEnv = AMLLRenderEnvironment(width: 591, height: 727, screenWidth: 1194, fontSize: 48)
+        dualEnv.alignPosition = 0.30
+        dualEnv.tabletTypography = TabletLyricTypography(density: 1, mini: false, anchor: 0.30, centersFocus: true,
+                                                         fade: [0, 0.1, 0.9, 1], pageKind: .regularExtended, localArtworkMidY: 214.5)
+        dualEnv.pageAnchorMode = .artworkCenter(localMidY: 214.5)
+        dualEnv.reduceMotion = true
+        var dualEngine = AMLLFrameEngine(document: doc, environment: dualEnv, heights: [64])
+        let dualRowY = dualEngine.render(.init(position: 1, playing: true), delta: 0).rows[0].y
+        XCTAssertEqual(dualRowY - 48 * 0.4, 214.5 - 32, accuracy: 0.2)
+
+        // Immersive layout remains untouched.
+        XCTAssertEqual(ImmersiveLyricsLayout.focusAnchor, 0.15)
+        XCTAssertEqual(ImmersiveLyricsLayout.portraitVideoFocusAnchor, 0.20)
     }
 
     private func assertRect(_ rect: CGRect, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,

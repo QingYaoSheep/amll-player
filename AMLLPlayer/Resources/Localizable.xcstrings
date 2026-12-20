@@ -17048,6 +17048,38 @@
           }
         }
       }
+    },
+    "中/日文启用 27.0 长音强调": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable 27.0 long-note emphasis for CJK"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中/日文启用 27.0 长音强调"
+          }
+        }
+      }
+    },
+    "选择句子的规则；27 与 27.0 Native 逻辑支持重叠多行。": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Line selection rules; 27 and 27.0 Native support overlapping multi-line selection."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择句子的规则；27 与 27.0 Native 逻辑支持重叠多行。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

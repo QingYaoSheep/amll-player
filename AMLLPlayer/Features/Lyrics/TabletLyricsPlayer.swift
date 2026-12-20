@@ -24,8 +24,13 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         configuration.showControls && (layout.mode != .mini || !configuration.showLyrics)
     }
 
+    private var usesNativePadMetrics: Bool {
+        layout.pageKind == .regular || layout.pageKind == .regularExtended
+    }
+
     private var showsFloatingLyricActions: Bool {
-        layout.mode == .wide || (layout.mode == .narrow && size.width - layout.lyrics.maxX >= 56)
+        layout.mode == .wide || layout.pageKind == .regular
+            || (layout.mode == .narrow && size.width - layout.lyrics.maxX >= 56)
     }
 
     var body: some View {
@@ -49,7 +54,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
 
                 place(layout.progress, alignment: .top) {
                     LyricsProgressControl(model: model, snapshot: snapshot, tabletTrackThickness: layout.progressTrackThickness)
-                        .offset(y: (layout.progress.height - 44) / 2)
+                        .offset(y: usesNativePadMetrics ? -8.5 : (layout.progress.height - 44) / 2)
                 }
                 .environment(\.lyricsPageControlsEnabled, controlsVisible)
                 .opacity(controlsVisible ? 1 : 0)
@@ -101,83 +106,144 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
             }
 
             if layout.mode != .mini {
-                HStack(spacing: 0) {
+                HStack(spacing: 4) {
                     if model.selectedMusicService == .appleMusic {
                         AppleMusicCurrentFavorite(model: model)
                             .foregroundStyle(.white.opacity(0.92))
+                            .frame(minWidth: 44, minHeight: 44)
                     } else if model.selectedMusicService == .netease {
                         NetEaseCurrentFavorite(model: model)
-                            .font(.system(size: 20, weight: .semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(.white.opacity(0.92))
+                            .frame(minWidth: 44, minHeight: 44)
                     }
                     LyricsQuickSettingsButton(presentation: quickSettings, systemImage: "ellipsis")
                         .foregroundStyle(.white.opacity(0.92))
+                        .frame(minWidth: 44, minHeight: 44)
                         .accessibilityIdentifier("tabletLyricsSettings")
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, -8)
+                .padding(.trailing, -6)
             }
         }
+        .padding(.leading, layout.pageKind == .regular && showsLyrics ? 14 : 0)
     }
 
-    private var transport: some View {
-        let side = min(layout.buttonSize, max(44, (layout.transportWidth - 8) / 3))
-        let step = max(side, min(layout.transportSpacing, (layout.transportWidth - side) / 2))
-        let outerOffset = min(layout.transportWidth / 2 - 22, max(step + side / 2 + 24, step * 1.72))
-        return ZStack {
-            transportButton("player.previous", image: "backward.fill", side: side, available: snapshot.restrictions.canSkipPrevious) {
-                await model.skipPrevious()
-            }.offset(x: -step)
-            transportButton(snapshot.isPlaying ? "player.pause" : "player.play", image: snapshot.isPlaying ? "pause.fill" : "play.fill",
-                            side: side, available: snapshot.isPlaying ? snapshot.restrictions.canPause : snapshot.restrictions.canResume) {
-                await model.togglePlayPause()
-            }
-            transportButton("player.next", image: "forward.fill", side: side, available: snapshot.restrictions.canSkipNext) {
-                await model.skipNext()
-            }.offset(x: step)
-            if model.selectedMusicService != .spotify, layout.mode != .narrow, layout.transportWidth >= 2 * step + side + 96 {
-                Button {
-                    Task { await model.setShuffle(!snapshot.shuffleEnabled) }
-                } label: {
-                    Label("quickSettings.shuffle", systemImage: "shuffle")
-                        .font(.system(size: 17, weight: .semibold))
-                        .modifier(TabletLyricsActionTarget())
+    @ViewBuilder private var transport: some View {
+        if usesNativePadMetrics {
+            let playSide = max(44, layout.play.width)
+            let glyph = typeSize.isAccessibilitySize ? 32 : 26
+            let fitsOuter = model.selectedMusicService != .spotify
+                && layout.shuffle != nil && layout.repeatButton != nil
+                && layout.progress.width >= (layout.repeatButton!.maxX - layout.shuffle!.minX)
+            ZStack(alignment: .topLeading) {
+                placeAtCenter(layout.previous.midX, layout.previous.midY, size: playSide) {
+                    transportButton("player.previous", image: "backward.fill", side: playSide, glyph: glyph,
+                                    available: snapshot.restrictions.canSkipPrevious) {
+                        await model.skipPrevious()
+                    }
                 }
-                .foregroundStyle(snapshot.shuffleEnabled ? .white : .white.opacity(0.55))
-                .accessibilityAddTraits(snapshot.shuffleEnabled ? .isSelected : [])
-                .disabled(queueModeDisabled)
-                .offset(x: -outerOffset)
-                Menu {
-                    ForEach(MusicRepeatMode.allCases, id: \.self) { mode in
-                        Button {
-                            Task { await model.setRepeat(mode) }
-                        } label: {
-                            if mode == snapshot.repeatMode { Label(mode.title, systemImage: "checkmark") }
-                            else { Text(mode.title) }
+                placeAtCenter(layout.play.midX, layout.play.midY, size: playSide) {
+                    transportButton(snapshot.isPlaying ? "player.pause" : "player.play",
+                                    image: snapshot.isPlaying ? "pause.fill" : "play.fill",
+                                    side: playSide, glyph: glyph,
+                                    available: snapshot.isPlaying ? snapshot.restrictions.canPause : snapshot.restrictions.canResume) {
+                        await model.togglePlayPause()
+                    }
+                }
+                placeAtCenter(layout.next.midX, layout.next.midY, size: playSide) {
+                    transportButton("player.next", image: "forward.fill", side: playSide, glyph: glyph,
+                                    available: snapshot.restrictions.canSkipNext) {
+                        await model.skipNext()
+                    }
+                }
+                if model.selectedMusicService != .spotify, let shuffleRect = layout.shuffle, let repeatRect = layout.repeatButton {
+                    let minX = max(8, layout.progress.minX + 16)
+                    let maxX = min(size.width - 8, layout.progress.maxX - 16)
+                    let shuffleX = fitsOuter ? shuffleRect.midX : max(minX, layout.previous.midX - 58)
+                    let repeatX = fitsOuter ? repeatRect.midX : min(maxX, layout.next.midX + 58)
+                    if shuffleX + 22 <= layout.previous.minX + 8 && repeatX - 22 >= layout.next.maxX - 8 {
+                        placeAtCenter(shuffleX, shuffleRect.midY, size: 44) {
+                            shuffleButton
+                        }
+                        placeAtCenter(repeatX, repeatRect.midY, size: 44) {
+                            repeatMenuButton
                         }
                     }
-                } label: {
-                    Label("quickSettings.repeat", systemImage: snapshot.repeatMode == .one ? "repeat.1" : "repeat")
-                        .font(.system(size: 17, weight: .semibold))
-                        .modifier(TabletLyricsActionTarget())
                 }
-                .foregroundStyle(snapshot.repeatMode == .off ? .white.opacity(0.55) : .white)
-                .accessibilityValue(snapshot.repeatMode.title)
-                .disabled(queueModeDisabled)
-                .offset(x: outerOffset)
             }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
+        } else {
+            let side = min(layout.buttonSize, max(44, (layout.transportWidth - 8) / 3))
+            let step = max(side, min(layout.transportSpacing, (layout.transportWidth - side) / 2))
+            let outerOffset = min(layout.transportWidth / 2 - 22, max(step + side / 2 + 24, step * 1.72))
+            ZStack {
+                transportButton("player.previous", image: "backward.fill", side: side, glyph: max(18, min(side * 0.68, layout.glyphSize)),
+                                available: snapshot.restrictions.canSkipPrevious) {
+                    await model.skipPrevious()
+                }.offset(x: -step)
+                transportButton(snapshot.isPlaying ? "player.pause" : "player.play",
+                                image: snapshot.isPlaying ? "pause.fill" : "play.fill",
+                                side: side, glyph: max(18, min(side * 0.68, layout.glyphSize)),
+                                available: snapshot.isPlaying ? snapshot.restrictions.canPause : snapshot.restrictions.canResume) {
+                    await model.togglePlayPause()
+                }
+                transportButton("player.next", image: "forward.fill", side: side, glyph: max(18, min(side * 0.68, layout.glyphSize)),
+                                available: snapshot.restrictions.canSkipNext) {
+                    await model.skipNext()
+                }.offset(x: step)
+                if model.selectedMusicService != .spotify, layout.mode != .narrow, layout.transportWidth >= 2 * step + side + 96 {
+                    shuffleButton.offset(x: -outerOffset)
+                    repeatMenuButton.offset(x: outerOffset)
+                }
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.plain)
+            .frame(width: layout.transportWidth, height: side)
+            .offset(x: layout.transportCenter.x - layout.transportWidth / 2, y: layout.transportCenter.y - side / 2)
         }
-        .labelStyle(.iconOnly)
-        .buttonStyle(.plain)
-        .frame(width: layout.transportWidth, height: side)
-        .offset(x: layout.transportCenter.x - layout.transportWidth / 2, y: layout.transportCenter.y - side / 2)
     }
 
-    private func transportButton(_ label: LocalizedStringKey, image: String, side: CGFloat, available: Bool,
+    private var shuffleButton: some View {
+        Button {
+            Task { await model.setShuffle(!snapshot.shuffleEnabled) }
+        } label: {
+            Label("quickSettings.shuffle", systemImage: "shuffle")
+                .font(.system(size: 17, weight: .semibold))
+                .modifier(TabletLyricsActionTarget())
+        }
+        .foregroundStyle(snapshot.shuffleEnabled ? .white : .white.opacity(0.55))
+        .accessibilityAddTraits(snapshot.shuffleEnabled ? .isSelected : [])
+        .disabled(queueModeDisabled)
+    }
+
+    private var repeatMenuButton: some View {
+        Menu {
+            ForEach(MusicRepeatMode.allCases, id: \.self) { mode in
+                Button {
+                    Task { await model.setRepeat(mode) }
+                } label: {
+                    if mode == snapshot.repeatMode { Label(mode.title, systemImage: "checkmark") }
+                    else { Text(mode.title) }
+                }
+            }
+        } label: {
+            Label("quickSettings.repeat", systemImage: snapshot.repeatMode == .one ? "repeat.1" : "repeat")
+                .font(.system(size: 17, weight: .semibold))
+                .modifier(TabletLyricsActionTarget())
+        }
+        .foregroundStyle(snapshot.repeatMode == .off ? .white.opacity(0.55) : .white)
+        .accessibilityValue(snapshot.repeatMode.title)
+        .disabled(queueModeDisabled)
+    }
+
+    private func transportButton(_ label: LocalizedStringKey, image: String, side: CGFloat, glyph: CGFloat, available: Bool,
                                  action: @escaping @MainActor () async -> Void) -> some View {
         Button { Task { await action() } } label: {
             Label(label, systemImage: image)
-                .font(.system(size: max(18, min(side * 0.68, layout.glyphSize)), weight: .semibold))
+                .font(.system(size: glyph, weight: .semibold))
                 .modifier(PlayPauseSymbolTransition())
                 .frame(width: side, height: side)
                 .contentShape(Rectangle())
@@ -191,8 +257,8 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
     }
 
     @ViewBuilder private var bottomBar: some View {
-        let barY = max(0, size.height - bottomInset - 48)
         if layout.mode == .mini {
+            let barY = max(0, size.height - bottomInset - 48)
             let leftColumn = size.width / 2
             let actionWidth = min(leftColumn, 248)
             HStack(spacing: 4) {
@@ -217,26 +283,29 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
             .offset(x: leftColumn / 2 - actionWidth / 2, y: barY)
             .zIndex(1)
         } else {
-            let leadingInset = layout.mode == .wide
-                ? max(16, (showsLyrics ? layout.cover.minX : 0.038 * size.width) - 10)
-                : max(16, layout.lyrics.minX - 10)
-            let trailingInset = max(16, 0.024 * size.width)
-            HStack(spacing: 0) {
-                Button(action: onDevices) {
-                    Label("player.devices", systemImage: "airplayaudio")
-                        .font(.system(size: 19, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.82))
-                        .modifier(TabletLyricsActionTarget())
+            ZStack(alignment: .topLeading) {
+                placeAtCenter(layout.route.midX, layout.route.midY, size: 44) {
+                    Button(action: onDevices) {
+                        Label("player.devices", systemImage: "airplayaudio")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.82))
+                            .frame(width: 38, height: 38)
+                            .modifier(TabletLyricsActionTarget())
+                    }
+                    .accessibilityIdentifier("tabletLyricsDevices")
                 }
-                .accessibilityIdentifier("tabletLyricsDevices")
-                Spacer(minLength: 0)
-                HStack(spacing: 4) {
+
+                placeAtCenter(layout.lyricsButton.midX, layout.lyricsButton.midY, size: 44) {
                     lyricsToggleButton
-                    if model.selectedMusicService != .spotify {
+                }
+
+                if model.selectedMusicService != .spotify {
+                    placeAtCenter(layout.queueButton.midX, layout.queueButton.midY, size: 44) {
                         Button { quickSettings.openQueue(reduceMotion: reduceMotion) } label: {
                             Label("quickSettings.queue", systemImage: "list.bullet")
                                 .font(.system(size: 19, weight: .semibold))
                                 .foregroundStyle(.white.opacity(0.82))
+                                .frame(width: 38, height: 38)
                                 .modifier(TabletLyricsActionTarget())
                         }
                         .accessibilityIdentifier("tabletLyricsQueue")
@@ -245,10 +314,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.plain)
-            .padding(.leading, leadingInset)
-            .padding(.trailing, trailingInset)
-            .frame(width: size.width, height: 44)
-            .offset(x: 0, y: barY)
+            .frame(width: size.width, height: size.height, alignment: .topLeading)
             .zIndex(1)
         }
     }
@@ -262,7 +328,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
                 .labelStyle(.iconOnly)
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(configuration.showLyrics ? Color.black.opacity(0.84) : .white.opacity(0.78))
-                .frame(width: 34, height: 34)
+                .frame(width: 38, height: 38)
                 .background(
                     Circle()
                         .fill(configuration.showLyrics ? Color.white.opacity(0.88) : Color.clear)
@@ -275,10 +341,6 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
     }
 
     private var floatingLyricActions: some View {
-        let topY = layout.mode == .wide ? max(topInset, 0.08 * size.height) : layout.lyrics.minY + 12
-        let trailing = layout.mode == .wide
-            ? max(14, 0.024 * size.width)
-            : max(8, (size.width - layout.lyrics.maxX - 44) / 2)
         let auxActive = configuration.translation || configuration.romanization
         return VStack(spacing: 8) {
             Button(action: onSearch) {
@@ -348,7 +410,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         .opacity(showsLyrics ? 1 : 0)
         .allowsHitTesting(configuration.showLyrics)
         .accessibilityHidden(!configuration.showLyrics)
-        .offset(x: max(0, size.width - trailing - 44), y: topY)
+        .offset(x: max(0, size.width - layout.floatingActionsTrailing - 44), y: layout.floatingActionsTop)
         .zIndex(1)
     }
 
@@ -356,30 +418,36 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         let device = snapshot.device
         if model.selectedMusicService != .spotify || (device?.supportsVolume == true && device?.volumePercent != nil) {
             place(track, alignment: .center) {
-                if model.selectedMusicService == .spotify, let device, let volume = device.volumePercent {
-                    LyricsVolumeControl(model: model, device: device, volume: volume,
-                                        tabletTrackThickness: layout.progressTrackThickness, showsIcons: false)
-                } else {
-                    LyricsSystemVolumeControl(tabletTrackThickness: layout.progressTrackThickness)
+                HStack(spacing: 8) {
+                    Image(systemName: "speaker.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                    if model.selectedMusicService == .spotify, let device, let volume = device.volumePercent {
+                        LyricsVolumeControl(model: model, device: device, volume: volume,
+                                            tabletTrackThickness: layout.progressTrackThickness, showsIcons: false)
+                    } else {
+                        LyricsSystemVolumeControl(tabletTrackThickness: layout.progressTrackThickness)
+                    }
+                    Image(systemName: "speaker.wave.3.fill")
+                        .font(.system(size: 15))
+                        .foregroundStyle(.white.opacity(0.65))
+                        .frame(width: 20)
+                        .accessibilityHidden(true)
                 }
             }
-            speaker("speaker.fill", x: track.minX - 15 * layout.scale, y: track.midY, glyph: 13)
-            speaker("speaker.wave.3.fill", x: track.maxX + 13 * layout.scale, y: track.midY, glyph: 17)
         }
-    }
-
-    private func speaker(_ symbol: String, x: CGFloat, y: CGFloat, glyph: CGFloat) -> some View {
-        let size = 28 * layout.scale
-        return Image(systemName: symbol).font(.system(size: glyph * layout.scale))
-            .foregroundStyle(.white.opacity(0.65))
-            .frame(width: size, height: size)
-            .offset(x: x - size / 2, y: y - size / 2)
-            .accessibilityHidden(true).allowsHitTesting(false)
     }
 
     private func place<V: View>(_ rect: CGRect, alignment: Alignment, @ViewBuilder content: () -> V) -> some View {
         content().frame(width: rect.width, height: rect.height, alignment: alignment)
             .offset(x: rect.minX, y: rect.minY)
+    }
+
+    private func placeAtCenter<V: View>(_ x: CGFloat, _ y: CGFloat, size: CGFloat, @ViewBuilder content: () -> V) -> some View {
+        content().frame(width: size, height: size, alignment: .center)
+            .offset(x: x - size / 2, y: y - size / 2)
     }
 }
 

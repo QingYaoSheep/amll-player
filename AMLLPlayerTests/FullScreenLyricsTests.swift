@@ -36,7 +36,11 @@ final class FullScreenLyricsTests: XCTestCase {
     }
 
     func testPackingIsStableBoundedAndNonOverlapping() {
-        let sizes = (0..<16).map { CGSize(width: 38 + $0 * 14, height: 55 + $0 % 3 * 18) }
+        let sizes: [CGSize] = (0..<16).map { index in
+            let width = CGFloat(38 + index * 14)
+            let height = CGFloat(55 + (index % 3) * 18)
+            return CGSize(width: width, height: height)
+        }
         for area in [CGSize(width: 292, height: 160), CGSize(width: 640, height: 810)] {
             for rtl in [true, false] {
                 let result = FullScreenPacking.best(sizes, in: area, trailing: rtl, rtl: rtl)

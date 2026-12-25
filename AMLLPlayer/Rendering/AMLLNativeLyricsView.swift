@@ -264,6 +264,7 @@ final class AMLLNativeCanvas: UIView {
     deinit { NotificationCenter.default.removeObserver(self) }
 
     @objc private func releaseOffscreenResources() {
+        fullStage?.releaseOffscreenResources(engine)
         retainedRows.removeAll()
         retainedOrder.removeAll()
         #if DEBUG
@@ -280,12 +281,14 @@ final class AMLLNativeCanvas: UIView {
     }
 
     @objc private func refreshAfterActivation() {
+        fullStage?.invalidateVisuals()
         rowViews.values.forEach { $0.invalidateVisualCache() }
         needsFrame = true
         syncLink()
     }
 
     @objc private func contrastDidChange() {
+        fullStage?.invalidateVisuals()
         engine?.resize(environment: renderEnvironment(), heights: heights)
         rowViews.values.forEach { $0.invalidateVisualCache() }
         needsFrame = true
@@ -806,7 +809,7 @@ final class AMLLNativeCanvas: UIView {
         } else { singleLine }
         let targetMix: CGFloat = fullStage != nil && !state.browsing ? 1 : 0
         if stageMix != targetMix {
-            let step = reanchored || reduceMotion || delta == 0 ? 1 : CGFloat(delta / 0.19)
+            let step = reanchored || reduceMotion ? 1 : CGFloat(max(0, delta) / 0.19)
             stageMix += min(step, max(0, targetMix - stageMix)) - min(step, max(0, stageMix - targetMix))
             if stageMix != targetMix { needsFrame = true }
             if stageMix == 1 { layer.mask = nil }
@@ -948,11 +951,11 @@ final class AMLLNativeCanvas: UIView {
                                   height: max(1, bounds.height - top - 18))
                 stage.render(state: state, engine: engine!, area: area, configuration: configuration,
                              auxiliary: auxiliaryFade, hdr: hdr, renderer: brightness > 1 ? hdrRenderer : nil,
-                             language: documentLanguage, time: engine!.runStore.draftTime ?? state.lyricTime,
-                             reset: reanchored, reduceMotion: reduceMotion)
+                             language: documentLanguage, time: input.progressDraft.map { $0 - input.offset } ?? state.lyricTime,
+                             reset: reanchored, scrubbing: input.progressDraft != nil, reduceMotion: reduceMotion)
                 if stage.needsRefresh { needsFrame = true }
                 bringSubviewToFront(stage)
-            } else if !stage.subviews.isEmpty { stage.clear(engine) }
+            } else if stage.hasLyrics || stage.resourceBytes > 0 { stage.clear(engine) }
         }
         auxiliaryBlurStarters.removeAll()
         auxiliaryReflow.finishFrame(visible: indexes)
@@ -1492,6 +1495,31 @@ final class AMLLNativeCanvas: UIView {
     }
 }
 
+extension AMLLFrameState.Row {
+    /// Reuse the body release only for matching end times.
+    func pronunciation(cue: LyricLine, time: Double, start: Double, end: Double,
+                       bodyEnd: Double, animated: Bool) -> Self {
+        var independent = self
+        var clock = AMLLWordAnimationClock()
+        if !animated || (time >= start && time < end) {
+            clock.enable(at: time - cue.start)
+        } else if time >= end {
+            clock.enable(at: end - cue.start)
+            clock.disable()
+            let matchingRelease = abs(end - bodyEnd) < 0.001 && !wordClock.enabled
+            clock.advance(matchingRelease ? max(time - end, wordClock.reverseElapsed) : time - end,
+                          playing: false)
+        }
+        independent.wordClock = clock
+        // Pronunciation can still be singing after the body has left.
+        independent.blossomWordExit = nil
+        independent.fillComplete = cue.precision == .word && time >= end
+        independent.hdrHold = animated && independent.fillComplete && hdrHold
+        independent.active = time >= start && time < end
+        return independent
+    }
+}
+
 /// The original line and the generated TTML cue are separate native rows.
 /// Only their geometry is grouped for AMLL's focus/scroll layout.
 @MainActor
@@ -1760,23 +1788,8 @@ private final class AMLLCompositeRow: UIView, UIGestureRecognizerDelegate {
         let time = animated ? runStore.draftTime ?? lyricTime : lyricTime
         let start = timing?.lowerBound ?? cue.start
         let end = timing?.upperBound ?? cue.end
-        var independent = row
-        var clock = AMLLWordAnimationClock()
-        if !animated || (time >= start && time < end) {
-            clock.enable(at: time - cue.start)
-        } else if time >= end {
-            clock.enable(at: end - cue.start)
-            clock.disable()
-            let matchingRelease = abs(end - bodyEnd) < 0.001 && !row.wordClock.enabled
-            clock.advance(matchingRelease ? max(time - end, row.wordClock.reverseElapsed) : time - end,
-                          playing: false)
-        }
-        independent.wordClock = clock
-        // Pronunciation can still be singing after the body has left.
-        independent.blossomWordExit = nil
-        independent.fillComplete = cue.precision == .word && time >= end
-        independent.hdrHold = animated && independent.fillComplete && row.hdrHold
-        independent.active = time >= start && time < end
+        var independent = row.pronunciation(cue: cue, time: time, start: start, end: end,
+                                           bodyEnd: bodyEnd, animated: animated)
         if cue.precision == .line, !independent.active {
             independent.opacity *= row.darkAlpha
         }

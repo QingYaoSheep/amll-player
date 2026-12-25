@@ -31,18 +31,18 @@ struct LyricsAppearanceView: View {
 
     var body: some View {
         SettingsPage {
-            SettingsSection("显示模式") {
+            SettingsSection("render.displayMode") {
                 SettingsGroup {
-                    Picker("显示模式", selection: Binding(
+                    Picker("render.displayMode", selection: Binding(
                         get: { preferences.configuration.fullScreenLyrics == true },
                         set: { preferences.configuration.fullScreenLyrics = $0 }
-                    )) {
-                        Text("滚动歌词").tag(false)
-                        Text("全屏歌词").tag(true)
+                    ).hapticSelection()) {
+                        Text("render.displayMode.scrolling").tag(false)
+                        Text("render.displayMode.fullScreen").tag(true)
                     }
                     .pickerStyle(.menu)
                     .accessibilityIdentifier("lyricsDisplayMode")
-                    .settingsPickerRow("显示模式", icon: "text.viewfinder", iconColor: MusicProductStyle.accent)
+                    .settingsPickerRow("render.displayMode", icon: "text.viewfinder", iconColor: MusicProductStyle.accent)
                 }
             }
 

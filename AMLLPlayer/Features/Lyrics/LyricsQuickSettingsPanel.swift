@@ -365,7 +365,7 @@ struct LyricsQuickSettingsPanel: View {
         controlTiles {
             appearanceButton("render.showLyrics", symbol: "text.quote", id: "toggleLyricsVisibility",
                              value: setting(\.showLyrics))
-            appearanceButton("全屏歌词", symbol: "text.viewfinder", id: "quickSettingsFullScreenLyrics",
+            appearanceButton("render.displayMode.fullScreen", symbol: "text.viewfinder", id: "quickSettingsFullScreenLyrics",
                              value: Binding(
                                  get: { configuration.fullScreenLyrics == true },
                                  set: { model.renderPreferences.configuration.fullScreenLyrics = $0 }

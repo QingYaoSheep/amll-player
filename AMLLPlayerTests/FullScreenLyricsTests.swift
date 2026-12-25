@@ -87,6 +87,10 @@ final class FullScreenLyricsTests: XCTestCase {
         var time = 0.0
         for canvas in [rolling, full] {
             window.addSubview(canvas)
+            // Layout can synchronously draw a zero-delta frame when a row
+            // is added. Only the replay clock should sample this timestamp.
+            canvas.drivesFramesExternally = true
+            canvas.exportRasterScale = window.screen.scale
             canvas.performanceRecordingEnabled = true
             canvas.position = { time }
         }
@@ -104,6 +108,10 @@ final class FullScreenLyricsTests: XCTestCase {
                 let input = AMLLPlayerInput(position: 0, playing: true, seekRevision: revision, seekPosition: 0)
                 canvas.configure(document: document, configuration: configuration, input: input, active: false, reduceMotion: false)
             }
+            var rollingFrames = 0
+            var fullFrames = 0
+            rolling.frameObserver = { _ in rollingFrames += 1 }
+            full.frameObserver = { _ in fullFrames += 1 }
             var frame = 0
             while time < 4.4 {
                 let dt = [1.0 / 120, 1.0 / 60, 0.011, 0.031][frame % 4]
@@ -111,6 +119,8 @@ final class FullScreenLyricsTests: XCTestCase {
                 frame += 1
                 rolling.advanceFrame(delta: dt)
                 full.advanceFrame(delta: dt)
+                XCTAssertEqual(rollingFrames, frame)
+                XCTAssertEqual(fullFrames, frame)
                 let a = try XCTUnwrap(rolling.frameState)
                 let b = try XCTUnwrap(full.frameState)
                 XCTAssertEqual(a.focusGroup, b.focusGroup)

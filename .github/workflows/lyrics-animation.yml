@@ -111,11 +111,16 @@ jobs:
 
   regression:
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Verify Xcode 27
-        run: xcodebuild -version | head -1 | grep -E '^Xcode 27\.'
+        run: |
+          xcodebuild -version
+          xcodebuild -version | grep -Fx 'Build version 27C47'
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 27.3 ]]
       - name: Prepare Metal compiler
         run: xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Generate project

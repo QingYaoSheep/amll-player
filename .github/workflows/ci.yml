@@ -12,6 +12,8 @@ jobs:
   xcode-27:
     name: ${{ matrix.name }}
     runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
     timeout-minutes: 90
     concurrency:
       group: swiftui-ci-${{ github.ref }}-${{ matrix.variant }}
@@ -20,14 +22,17 @@ jobs:
       cancel-in-progress: ${{ matrix.variant == 'direct' }}
     strategy:
       fail-fast: false
+      # On a single available Mac, finish the direct package before tests
+      # can occupy the runner for the full simulator suite.
+      max-parallel: 1
       matrix:
         include:
-          - name: iOS 27 / Tests then IPA
-            variant: tested
-            run-tests: true
           - name: iOS 27 / Direct IPA
             variant: direct
             run-tests: false
+          - name: iOS 27 / Tests then IPA
+            variant: tested
+            run-tests: true
 
     steps:
       - uses: actions/checkout@v4
@@ -42,10 +47,11 @@ jobs:
         run: |
           XCODE_VERSION="$(xcodebuild -version)"
           echo "$XCODE_VERSION"
-          [[ "$XCODE_VERSION" == Xcode\ 27.* ]]
+          grep -Fx 'Xcode 27.3' <<< "$XCODE_VERSION"
+          grep -Fx 'Build version 27C47' <<< "$XCODE_VERSION"
           SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
           echo "iOS SDK: $SDK_VERSION"
-          [[ "$SDK_VERSION" == 27.* ]]
+          [[ "$SDK_VERSION" == 27.3 ]]
 
       - name: Install Metal toolchain
         run: |

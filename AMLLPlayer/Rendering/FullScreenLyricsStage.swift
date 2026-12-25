@@ -9,15 +9,13 @@ final class FullScreenLyricsStage: UIView {
         var boxes: [CGRect] = []
         var height: CGFloat = 0
         var exit: Double?
-        let allowed: Double
-        let group: Int
+        var allowed: Double
         let start: Double
         let end: Double
         let timed: Bool
         let background: Bool
 
-        init(group: Int, allowed: Double, start: Double, end: Double, timed: Bool, background: Bool) {
-            self.group = group
+        init(allowed: Double, start: Double, end: Double, timed: Bool, background: Bool) {
             self.allowed = allowed
             self.start = start
             self.end = end
@@ -63,10 +61,15 @@ final class FullScreenLyricsStage: UIView {
                                                 preservesWordTiming: true, centered: true)
                 let view = AMLLNativeRow(line: line, layout: layout, scale: scale, isRomanization: kind == .romanization)
                 size = layout.size
-                surface = view
+                // NativeRow updates its own alpha during SDR/HDR compositing.
+                // Keep word arrival and whole-stanza departure on a parent layer.
+                let container = UIView(frame: CGRect(origin: .zero, size: layout.size))
+                container.addSubview(view)
+                surface = container
                 native = view
             }
             surface.isUserInteractionEnabled = false
+            surface.alpha = 0
             surface.layer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         }
     }
@@ -82,6 +85,7 @@ final class FullScreenLyricsStage: UIView {
     private var rasterScale: CGFloat = 2
     private var pointSize: CGFloat = 48
     private var bodyCount: [Int: Int] = [:]
+    private var preparedIndex: Int?
     private(set) var needsRefresh = false
     private(set) var hasLyrics = false
     var resourceBytes: Int {
@@ -109,6 +113,7 @@ final class FullScreenLyricsStage: UIView {
         }
         order = []
         bodyCount = [:]
+        preparedIndex = nil
         lastFrame = nil
         hasLyrics = false
     }
@@ -167,12 +172,12 @@ final class FullScreenLyricsStage: UIView {
         return result.contains { !$0.isEmpty } ? result : nil
     }
 
-    private func makeStanza(index: Int, group: Int, allowed: Double, document: AMLLDisplayDocument,
+    private func makeStanza(index: Int, allowed: Double, document: AMLLDisplayDocument,
                             settings: LyricsRenderConfiguration) -> Stanza {
         let line = document.lines[index]
         let units = words(index, line: line)
         let timed = line.precision == .word && !line.words.isEmpty
-        let stanza = Stanza(group: group, allowed: allowed, start: document.actualLineStarts[index],
+        let stanza = Stanza(allowed: allowed, start: document.actualLineStarts[index],
                             end: document.actualLineEnds[index], timed: timed, background: line.isBackground)
         let cue = cues[index]
         let mapped = settings.romanization ? pronunciations(units, line: line, cue: cue) : nil
@@ -186,7 +191,6 @@ final class FullScreenLyricsStage: UIView {
             let piece = Piece(line: fragment, key: key, ordinal: position, kind: kind, font: font,
                               configuration: content, scale: rasterScale, limit: limit)
             stanza.pieces.append(piece)
-            addSubview(piece.surface)
         }
         let emphasis = units.indices.max { units[$0].duration < units[$1].duration }
         bodyCount[index] = units.count
@@ -194,6 +198,12 @@ final class FullScreenLyricsStage: UIView {
             var fragment = line
             fragment.text = unit.text
             fragment.words = unit.nodes.map { line.words[$0] }
+            if !fragment.words.isEmpty {
+                fragment.words[0].text = String(fragment.words[0].text.drop(while: { $0.isWhitespace }))
+                let last = fragment.words.count - 1
+                while fragment.words[last].text.last?.isWhitespace == true { fragment.words[last].text.removeLast() }
+                fragment.text = fragment.words.map(\.text).joined()
+            }
             fragment.translation = ""
             fragment.romanization = ""
             fragment.generatedRomanization = nil
@@ -336,22 +346,51 @@ final class FullScreenLyricsStage: UIView {
             next.append(i)
             next += voices.filter { document.actualLineStarts[$0] >= start }
         }
-        if let candidate, wordCache[candidate] == nil { _ = words(candidate, line: document.lines[candidate]) }
+        // Preserve genuine overlaps. An advanced selection that does not
+        // overlap in media time replaces the outgoing phrase in the same slot.
+        if next.count > 1, let entering = next.last(where: {
+            !document.lines[$0].isBackground && document.actualLineStarts[$0] > time
+        }) {
+            let threshold = document.actualLineStarts[entering]
+            next.removeAll { index in
+                guard let group = rows[index]?.groupIndex else { return false }
+                let main = document.groups[group].main
+                return main != entering && document.actualLineEnds[main] <= threshold
+                    && document.voices[group].allSatisfy { document.actualLineEnds[$0] <= threshold }
+            }
+        }
+        if let prepared = preparedIndex, !next.contains(prepared),
+           (document.actualLineStarts[prepared] < time || document.actualLineStarts[prepared] > time + 2) {
+            remove(prepared, engine: engine)
+            preparedIndex = nil
+        }
         for index in next {
-            guard let row = rows[index] else { continue }
-            if stanzas[index] == nil {
+            guard rows[index] != nil else { continue }
+            if stanzas[index] == nil || preparedIndex == index {
                 let start = document.actualLineStarts[index]
                 let entry = first || time >= start ? start - 0.5 : time
-                stanzas[index] = makeStanza(index: index, group: row.groupIndex, allowed: entry,
-                                             document: document, settings: settings)
+                if preparedIndex == index {
+                    stanzas[index]?.allowed = entry
+                    preparedIndex = nil
+                } else {
+                    stanzas[index] = makeStanza(index: index, allowed: entry,
+                                                 document: document, settings: settings)
+                }
+                stanzas[index]?.pieces.forEach { addSubview($0.surface) }
                 order.removeAll()
             }
             stanzas[index]?.exit = nil
         }
+        if let candidate, preparedIndex == nil, stanzas[candidate] == nil,
+           !first, !state.browsing, next == order, resourceBytes < 24 * 1024 * 1024 {
+            preparedIndex = candidate
+            stanzas[candidate] = makeStanza(index: candidate, allowed: time,
+                                             document: document, settings: settings)
+        }
         updateTargets(next, area: area, document: document)
         hasLyrics = !next.isEmpty
         let rate: CGFloat = reduceMotion || first ? 1 : CGFloat(1 - exp(-max(0, elapsed) * 21))
-        for index in Array(stanzas.keys) {
+        for index in Array(stanzas.keys) where index != preparedIndex {
             guard let stanza = stanzas[index] else { continue }
             if !next.contains(index) {
                 let exit = stanza.exit ?? now
@@ -404,7 +443,8 @@ final class FullScreenLyricsStage: UIView {
                     previous = piece
                 }
                 let dy = reduceMotion ? 0 : min(18, rect.height * 0.24) * CGFloat(1 - reveal)
-                piece.surface.center = CGPoint(x: rect.midX, y: rect.midY + dy)
+                let auxiliaryOffset = piece.kind.map { CGFloat(auxiliary.geometry($0).position - 1) * min(16, rect.height) } ?? 0
+                piece.surface.center = CGPoint(x: rect.midX, y: rect.midY + dy + (reduceMotion ? 0 : auxiliaryOffset))
                 let size = rect.width / max(1, piece.size.width)
                 piece.surface.transform = CGAffineTransform(scaleX: size, y: size)
                 guard let native = piece.native, opacity > 0 else { continue }

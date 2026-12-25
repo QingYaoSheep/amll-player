@@ -25,7 +25,7 @@ final class FullScreenLyricsTests: XCTestCase {
                                      utf16End: 2, sourceNodeIndexes: [0, 1], language: "zh")
         let units = FullScreenWord.segment(line, tokens: [token])
         XCTAssertEqual(units.flatMap(\.nodes), [0, 1, 2])
-        XCTAssertTrue(units.first?.nodes.contains(1) == true)
+        XCTAssertEqual(units.first?.nodes, [0, 1])
         XCTAssertEqual(units.first?.start, 12)
         XCTAssertEqual(line.words, words)
         let text = "夏の夜 🌗 cafe\u{301} مرحبا"
@@ -62,6 +62,66 @@ final class FullScreenLyricsTests: XCTestCase {
     }
 
     #if DEBUG
+    @MainActor
+    func testSelectionAndClockParityAcrossPresetChanges() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "a", text: "Moonlight", start: 0.5, end: 2, words: [
+                .init(text: "Moon", start: 0.5, end: 1), .init(text: "light", start: 1, end: 2)
+            ], precision: .word),
+            .init(id: "b", text: "星光", start: 1.6, end: 3, words: [
+                .init(text: "星", start: 1.6, end: 2), .init(text: "光", start: 2, end: 3)
+            ], precision: .word),
+            .init(id: "bg", text: "oh", start: 1.8, end: 2.6, isBackground: true),
+            .init(id: "c", text: "夜の海", start: 3, end: 4)
+        ]
+        let rect = CGRect(x: 0, y: 0, width: 390, height: 560)
+        let window = UIWindow(frame: rect)
+        let rolling = AMLLNativeCanvas(frame: rect)
+        let full = AMLLNativeCanvas(frame: rect)
+        full.fullScreenLyrics = true
+        var time = 0.0
+        for canvas in [rolling, full] {
+            window.addSubview(canvas)
+            canvas.performanceRecordingEnabled = true
+            canvas.position = { time }
+        }
+        let presets: [LyricsBlossomAnimationOptions.Preset?] = [nil, .appleMusic164, .advance, .appleMusic264, .appleMusic27, .appleMusic273Native]
+        for (revision, preset) in presets.enumerated() {
+            var configuration = LyricsRenderConfiguration()
+            if let preset {
+                configuration.selectAnimationStyle(.appleMusic164)
+                var options = LyricsBlossomAnimationOptions()
+                options.apply(preset)
+                configuration.appleMusicAnimation = options
+            }
+            time = 0
+            for canvas in [rolling, full] {
+                let input = AMLLPlayerInput(position: 0, playing: true, seekRevision: revision, seekPosition: 0)
+                canvas.configure(document: document, configuration: configuration, input: input, active: false, reduceMotion: false)
+            }
+            var frame = 0
+            while time < 4.4 {
+                let dt = [1.0 / 120, 1.0 / 60, 0.011, 0.031][frame % 4]
+                time += dt
+                frame += 1
+                rolling.advanceFrame(delta: dt)
+                full.advanceFrame(delta: dt)
+                let a = try XCTUnwrap(rolling.frameState)
+                let b = try XCTUnwrap(full.frameState)
+                XCTAssertEqual(a.focusGroup, b.focusGroup)
+                XCTAssertEqual(a.rows.map(\.visualFocus), b.rows.map(\.visualFocus))
+                XCTAssertEqual(a.rows.map(\.wordClock), b.rows.map(\.wordClock))
+            }
+        }
+        for canvas in [rolling, full] {
+            let stats = canvas.performanceSummary
+            XCTAssertGreaterThan(stats.frames, 0)
+            print("Fullscreen=\(canvas.fullScreenLyrics) CPU(ms) \(stats.cpu) cache(bytes) \(stats.peakCacheBytes)")
+            canvas.stop()
+        }
+    }
+
     @MainActor
     func testProductionCanvasFollowsBothStylesAndReturnsFromBrowsing() throws {
         var document = LyricsRenderFixture.document

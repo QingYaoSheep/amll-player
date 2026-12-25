@@ -28,8 +28,17 @@ struct FullScreenWord {
             for word in line.words { boundaries.append(boundaries.last! + word.text.utf16.count) }
             // A provider node or mapped pronunciation must have exactly one owner.
             let legal = Set(boundaries)
-            starts.removeAll { offset in
-                !legal.contains(offset) || tokens.contains { $0.utf16Start < offset && offset < $0.utf16End }
+            starts = starts.compactMap { offset in
+                // A separator may be attached to either provider node.
+                // Move only through spaces, never across a spoken syllable.
+                var boundary = offset
+                while boundary > 0 && !legal.contains(boundary) {
+                    let c = ns.character(at: boundary - 1)
+                    guard c == 32 || c == 9 else { return nil }
+                    boundary -= 1
+                }
+                if tokens.contains(where: { $0.utf16Start < boundary && boundary < $0.utf16End }) { return nil }
+                return boundary
             }
         }
         starts.append(ns.length)

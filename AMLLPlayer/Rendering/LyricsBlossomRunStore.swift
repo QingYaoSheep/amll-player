@@ -32,6 +32,8 @@ final class LyricsBlossomRunStore {
         var clock: Float?
     }
     private var entries: [String: Entry] = [:]
+
+    func discardRun(_ key: String) { entries.removeValue(forKey: key) }
     private var frame: Frame?
     private var retargetingRows: Set<Int> = []
     private var entryResyncRows: Set<Int> = []

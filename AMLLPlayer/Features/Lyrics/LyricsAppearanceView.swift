@@ -31,6 +31,21 @@ struct LyricsAppearanceView: View {
 
     var body: some View {
         SettingsPage {
+            SettingsSection("显示模式") {
+                SettingsGroup {
+                    Picker("显示模式", selection: Binding(
+                        get: { preferences.configuration.fullScreenLyrics == true },
+                        set: { preferences.configuration.fullScreenLyrics = $0 }
+                    )) {
+                        Text("滚动歌词").tag(false)
+                        Text("全屏歌词").tag(true)
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("lyricsDisplayMode")
+                    .settingsPickerRow("显示模式", icon: "text.viewfinder", iconColor: MusicProductStyle.accent)
+                }
+            }
+
             SettingsSection("render.typography") {
                 SettingsGroup {
                     Toggle("render.bold", isOn: $preferences.configuration.bold.hapticSelection())

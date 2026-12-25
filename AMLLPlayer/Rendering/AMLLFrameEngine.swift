@@ -421,6 +421,11 @@ struct AMLLFrameEngine {
     private var scrollMinimum = 0.0
     private var scrollMaximum = 0.0
     private var lastInteraction = 0.0
+    // Keep the selector's motion tickets even when presentation doesn't scroll.
+    func retainsFocus(_ group: Int) -> Bool {
+        motions.indices.contains(group) && (motions[group].mainFocusRetained || visualFocus == group)
+    }
+
     private var browsing = false
     private var touching = false
     private var resumeAtLineStart: Double?

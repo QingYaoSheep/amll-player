@@ -19,6 +19,7 @@ struct AMLLNativeLyricsView: UIViewRepresentable {
     var targetFPS = 120
     var resumeToken = 0
     var fadeTop: CGFloat?
+    var fullScreenLyrics = false
     var created: (AMLLNativeCanvas) -> Void = { _ in }
     var browsing: (Bool) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,6 +32,7 @@ struct AMLLNativeLyricsView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: AMLLNativeCanvas, context _: Context) {
+        view.fullScreenLyrics = fullScreenLyrics
         view.position = position
         view.playbackFrame = playbackFrame
         view.onInteraction = interaction
@@ -94,6 +96,24 @@ final class AMLLNativeCanvas: UIView {
     }()
     private var input = AMLLPlayerInput(position: 0, playing: false)
     private var engine: AMLLFrameEngine?
+    private var fullStage: FullScreenLyricsStage?
+    private var stageMix: CGFloat = 0
+    private var stageDocumentChanged = true
+    var fullScreenLyrics = false {
+        didSet {
+            guard fullScreenLyrics != oldValue else { return }
+            dirty = true
+            needsFrame = true
+            fadeSize = .zero
+            if !fullScreenLyrics {
+                fullStage?.clear(engine)
+                fullStage?.removeFromSuperview()
+                fullStage = nil
+                stageMix = 0
+            }
+            setNeedsLayout()
+        }
+    }
     fileprivate struct RowLayouts {
         var original: AMLLCoreTextLayout
         var romanization: AMLLCoreTextLayout?
@@ -303,6 +323,7 @@ final class AMLLNativeCanvas: UIView {
             || self.desktopSettings?.mode != desktopSettings?.mode
         if documentChanged || regroup || creditsChanged || self.configuration.obsceneWordMask != configuration.obsceneWordMask {
             hdrTime = nil
+            stageDocumentChanged = true
             source = document
             sourceVersion = documentVersion
             romanizationCues = Dictionary(document.romanizationTTMLTrack?.cues.map {
@@ -415,6 +436,18 @@ final class AMLLNativeCanvas: UIView {
                 PlaybackSeekDiagnostics.shared.record("canvas-engine-created", actual: input.position, canvas: canvasID)
             } else {
                 engine?.resize(environment: environment, heights: heights)
+            }
+            if fullScreenLyrics {
+                let stage = fullStage ?? FullScreenLyricsStage(frame: bounds)
+                stage.frame = bounds
+                stage.isUserInteractionEnabled = false
+                stage.accessibilityIdentifier = "fullScreenLyricsStage"
+                if stage.superview == nil { addSubview(stage) }
+                stage.configure(document: display, cues: romanizationCues, configuration: configuration,
+                                size: resolvedPointSize, scale: rasterScale, engine: engine,
+                                newDocument: stageDocumentChanged)
+                stageDocumentChanged = false
+                fullStage = stage
             }
         }
         needsFrame = true
@@ -771,7 +804,15 @@ final class AMLLNativeCanvas: UIView {
         let selectedSingleLine = if isSingleLine, let chooseSingleLine {
             chooseSingleLine(state, engine!.desktopSingleLineHandoff, reanchored)
         } else { singleLine }
-        let visible = state.rows.filter {
+        let targetMix: CGFloat = fullStage != nil && !state.browsing ? 1 : 0
+        if stageMix != targetMix {
+            let step = reanchored || reduceMotion || delta == 0 ? 1 : CGFloat(delta / 0.19)
+            stageMix += min(step, max(0, targetMix - stageMix)) - min(step, max(0, stageMix - targetMix))
+            if stageMix != targetMix { needsFrame = true }
+            if stageMix == 1 { layer.mask = nil }
+            else { updateViewportFade() }
+        } else if stageMix == 1 && layer.mask != nil { layer.mask = nil }
+        let visible: [AMLLFrameState.Row] = stageMix == 1 ? [] : state.rows.filter {
             if isSingleLine { return $0.lineIndex == selectedSingleLine?.index && !$0.hidden }
             let extent = heights[$0.lineIndex] * (sourceClipping ? $0.scale : 1)
             return !$0.hidden && $0.y + extent >= -margin && $0.y <= bounds.height + margin
@@ -780,7 +821,7 @@ final class AMLLNativeCanvas: UIView {
                                                         reduceTransparency: reduceTransparency)
         let actualTime = hdrTime ?? state.lyricTime
         let sourceLines = source?.lines ?? []
-        let activeHDR: Set<Int> = brightness > 1 ? Set(visible.compactMap { row -> Int? in
+        let activeHDR: Set<Int> = brightness > 1 ? Set((stageMix > 0 ? state.rows : visible).compactMap { row -> Int? in
             guard sourceLines.indices.contains(row.lineIndex) else { return nil }
             let line = sourceLines[row.lineIndex]
             return line.start.isFinite && line.end.isFinite && line.end > line.start
@@ -850,6 +891,8 @@ final class AMLLNativeCanvas: UIView {
             #if DEBUG
                 if installedAt[row.lineIndex] == nil { installedAt[row.lineIndex] = state.animationTime }
             #endif
+            view.alpha = 1 - stageMix
+            view.isUserInteractionEnabled = stageMix < 0.5
             let line = display.lines[row.lineIndex]
             let inset = configuration.tabletTypography?.inset(width: bounds.width, duet: hasDuet,
                 background: false, custom: configuration.horizontalPadding) ?? self.inset
@@ -896,6 +939,21 @@ final class AMLLNativeCanvas: UIView {
                 }
             #endif
         }
+        if let stage = fullStage {
+            stage.alpha = stageMix
+            if stageMix > 0 {
+                let top = min(bounds.height * 0.7, max(0, fadeTop ?? 0)) + 12
+                let horizontal = min(bounds.width * 0.1, max(14, inset))
+                let area = CGRect(x: horizontal, y: top, width: max(1, bounds.width - horizontal * 2),
+                                  height: max(1, bounds.height - top - 18))
+                stage.render(state: state, engine: engine!, area: area, configuration: configuration,
+                             auxiliary: auxiliaryFade, hdr: hdr, renderer: brightness > 1 ? hdrRenderer : nil,
+                             language: documentLanguage, time: engine!.runStore.draftTime ?? state.lyricTime,
+                             reset: reanchored, reduceMotion: reduceMotion)
+                if stage.needsRefresh { needsFrame = true }
+                bringSubviewToFront(stage)
+            } else if !stage.subviews.isEmpty { stage.clear(engine) }
+        }
         auxiliaryBlurStarters.removeAll()
         auxiliaryReflow.finishFrame(visible: indexes)
         auxiliarySlotReflow.finishFrame(visible: Set(indexes.flatMap { index in LyricsAuxiliaryKind.allCases.map { LyricsAuxiliaryMotion.slotKey(row: index, kind: $0) } }))
@@ -908,7 +966,8 @@ final class AMLLNativeCanvas: UIView {
                 ? LyricsXNativeInterlude.presentation(time: state.lyricTime, start: interlude.start, end: interlude.end, playing: input.playing)
                 : AMLLInterludeMotion.presentation(time: state.lyricTime, start: interlude.start, end: interlude.end, playing: input.playing)
         } else { nil }
-        if let interlude = state.interlude, var presentation = interludePresentation {
+        if let interlude = state.interlude, var presentation = interludePresentation,
+           stageMix == 0 || fullStage?.hasLyrics != true {
             let height = usesNative273Scale ? LyricsXNativeDefaults.instrumentalBreakViewHeight : renderEnvironment().dotHeight
             let width = usesNative273Scale
                 ? LyricsXNativeInterlude.dotTiming(start: interlude.start, end: interlude.end).width
@@ -917,7 +976,7 @@ final class AMLLNativeCanvas: UIView {
             let x = center ? bounds.midX - width / 2 : (interlude.duet ? bounds.width - inset - width : inset)
             if desktopSettings != nil, reduceMotion { presentation.scale = 0.7 }
             if desktopSettings != nil { dots.transform = .identity }
-            dots.frame = CGRect(x: x, y: isSingleLine ? bounds.midY - height / 2 : interlude.y, width: width, height: height)
+            dots.frame = CGRect(x: x, y: isSingleLine || stageMix > 0 ? bounds.midY - height / 2 : interlude.y, width: width, height: height)
             if desktopSettings != nil { dots.layoutIfNeeded() }
             dots.isHidden = false; dots.apply(presentation); bringSubviewToFront(dots)
         } else {
@@ -925,8 +984,10 @@ final class AMLLNativeCanvas: UIView {
         }
         trimRetainedRows()
         CATransaction.commit()
-        scheduleBlurRefresh(visible: visible)
-        if !blurRefreshInFlight { schedulePrewarm(visible: visible, rows: state.rows) }
+        if stageMix < 1 {
+            scheduleBlurRefresh(visible: visible)
+            if !blurRefreshInFlight { schedulePrewarm(visible: visible, rows: state.rows) }
+        }
         if performanceRecordingEnabled {
             let finished = CACurrentMediaTime()
             let hdrTimings = hdrRenderer?.drainTimings()
@@ -1003,7 +1064,7 @@ final class AMLLNativeCanvas: UIView {
     }
 
     private var resourceBytes: Int {
-        rowViews.values.reduce(0) { $0 + $1.estimatedBytes }
+        (fullStage?.resourceBytes ?? 0) + rowViews.values.reduce(0) { $0 + $1.estimatedBytes }
             + retainedRows.values.reduce(0) { $0 + $1.estimatedBytes }
             + preparedRows.values.reduce(0) { $0 + $1.estimatedBytes }
     }
@@ -1161,6 +1222,7 @@ final class AMLLNativeCanvas: UIView {
     }
 
     func stop() {
+        fullStage?.clear(engine)
         auxiliaryReflow.reset()
         auxiliarySlotReflow.reset()
         auxiliaryFade.update(configuration, animated: false)
@@ -1734,7 +1796,7 @@ private final class AMLLCompositeRow: UIView, UIGestureRecognizerDelegate {
 }
 
 @MainActor
-private final class AMLLNativeRow: UIView {
+final class AMLLNativeRow: UIView {
 
     private struct RubyPiece {
         var layer: CALayer

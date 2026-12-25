@@ -1017,6 +1017,8 @@ final class LyricsXNativeMaskStore {
     }
 
     private var entries: [String: Entry] = [:]
+
+    func discardRun(_ key: String) { entries.removeValue(forKey: key) }
     private var frame: Frame?
     private var pendingCatchUp: [Int: Double] = [:]
     private(set) var finishCount = 0

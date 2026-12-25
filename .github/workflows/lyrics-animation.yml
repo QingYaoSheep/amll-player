@@ -148,6 +148,7 @@ jobs:
           -project AMLLPlayer.xcodeproj
           -scheme AMLLPlayer
           -destination "platform=iOS Simulator,id=$CI_IPHONE_UDID"
+          -only-testing:AMLLPlayerTests/FullScreenLyricsTests
           -only-testing:AMLLPlayerTests/DesktopLyricsTests
           -only-testing:AMLLPlayerTests/LockScreenLyricsTests
           -only-testing:AMLLPlayerTests/LyricsCoordinatorTests/testLockScreenBackgroundAudioLoadsUncachedLyricsAndRejectsResultsAfterPlaybackStops

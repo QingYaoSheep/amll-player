@@ -144,8 +144,10 @@ struct AppleMusicEditPlaylistButton: View {
     let playlist: MusicCatalogItem
     @State private var showing = false
     var body: some View {
-        Button("编辑歌单", systemImage: "pencil") { showing = true }
-            .sheet(isPresented: $showing) { AppleMusicPlaylistEditor(model: model, playlist: playlist) }
+        if model.appleMusicState.capabilities.canEditPlaylists {
+            Button("编辑歌单", systemImage: "pencil") { showing = true }
+                .sheet(isPresented: $showing) { AppleMusicPlaylistEditor(model: model, playlist: playlist) }
+        }
     }
 }
 

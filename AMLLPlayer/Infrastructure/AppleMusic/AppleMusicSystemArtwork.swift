@@ -64,6 +64,41 @@ final class AppleMusicSystemArtwork {
         return nil
     }
 
+    /// Reads artwork directly from an `MPMediaItem` for `.webAlternative` mode,
+    /// supporting local/uploaded tracks even when album metadata is absent.
+    func url(for item: PlaybackItem, mediaItem: MPMediaItem, now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> URL? {
+        guard item.service == .appleMusic, !item.isEpisode else { reset(); return nil }
+        if key != item.uri {
+            reset()
+            key = item.uri
+        }
+        if let imageURL {
+            if now >= lastExistenceCheck, now - lastExistenceCheck < 0.5 {
+                return imageURL
+            }
+            lastExistenceCheck = now
+            if FileManager.default.fileExists(atPath: imageURL.path) {
+                return imageURL
+            }
+        }
+        if imageURL != nil {
+            imageURL = nil; nextAttempt = 0
+        }
+        guard task == nil, now >= nextAttempt else { return nil }
+        nextAttempt = now + 2
+        let token = generation
+        guard let image = mediaItem.artwork?.image(at: CGSize(width: 1000, height: 1000)) else { return nil }
+        task = Task { [weak self, cache] in
+            defer {
+                if let self, self.generation == token { self.task = nil }
+            }
+            let encoded = await Task.detached(priority: .utility) { image.pngData() }.value
+            guard !Task.isCancelled, let encoded, !encoded.isEmpty else { return }
+            await self?.persistArtworkData(encoded, cache: cache, token: token)
+        }
+        return nil
+    }
+
     private func persistArtworkData(_ data: Data, cache: SystemArtworkCache, token: UUID) async {
         do {
             let url = try await cache.store(data)

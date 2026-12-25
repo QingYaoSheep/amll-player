@@ -41,7 +41,46 @@ final class AppleMusicLibrary: MusicLibraryMutating {
     func createPlaylist(name: String, description: String) async throws -> MusicCatalogItem {
         try requireLibrary()
         let context = session.connectionID
-        guard !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw MusicCatalogError.invalidResponse }
+        let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedName.isEmpty else { throw MusicCatalogError.invalidResponse }
+        if session.mode == .webAlternative {
+            var attributes: [String: Any] = ["name": trimmedName]
+            let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedDescription.isEmpty {
+                attributes["description"] = trimmedDescription
+            }
+            let body = try JSONSerialization.data(withJSONObject: ["attributes": attributes])
+            let request = try AppleMusicAPI.request("/v1/me/library/playlists", method: "POST", body: body)
+            let data = try await session.api.send(request)
+            try check(context)
+            let root = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+            guard let rows = root?["data"] as? [[String: Any]],
+                  let first = rows.first,
+                  let id = first["id"] as? String,
+                  !id.isEmpty
+            else {
+                throw MusicCatalogError.invalidResponse
+            }
+            catalog.registerCreatedPlaylist(id)
+            if var decoded = AppleMusicCatalogDecoder.item(first, editableIDs: [id]) {
+                decoded.libraryWritable = true
+                decoded.editablePlaylist = false
+                return decoded
+            }
+            return .init(
+                spotifyID: id,
+                kind: .playlist,
+                name: trimmedName,
+                subtitle: "",
+                artworkURL: nil,
+                availability: .available,
+                playlist: MusicPlaylist(ownerName: nil, description: trimmedDescription.isEmpty ? nil : trimmedDescription, total: 0),
+                service: .appleMusic,
+                scope: .library,
+                editablePlaylist: false,
+                libraryWritable: true
+            )
+        }
         let playlist = try await MusicLibrary.shared.createPlaylist(name: name, description: description)
         try check(context)
         catalog.registerCreatedPlaylist(playlist.id.rawValue)
@@ -57,6 +96,27 @@ final class AppleMusicLibrary: MusicLibraryMutating {
               let target = playlist.resource, target.scope == .library, target.kind == .playlist,
               let resource = item.resource, resource.kind == .track else { throw MusicServiceError.unsupportedOperation }
         let context = session.connectionID
+        if session.mode == .webAlternative {
+            let entry: [String: String]
+            if let catalogID = AppleMusicLocalLibraryStore.validStoreID(
+                item.catalogID ?? (resource.scope == .catalog ? resource.rawValue : nil)
+            ) {
+                entry = ["id": catalogID, "type": "songs"]
+            } else if resource.scope == .library,
+                      !resource.rawValue.hasPrefix(AppleMusicLocalLibraryStore.localIDPrefix)
+            {
+                entry = ["id": resource.rawValue, "type": "library-songs"]
+            } else {
+                throw MusicServiceError.unsupportedOperation
+            }
+            let storefront = session.currentState.storefront ?? "us"
+            let path = try AppleMusicAPI.resourcePath(target, storefront: storefront) + "/tracks"
+            let body = try JSONSerialization.data(withJSONObject: ["data": [entry]])
+            let request = try AppleMusicAPI.request(path, method: "POST", body: body)
+            _ = try await session.api.send(request)
+            try check(context)
+            return
+        }
         let song = try await playback.resolveSong(resource)
         let list = try await playback.resolvePlaylist(target)
         try check(context)
@@ -66,6 +126,11 @@ final class AppleMusicLibrary: MusicLibraryMutating {
 
     func editPlaylist(_ playlist: MusicCatalogItem, name: String, description: String, entries: [MusicCatalogItem]?) async throws {
         try requireLibrary()
+        if session.mode == .webAlternative {
+            throw MusicServiceError.musicFailure(
+                String(localized: "免会员模式暂不支持编辑已有歌单内的曲目顺序或删除条目，请切换至官方 MusicKit 模式或在系统“音乐”App 中编辑。")
+            )
+        }
         guard playlist.editablePlaylist, catalog.isCreatedPlaylist(playlist.spotifyID),
               let resource = playlist.resource, resource.scope == .library else { throw MusicServiceError.unsupportedOperation }
         let context = session.connectionID

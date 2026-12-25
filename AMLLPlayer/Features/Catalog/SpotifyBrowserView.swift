@@ -194,6 +194,10 @@ struct MusicLibraryView: View {
                     .animation(reduceMotion ? nil : MusicProductMotion.change, value: current)
                     .accessibilityIdentifier("catalogLibraryCategories")
 
+                    AppleMusicWebUpgradeBanner(model: model)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 6)
+
                     CatalogCollectionView(
                         model: model,
                         store: store,

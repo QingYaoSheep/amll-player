@@ -113,6 +113,7 @@ targets:
       - sdk: Security.framework
       - sdk: MusicKit.framework
       - sdk: MediaPlayer.framework
+      - sdk: WebKit.framework
     postBuildScripts:
       - name: Strip Debug Fixtures in Release
         basedOnDependencyAnalysis: false

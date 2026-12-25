@@ -113,6 +113,8 @@ struct CatalogHomeView: View {
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 28) {
                         borderlessHeader
+                        AppleMusicWebUpgradeBanner(model: model)
+                            .padding(.horizontal, 20)
                         if !model.currentServiceConnected || !model.canBrowseCurrentService {
                             MusicConnectionCard(model: model).padding(.horizontal, 20)
                         }

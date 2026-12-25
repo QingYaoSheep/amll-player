@@ -410,7 +410,7 @@ private struct CatalogDetailContent: View {
                 AppleMusicItemActions(model: model, item: detail.item,
                     onChoosePlaylist: { playlistChoice = $0 }, onFailure: { failure = $0 })
             }
-            if detail.item.editablePlaylist {
+            if detail.item.editablePlaylist && (detail.item.service != .appleMusic || model.appleMusicState.capabilities.canEditPlaylists) {
                 Button("编辑歌单", systemImage: "pencil") { editingPlaylist = detail.item }
             }
         } label: {

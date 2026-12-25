@@ -1,3 +1,4 @@
+import MediaPlayer
 import MusicKit
 import SwiftUI
 
@@ -56,14 +57,23 @@ struct AppleMusicDiagnosticsView: View {
         checking = true
         defer { checking = false }
         let context = model.appleMusicState.contextID
-        // Read the system player before catalog requests so token failures cannot
+        // Read the active system player before catalog requests so token failures cannot
         // hide the result of this independent authorization check.
-        let player = SystemMusicPlayer.shared
-        let time = player.playbackTime
-        var results = [
-            "系统当前歌曲：\(player.queue.currentEntry?.title ?? "未读取到歌曲，请先在系统音乐播放")",
-            "真实进度：\(time.isFinite ? String(format: "%.2f", time) : "无有效时间") 秒",
+        var results: [String] = [
+            "连接模式：\(model.appleMusicState.mode.title)",
         ]
+        if model.appleMusicState.mode == .webAlternative {
+            let player = MPMusicPlayerController.systemMusicPlayer
+            let time = player.currentPlaybackTime
+            results.append("网页账号：\(model.appleMusicState.webAccountAuthenticated ? "已登录" : "未登录")")
+            results.append("系统当前歌曲：\(player.nowPlayingItem?.title ?? "未读取到歌曲，请先在系统音乐播放")")
+            results.append("真实进度：\(time.isFinite ? String(format: "%.2f", time) : "无有效时间") 秒")
+        } else {
+            let player = SystemMusicPlayer.shared
+            let time = player.playbackTime
+            results.append("系统当前歌曲：\(player.queue.currentEntry?.title ?? "未读取到歌曲，请先在系统音乐播放")")
+            results.append("真实进度：\(time.isFinite ? String(format: "%.2f", time) : "无有效时间") 秒")
+        }
         let store = model.appleCatalog
         do {
             let lists = try await store.page(.collection(.playlists), next: nil)

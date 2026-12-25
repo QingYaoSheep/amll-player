@@ -407,6 +407,219 @@ final class AppleMusicIntegrationTests: XCTestCase {
         XCTAssertFalse(session.currentState.capabilities.usesSystemRoutes)
     }
 
+    func testAppleMusicAllowedURLAcceptsBothOfficialAndAmpAPIHostsAndBlocksInvalid() throws {
+        let validOfficial = try XCTUnwrap(URL(string: "https://api.music.apple.com/v1/catalog/us/songs/1"))
+        let validAmp = try XCTUnwrap(URL(string: "https://amp-api.music.apple.com/v1/me/storefront"))
+        XCTAssertTrue(AppleMusicAPI.allowed(validOfficial))
+        XCTAssertTrue(AppleMusicAPI.allowed(validAmp))
+
+        let invalidURLs = [
+            "http://amp-api.music.apple.com/v1/me/storefront",
+            "https://amp-api.music.apple.com:8443/v1/me/storefront",
+            "https://user:pass@amp-api.music.apple.com/v1/me/storefront",
+            "https://amp-api.music.apple.com/v1/me/storefront#frag",
+            "https://amp-api.music.apple.com/v2/catalog/us/songs",
+            "https://amp-api.music.apple.com/v1/../v1/me/storefront",
+            "https://evil.example.com/v1/catalog/us/songs",
+        ]
+        for raw in invalidURLs {
+            let url = try XCTUnwrap(URL(string: raw))
+            XCTAssertFalse(AppleMusicAPI.allowed(url), "Should reject \(raw)")
+        }
+    }
+
+    func testAppleMusicWebAPIRewritesHostAttachesHeadersAndRetriesExpiredBearer() async throws {
+        let bearer1 = Self.makeWebPlayJWT(tag: "one")
+        let bearer2 = Self.makeWebPlayJWT(tag: "two")
+        let creds = AppleLyricsCredentials(
+            manual: InMemorySessionStore(),
+            media: InMemorySessionStore(),
+            automatic: InMemorySessionStore()
+        )
+        let http = WebBearerStubHTTP(tokens: [bearer1, bearer2])
+        let provider = AppleLyricsProvider(http: http, credentials: creds)
+        let recorder = WebAPITransportRecorder()
+        let webAPI = AppleMusicWebAPI(lyricsProvider: provider) { request in
+            try recorder.record(request)
+        }
+
+        // Private endpoint without media-user-token is rejected before hitting the network.
+        do {
+            _ = try await webAPI.send(AppleMusicAPI.request("/v1/me/storefront"))
+            XCTFail("Expected signInRequired when media-user-token is missing")
+        } catch let error as MusicCatalogError {
+            XCTAssertEqual(error, .signInRequired)
+        }
+        XCTAssertEqual(recorder.count, 0)
+
+        // Public request rewrites host, attaches WebPlay Bearer, refreshes on 401, and retries once.
+        recorder.enqueue(status: 401, body: "{}")
+        recorder.enqueue(status: 200, body: #"{"data":[{"id":"1"}]}"#)
+        let publicData = try await webAPI.send(AppleMusicAPI.request("/v1/catalog/us/search", parameters: [.init(name: "term", value: "test")]))
+        XCTAssertEqual(String(decoding: publicData, as: UTF8.self), #"{"data":[{"id":"1"}]}"#)
+        let publicRequests = recorder.captured
+        XCTAssertEqual(publicRequests.count, 2)
+        XCTAssertEqual(publicRequests[0].url?.host, "amp-api.music.apple.com")
+        XCTAssertEqual(publicRequests[0].value(forHTTPHeaderField: "Authorization"), "Bearer \(bearer1)")
+        XCTAssertEqual(publicRequests[0].value(forHTTPHeaderField: "Origin"), "https://music.apple.com")
+        XCTAssertEqual(publicRequests[0].value(forHTTPHeaderField: "Referer"), "https://music.apple.com/")
+        XCTAssertNil(publicRequests[0].value(forHTTPHeaderField: "Media-User-Token"))
+        XCTAssertEqual(publicRequests[1].value(forHTTPHeaderField: "Authorization"), "Bearer \(bearer2)")
+
+        // Private request sends Media-User-Token when saved and reports expired token if public probe succeeds.
+        try creds.saveMedia("fixture-media-token")
+        recorder.enqueue(status: 200, body: #"{"data":[{"id":"cn"}]}"#)
+        _ = try await webAPI.send(AppleMusicAPI.request("/v1/me/storefront"))
+        XCTAssertEqual(recorder.captured.last?.value(forHTTPHeaderField: "Media-User-Token"), "fixture-media-token")
+
+        recorder.enqueue(status: 401, body: "{}")
+        recorder.enqueue(status: 200, body: #"{"results":{}}"#)
+        do {
+            _ = try await webAPI.send(AppleMusicAPI.request("/v1/me/storefront"))
+            XCTFail("Expected expired media-user-token error")
+        } catch let error as MusicServiceError {
+            XCTAssertEqual(error, .musicFailure(AppleMusicWebAPI.expiredWebTokenMessage))
+        }
+    }
+
+    func testWebAlternativeSessionConnectsImmediatelyWithoutMediaTokenAndUpgradesWhenSaved() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "web-session-\(UUID().uuidString)"))
+        let modePrefs = AppleMusicModePreferences(defaults: defaults)
+        XCTAssertEqual(modePrefs.mode, .webAlternative)
+        let creds = AppleLyricsCredentials(
+            manual: InMemorySessionStore(),
+            media: InMemorySessionStore(),
+            automatic: InMemorySessionStore()
+        )
+        let webAPI = MusicTestAPI()
+        let account = MusicTestAccount()
+        let session = AppleMusicSession(
+            modePreferences: modePrefs,
+            webAPI: webAPI,
+            musicKitAPI: MusicTestAPI(),
+            webAccount: account,
+            musicKitAccount: account,
+            webCredentials: creds,
+            webBearerProbe: {},
+            lyricsStorefront: { "jp" },
+            defaults: defaults
+        )
+
+        await session.connect()
+        XCTAssertEqual(session.currentState.mode, .webAlternative)
+        XCTAssertTrue(session.currentState.connected)
+        XCTAssertTrue(session.currentState.capabilities.canBrowse)
+        XCTAssertTrue(session.currentState.capabilities.canPlayCatalog)
+        XCTAssertFalse(session.currentState.webAccountAuthenticated)
+        XCTAssertFalse(session.currentState.capabilities.canModifyLibrary)
+        XCTAssertFalse(session.currentState.capabilities.canFavorite)
+        XCTAssertFalse(session.currentState.capabilities.canEditPlaylists)
+        XCTAssertEqual(session.currentState.storefront, "jp")
+        XCTAssertNil(session.currentState.error)
+
+        // Saving media-user-token and refreshing upgrades capabilities in place.
+        try creds.saveMedia("valid-web-token")
+        let refreshTask = Task { await session.refresh() }
+        await waitUntil { webAPI.pending.count == 1 }
+        webAPI.pending[0].resume(returning: Data(#"{"data":[{"id":"cn"}]}"#.utf8))
+        await refreshTask.value
+
+        XCTAssertTrue(session.currentState.connected)
+        XCTAssertTrue(session.currentState.webAccountAuthenticated)
+        XCTAssertTrue(session.currentState.capabilities.canModifyLibrary)
+        XCTAssertTrue(session.currentState.capabilities.canFavorite)
+        XCTAssertFalse(session.currentState.capabilities.canEditPlaylists)
+        XCTAssertEqual(session.currentState.storefront, "cn")
+        XCTAssertNil(session.currentState.error)
+    }
+
+    func testWebAlternativeLibraryCreateAndAppendPlaylistUseWebAPIAndRejectEdit() async throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "web-lib-\(UUID().uuidString)"))
+        let modePrefs = AppleMusicModePreferences(defaults: defaults)
+        let creds = AppleLyricsCredentials(
+            manual: InMemorySessionStore(),
+            media: InMemorySessionStore(),
+            automatic: InMemorySessionStore()
+        )
+        try creds.saveMedia("valid-web-token")
+        let api = RecordingAppleMusicAPI()
+        let session = AppleMusicSession(
+            modePreferences: modePrefs,
+            webAPI: api,
+            musicKitAPI: MusicTestAPI(),
+            webAccount: MusicTestAccount(),
+            musicKitAccount: MusicTestAccount(),
+            webCredentials: creds,
+            webBearerProbe: {},
+            defaults: defaults
+        )
+        await session.connect()
+        XCTAssertTrue(session.currentState.webAccountAuthenticated)
+
+        let catalog = AppleMusicCatalog(session: session, defaults: defaults)
+        let library = AppleMusicLibrary(session: session, playback: AppleMusicPlayback(session: session), catalog: catalog)
+
+        let created = try await library.createPlaylist(name: "My Web List", description: "Desc")
+        XCTAssertEqual(created.spotifyID, "p.web1")
+        XCTAssertTrue(created.libraryWritable)
+        XCTAssertFalse(created.editablePlaylist)
+        XCTAssertTrue(catalog.isCreatedPlaylist("p.web1"))
+
+        let createReq = try XCTUnwrap(api.requests.first { $0.url?.path == "/v1/me/library/playlists" })
+        XCTAssertEqual(createReq.httpMethod, "POST")
+        let createBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(createReq.httpBody)) as? [String: Any])
+        let createAttrs = try XCTUnwrap(createBody["attributes"] as? [String: Any])
+        XCTAssertEqual(createAttrs["name"] as? String, "My Web List")
+        XCTAssertEqual(createAttrs["description"] as? String, "Desc")
+
+        let track = MusicCatalogItem(
+            spotifyID: "1440857781",
+            kind: .track,
+            name: "Track",
+            subtitle: "Artist",
+            artworkURL: nil,
+            availability: .available,
+            service: .appleMusic,
+            scope: .catalog,
+            catalogID: "1440857781"
+        )
+        try await library.append(track, to: created)
+        let appendReq = try XCTUnwrap(api.requests.first { $0.url?.path == "/v1/me/library/playlists/p.web1/tracks" })
+        XCTAssertEqual(appendReq.httpMethod, "POST")
+        let appendBody = try XCTUnwrap(JSONSerialization.jsonObject(with: XCTUnwrap(appendReq.httpBody)) as? [String: Any])
+        let appendData = try XCTUnwrap(appendBody["data"] as? [[String: String]])
+        XCTAssertEqual(appendData, [["id": "1440857781", "type": "songs"]])
+
+        do {
+            try await library.editPlaylist(created, name: "Renamed", description: "", entries: nil)
+            XCTFail("Expected editPlaylist to be unsupported in webAlternative mode")
+        } catch let error as MusicServiceError {
+            guard case let .musicFailure(message) = error else {
+                XCTFail("Expected musicFailure, got \(error)")
+                return
+            }
+            XCTAssertFalse(message.isEmpty)
+        }
+    }
+
+    private static func makeWebPlayJWT(tag: String) -> String {
+        func encode(_ object: [String: Any]) -> String {
+            let data = try! JSONSerialization.data(withJSONObject: object)
+            return data.base64EncodedString()
+                .replacingOccurrences(of: "+", with: "-")
+                .replacingOccurrences(of: "/", with: "_")
+                .replacingOccurrences(of: "=", with: "")
+        }
+        let header = encode(["alg": "ES256", "kid": "webplaykid"])
+        let payload = encode([
+            "iss": "AMPWebPlay",
+            "exp": Date().timeIntervalSince1970 + 7200,
+            "root_https_origin": "https://music.apple.com",
+            "tag": tag,
+        ])
+        return "\(header).\(payload).sig-\(tag)"
+    }
+
     private func waitUntil(_ predicate: () -> Bool) async {
         for _ in 0 ..< 1000 {
             if predicate() {
@@ -574,5 +787,91 @@ private final class MusicTestCatalog: MusicCatalogProviding {
             throw subscriptionError
         }
         return .init(canBrowse: true, canPlayCatalog: true, canModifyLibrary: true)
+    }
+}
+
+private final class InMemorySessionStore: SpotifySessionDataStoring, @unchecked Sendable {
+    private let lock = NSLock()
+    private var data: Data?
+
+    func load() throws -> Data? {
+        lock.withLock { data }
+    }
+
+    func save(_ value: Data) throws {
+        lock.withLock { data = value }
+    }
+
+    func remove() throws {
+        lock.withLock { data = nil }
+    }
+}
+
+private final class WebBearerStubHTTP: LyricsHTTPProviding, @unchecked Sendable {
+    private let lock = NSLock()
+    private var tokens: [String]
+
+    init(tokens: [String]) {
+        self.tokens = tokens
+    }
+
+    func data(for _: URLRequest) async throws -> Data {
+        let token = lock.withLock { () -> String in
+            if tokens.count > 1 {
+                return tokens.removeFirst()
+            }
+            return tokens[0]
+        }
+        let html = "<html><script>const t = \"\(token)\";</script></html>"
+        return Data(html.utf8)
+    }
+}
+
+private final class WebAPITransportRecorder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var responses: [(Int, Data)] = []
+    private var requests: [URLRequest] = []
+
+    var count: Int {
+        lock.withLock { requests.count }
+    }
+
+    var captured: [URLRequest] {
+        lock.withLock { requests }
+    }
+
+    func enqueue(status: Int, body: String) {
+        lock.withLock { responses.append((status, Data(body.utf8))) }
+    }
+
+    func record(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let (status, data) = lock.withLock { () -> (Int, Data) in
+            requests.append(request)
+            if responses.isEmpty {
+                return (200, Data("{}".utf8))
+            }
+            return responses.removeFirst()
+        }
+        guard let url = request.url,
+              let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: nil, headerFields: nil)
+        else {
+            throw MusicCatalogError.invalidResponse
+        }
+        return (data, response)
+    }
+}
+
+@MainActor private final class RecordingAppleMusicAPI: AppleMusicRequesting {
+    var requests: [URLRequest] = []
+
+    func send(_ request: URLRequest) async throws -> Data {
+        requests.append(request)
+        if request.url?.path == "/v1/me/storefront" {
+            return Data(#"{"data":[{"id":"us"}]}"#.utf8)
+        }
+        if request.url?.path == "/v1/me/library/playlists", request.httpMethod == "POST" {
+            return Data(#"{"data":[{"id":"p.web1","type":"library-playlists","attributes":{"name":"My Web List","canEdit":true}}]}"#.utf8)
+        }
+        return Data(#"{"data":[]}"#.utf8)
     }
 }

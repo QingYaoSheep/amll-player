@@ -45,6 +45,7 @@ struct AppleMusicAccount: AppleMusicAccountChecking {
         .init(canBrowse: true, canPlayCatalog: value.canPlayCatalogContent,
               canModifyLibrary: value.hasCloudLibraryEnabled,
               canFavorite: value.canPlayCatalogContent && value.hasCloudLibraryEnabled,
+              canEditPlaylists: value.hasCloudLibraryEnabled,
               usesSystemRoutes: true)
     }
 }

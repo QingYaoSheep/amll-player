@@ -8,13 +8,19 @@ final class AppleMusicCatalog: MusicCatalogProviding {
     let librarySections: [MusicLibrarySection] = [.savedTracks, .savedAlbums, .followedArtists, .playlists, .downloaded]
     let searchKinds = MusicCatalogKind.allCases
     let session: AppleMusicSession
+    private let localLibrary: AppleMusicLocalLibraryStore
     private var generation = UUID()
     private var ownedPlaylists = Set<String>()
     private let defaults: UserDefaults
     private let ownershipKey: String
 
-    init(session: AppleMusicSession, defaults: UserDefaults = .standard) {
+    init(
+        session: AppleMusicSession,
+        defaults: UserDefaults = .standard,
+        localLibrary: AppleMusicLocalLibraryStore = AppleMusicLocalLibraryStore()
+    ) {
         self.session = session
+        self.localLibrary = localLibrary
         self.defaults = defaults
         ownershipKey = "appleMusic.createdPlaylists.v1." + (Bundle.main.bundleIdentifier ?? "AMLLPlayer")
         ownedPlaylists = Set(defaults.stringArray(forKey: ownershipKey) ?? [])
@@ -32,14 +38,85 @@ final class AppleMusicCatalog: MusicCatalogProviding {
 
     func page(_ query: MusicCatalogQuery, next: URL?) async throws -> MusicPage<MusicCatalogRow> {
         try session.requireCatalog()
+        let token = generation
+        let context = session.connectionID
+        let isWebMode = session.mode == .webAlternative
+        let isWebAuthenticated = session.currentState.webAccountAuthenticated
+
         if case .collection(.downloaded) = query {
+            if isWebMode {
+                let result = try localLibrary.page(
+                    section: .downloaded,
+                    ascending: true,
+                    next: next,
+                    context: context,
+                    editableIDs: editableIDs
+                )
+                try check(token, context)
+                return result
+            }
             return try await downloaded(next: next)
         }
         if case let .libraryItems(section, ascending) = query {
+            if isWebMode {
+                if section == .downloaded || !isWebAuthenticated {
+                    let result = try localLibrary.page(
+                        section: section,
+                        ascending: ascending,
+                        next: next,
+                        context: context,
+                        editableIDs: editableIDs
+                    )
+                    try check(token, context)
+                    return result
+                }
+                let loaded = try await page(.collection(section), next: next)
+                try check(token, context)
+                let sorted = loaded.items.sorted { lhs, rhs in
+                    let order = lhs.item.name.localizedCaseInsensitiveCompare(rhs.item.name)
+                    if order == .orderedSame {
+                        return ascending ? lhs.id < rhs.id : lhs.id > rhs.id
+                    }
+                    return ascending ? order == .orderedAscending : order == .orderedDescending
+                }
+                return MusicPage(items: sorted, next: loaded.next, total: loaded.total)
+            }
             return try await sortedLibrary(section, ascending: ascending, next: next)
         }
-        let token = generation
-        let context = session.connectionID
+        if isWebMode, !isWebAuthenticated {
+            switch query {
+            case let .collection(section):
+                switch section {
+                case .playlists, .savedTracks, .savedAlbums, .followedArtists:
+                    let result = try localLibrary.page(
+                        section: section,
+                        ascending: true,
+                        next: next,
+                        context: context,
+                        editableIDs: editableIDs
+                    )
+                    try check(token, context)
+                    return result
+                case .recent, .recentlyAdded, .recommendations:
+                    return MusicPage(items: [], next: nil, total: 0)
+                default:
+                    break
+                }
+            case let .librarySearch(term, kind):
+                let result = try localLibrary.search(term: term, kind: kind, next: next, context: context)
+                try check(token, context)
+                return result
+            default:
+                break
+            }
+        }
+        if isWebMode, case let .resourceChildren(resource) = query,
+           resource.rawValue.hasPrefix(AppleMusicLocalLibraryStore.localIDPrefix)
+        {
+            let result = try localLibrary.children(resource: resource, next: next, context: context)
+            try check(token, context)
+            return result
+        }
         let request: URLRequest
         if let next {
             guard AppleMusicAPI.allowed(next) else { throw MusicCatalogError.invalidResponse }
@@ -58,6 +135,13 @@ final class AppleMusicCatalog: MusicCatalogProviding {
 
     func detail(resource: MusicResourceID) async throws -> MusicCatalogDetail {
         try session.requireCatalog()
+        let isWebMode = session.mode == .webAlternative
+        if isWebMode, resource.rawValue.hasPrefix(AppleMusicLocalLibraryStore.localIDPrefix) {
+            guard let localDetail = localLibrary.detail(resource: resource) else {
+                throw MusicCatalogError.unavailable
+            }
+            return localDetail
+        }
         let token = generation
         let context = session.connectionID
         let path = try AppleMusicAPI.resourcePath(resource, storefront: region)
@@ -68,10 +152,14 @@ final class AppleMusicCatalog: MusicCatalogProviding {
             parameters.append(.init(name: "include", value: "catalog,artists,albums"))
         }
         var extendFields: [String] = []
+        let includeFavorites = session.mode == .musicKit || session.currentState.webAccountAuthenticated
         if resource.scope == .catalog, resource.kind == .artist {
             parameters.append(.init(name: "views", value: "top-songs,latest-release,similar-artists,featured-playlists"))
-            extendFields.append(contentsOf: ["editorialNotes", "editorialArtwork", "inFavorites"])
-        } else if [.track, .album, .playlist].contains(resource.kind) {
+            extendFields.append(contentsOf: ["editorialNotes", "editorialArtwork"])
+            if includeFavorites {
+                extendFields.append("inFavorites")
+            }
+        } else if includeFavorites, [.track, .album, .playlist].contains(resource.kind) {
             extendFields.append("inFavorites")
         }
         if !extendFields.isEmpty {
@@ -237,6 +325,14 @@ extension AppleMusicCatalog: MusicHomeProviding {
     func homePage(_ query: MusicHomeQuery, next: URL?) async throws -> MusicHomePage {
         if case let .catalog(value) = query { return MusicHomePage(try await page(value, next: next)) }
         try session.requireCatalog()
+        if session.mode == .webAlternative, !session.currentState.webAccountAuthenticated {
+            switch query {
+            case .recommendations, .recommendation, .recentTracks, .personalStation, .replay, .replayView:
+                return MusicHomePage()
+            default:
+                break
+            }
+        }
         let token = generation, context = session.connectionID
         let request: URLRequest
         if let next {

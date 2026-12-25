@@ -17,6 +17,9 @@ final class AppModel {
     @ObservationIgnored private var netEaseSessionTask: Task<Void, Never>?
     @ObservationIgnored private var netEasePlaybackTask: Task<Void, Never>?
     @ObservationIgnored let appleSession: any MusicSessionProviding
+    @ObservationIgnored private let nativeAppleSession: AppleMusicSession?
+    @ObservationIgnored private let appleModePreferences: AppleMusicModePreferences
+    @ObservationIgnored private var suppressLyricsCredentialsHook = false
     @ObservationIgnored private let applePlayback: any MusicPlaybackProviding
     @ObservationIgnored let appleCatalog: any MusicCatalogProviding
     @ObservationIgnored let appleLibrary: any MusicLibraryMutating
@@ -190,9 +193,26 @@ final class AppModel {
             AppEnvironment.make(configuration: $0)
         }
     ) {
-        let nativeSession = AppleMusicSession()
-        let nativePlayback = AppleMusicPlayback(session: nativeSession)
-        let nativeCatalog = AppleMusicCatalog(session: nativeSession)
+        let resolvedLyrics = lyrics ?? .live()
+        let modePreferences = AppleMusicModePreferences()
+        let localLibrary = AppleMusicLocalLibraryStore()
+        let webAPI: any AppleMusicRequesting
+        if let appleProvider = resolvedLyrics.apple {
+            webAPI = AppleMusicWebAPI(lyricsProvider: appleProvider)
+        } else {
+            webAPI = AppleMusicAPI()
+        }
+        let nativeSession = AppleMusicSession(
+            modePreferences: modePreferences,
+            webAPI: webAPI,
+            musicKitAPI: AppleMusicAPI(),
+            webAccount: AppleMusicMediaLibraryAccount(),
+            musicKitAccount: AppleMusicAccount(),
+            webCredentials: resolvedLyrics.apple?.credentials,
+            lyricsStorefront: { [weak resolvedLyrics] in resolvedLyrics?.settings.storefront }
+        )
+        let nativePlayback = AppleMusicPlayback(session: nativeSession, localLibrary: localLibrary)
+        let nativeCatalog = AppleMusicCatalog(session: nativeSession, localLibrary: localLibrary)
         let resolvedSession = appleSession ?? nativeSession
         let resolvedCatalog = appleCatalog ?? nativeCatalog
         let nSession = netEaseSession ?? NetEaseSession()
@@ -206,7 +226,9 @@ final class AppModel {
         let selectedService = musicPreferences.selected
         let spotifyStore = SpotifyCatalogStore(provider: catalogProvider ?? SpotifyCatalogClient(session: environment.spotifySession))
         let appleStore = SpotifyCatalogStore(provider: resolvedCatalog)
-        self.appleSession = appleSession ?? nativeSession
+        self.appleSession = resolvedSession
+        self.nativeAppleSession = appleSession == nil ? nativeSession : nil
+        self.appleModePreferences = modePreferences
         self.applePlayback = applePlayback ?? nativePlayback
         self.appleCatalog = appleCatalog ?? nativeCatalog
         self.appleLibrary = appleLibrary ?? AppleMusicLibrary(session: nativeSession, playback: nativePlayback, catalog: nativeCatalog)
@@ -214,7 +236,7 @@ final class AppModel {
         selectedMusicService = selectedService
         appleMusicState = resolvedSession.currentState
         self.environment = environment
-        self.lyrics = lyrics ?? .live()
+        self.lyrics = resolvedLyrics
         self.renderPreferences = renderPreferences ?? LyricsRenderPreferences()
         self.desktopLyricsPreferences = desktopLyricsPreferences ?? DesktopLyricsPreferences()
         self.sleepTimer = SleepTimerController()
@@ -245,6 +267,12 @@ final class AppModel {
         self.lyrics.onDisplayStateChanged = { [weak self] in
             guard let self, self.lockScreenLyricsEnabled else { return }
             self.lockScreenLyrics.synchronize(self)
+        }
+        self.lyrics.onAppleCredentialsChanged = { [weak self] in
+            guard let self, !self.suppressLyricsCredentialsHook,
+                  self.appleMusicState.mode == .webAlternative,
+                  self.appleMusicState.connected else { return }
+            Task { await self.refreshAppleMusic() }
         }
         self.netEasePlayback.animatedArtworkResolver = { [weak self] item in
             await self?.resolveLockScreenAnimatedArtwork(for: item)
@@ -748,6 +776,64 @@ final class AppModel {
         }
     }
 
+    var appleMusicMode: AppleMusicConnectionMode {
+        nativeAppleSession?.mode ?? appleMusicState.mode
+    }
+
+    var appleMusicWebStorefrontOverride: String {
+        appleModePreferences.webStorefront ?? ""
+    }
+
+    var hasAppleMusicWebToken: Bool {
+        lyrics.apple?.credentials.hasMediaToken ?? false
+    }
+
+    func setAppleMusicMode(_ mode: AppleMusicConnectionMode) async {
+        appleModePreferences.mode = mode
+        guard let nativeAppleSession else { return }
+        await nativeAppleSession.setMode(mode)
+    }
+
+    func setAppleMusicWebStorefront(_ storefront: String?) async {
+        let normalized = storefront.flatMap(AppleMusicModePreferences.normalizedStorefront)
+        appleModePreferences.webStorefront = normalized
+        if let nativeAppleSession {
+            await nativeAppleSession.setWebStorefront(normalized)
+        }
+    }
+
+    func saveAndVerifyAppleMusicWebToken(_ rawToken: String) async throws {
+        guard let appleProvider = lyrics.apple else {
+            throw MusicServiceError.musicFailure(String(localized: "Apple 歌词服务未初始化，请重启应用后重试。"))
+        }
+        let trimmed = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw LyricsError.credentials
+        }
+        let previousToken = try? appleProvider.credentials.optionalMediaToken()
+        suppressLyricsCredentialsHook = true
+        defer { suppressLyricsCredentialsHook = false }
+        try appleProvider.credentials.saveMedia(trimmed)
+        do {
+            try await appleProvider.probeAccount()
+        } catch {
+            try? appleProvider.credentials.saveMedia(previousToken ?? "")
+            if error is CancellationError { throw CancellationError() }
+            throw MusicServiceError.musicFailure(LyricsCoordinator.safeError(error))
+        }
+        lyrics.credentialsChanged()
+        await refreshAppleMusic()
+    }
+
+    func clearAppleMusicWebToken() async throws {
+        guard let appleProvider = lyrics.apple else { return }
+        suppressLyricsCredentialsHook = true
+        defer { suppressLyricsCredentialsHook = false }
+        try appleProvider.credentials.saveMedia("")
+        lyrics.credentialsChanged()
+        await refreshAppleMusic()
+    }
+
     func connectAppleMusic() async {
         await appleSession.connect()
     }
@@ -965,11 +1051,14 @@ final class AppModel {
             guard let self else { return }
             for await state in appleSession.connectionStates {
                 guard !Task.isCancelled else { return }
+                let modeChanged = appleMusicState.mode != state.mode
                 let changed = appleMusicState.storefront != state.storefront
                     || appleMusicState.contextID != state.contextID
                     || appleMusicState.capabilities.canModifyLibrary != state.capabilities.canModifyLibrary
                     || appleMusicState.connected != state.connected
                     || appleMusicState.capabilities.canBrowse != state.capabilities.canBrowse
+                    || appleMusicState.webAccountAuthenticated != state.webAccountAuthenticated
+                    || modeChanged
                 appleMusicState = state
                 if changed {
                     appleStore.reset()
@@ -977,6 +1066,9 @@ final class AppModel {
                 if state.connected {
                     appleStore.activate()
                     if selectedMusicService == .appleMusic {
+                        if modeChanged {
+                            applePlayback.stop()
+                        }
                         applePlayback.start()
                         if isForeground {
                             applePlayback.enterForeground()

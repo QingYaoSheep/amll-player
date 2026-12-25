@@ -92,6 +92,7 @@ final class LyricsCoordinator {
     let apple: AppleLyricsProvider?
     let aiCredentials: AITranslationCredentials
     @ObservationIgnored var onDisplayStateChanged: (@MainActor () -> Void)?
+    @ObservationIgnored var onAppleCredentialsChanged: (@MainActor () -> Void)?
     @ObservationIgnored private let providers: [any LyricsProvider]
     @ObservationIgnored private let cache: any LyricsCacheProviding
     @ObservationIgnored private let settingsStore: LyricsSettingsStore
@@ -808,6 +809,7 @@ final class LyricsCoordinator {
     func credentialsChanged() {
         refreshAppleConfigurationState()
         apple?.invalidateDiscovery(); cancelSearch(); reload(force: true)
+        onAppleCredentialsChanged?()
     }
 
     func testApple(account: Bool) async {

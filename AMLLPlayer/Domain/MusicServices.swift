@@ -50,6 +50,70 @@ enum MusicAuthorizationState: String, Sendable {
     case notDetermined, denied, restricted, authorized
 }
 
+enum AppleMusicConnectionMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case webAlternative
+    case musicKit
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .webAlternative: String(localized: "免会员模式")
+        case .musicKit: String(localized: "官方 MusicKit")
+        }
+    }
+
+    var subtitle: String {
+        switch self {
+        case .webAlternative: String(localized: "使用系统播放器与 Apple Music 网页接口，无需 Apple 开发者会员")
+        case .musicKit: String(localized: "使用官方 MusicKit，需已启用 MusicKit 的签名证书")
+        }
+    }
+}
+
+@MainActor
+final class AppleMusicModePreferences {
+    static let modeKey = "appleMusic.mode.v1"
+    static let webStorefrontKey = "appleMusic.webStorefront.v1"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var mode: AppleMusicConnectionMode {
+        get {
+            defaults.string(forKey: Self.modeKey)
+                .flatMap(AppleMusicConnectionMode.init(rawValue:)) ?? .webAlternative
+        }
+        set {
+            defaults.set(newValue.rawValue, forKey: Self.modeKey)
+        }
+    }
+
+    var webStorefront: String? {
+        get {
+            defaults.string(forKey: Self.webStorefrontKey)
+                .flatMap(Self.normalizedStorefront)
+        }
+        set {
+            if let value = newValue.flatMap(Self.normalizedStorefront) {
+                defaults.set(value, forKey: Self.webStorefrontKey)
+            } else {
+                defaults.removeObject(forKey: Self.webStorefrontKey)
+            }
+        }
+    }
+
+    nonisolated static func normalizedStorefront(_ value: String) -> String? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard trimmed.count == 2, trimmed.unicodeScalars.allSatisfy({
+            ($0.value >= 97 && $0.value <= 122)
+        }) else { return nil }
+        return trimmed
+    }
+}
+
 struct MusicConnectionState: Equatable, Sendable {
     var contextID = UUID()
     var connected = false
@@ -60,6 +124,8 @@ struct MusicConnectionState: Equatable, Sendable {
     var storefront: String?
     var capabilities = MusicServiceCapabilities()
     var error: MusicServiceError?
+    var mode: AppleMusicConnectionMode = .webAlternative
+    var webAccountAuthenticated = false
 }
 
 @MainActor

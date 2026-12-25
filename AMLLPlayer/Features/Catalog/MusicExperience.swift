@@ -57,8 +57,15 @@ extension AppModel {
         }
     }
     func connectionSummary(_ service: MusicServiceID) -> String {
-        if service == .appleMusic, appleMusicState.connected, !appleMusicState.capabilities.canBrowse {
-            return String(localized: "已连接 · 系统歌曲同步")
+        if service == .appleMusic, appleMusicState.connected {
+            if !appleMusicState.capabilities.canBrowse {
+                return String(localized: "已连接 · 系统歌曲同步")
+            }
+            if appleMusicState.mode == .webAlternative {
+                return appleMusicState.webAccountAuthenticated
+                    ? String(localized: "已连接 · 免会员模式")
+                    : String(localized: "已连接 · 免会员（未登网页账号）")
+            }
         }
         return isConnected(to: service) ? String(localized: "已连接") : String(localized: "未连接")
     }

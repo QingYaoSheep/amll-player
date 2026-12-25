@@ -144,7 +144,8 @@
 
         private final class AppleSession: MusicSessionProviding {
             var currentState = MusicConnectionState(connected: true, authorization: .authorized, storefront: "us",
-                                                    capabilities: .init(canBrowse: true, canPlayCatalog: true, usesSystemRoutes: true))
+                                                    capabilities: .init(canBrowse: true, canPlayCatalog: true, usesSystemRoutes: true),
+                                                    webAccountAuthenticated: true)
             var connectionStates: AsyncStream<MusicConnectionState> { AsyncStream { $0.yield(currentState); $0.finish() } }
             func connect() async {}
             func refresh() async {}

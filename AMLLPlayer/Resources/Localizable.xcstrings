@@ -17080,6 +17080,703 @@
           }
         }
       }
+    },
+    "免会员模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free Account Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免会员模式"
+          }
+        }
+      }
+    },
+    "官方 MusicKit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Official MusicKit"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "官方 MusicKit"
+          }
+        }
+      }
+    },
+    "使用系统播放器与 Apple Music 网页接口，无需 Apple 开发者会员": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses system player and Apple Music web API without an Apple Developer membership"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用系统播放器与 Apple Music 网页接口，无需 Apple 开发者会员"
+          }
+        }
+      }
+    },
+    "使用官方 MusicKit，需已启用 MusicKit 的签名证书": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Uses official MusicKit and requires a signing profile with MusicKit enabled"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用官方 MusicKit，需已启用 MusicKit 的签名证书"
+          }
+        }
+      }
+    },
+    "连接模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connection Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "连接模式"
+          }
+        }
+      }
+    },
+    "免会员模式使用系统播放器与 Apple Music 网页接口，无需 Apple 开发者会员；官方 MusicKit 模式需使用已启用 MusicKit 的签名证书。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Free Account Mode uses the system player and Apple Music web API without requiring an Apple Developer membership. Official MusicKit requires a signing profile with MusicKit enabled."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免会员模式使用系统播放器与 Apple Music 网页接口，无需 Apple 开发者会员；官方 MusicKit 模式需使用已启用 MusicKit 的签名证书。"
+          }
+        }
+      }
+    },
+    "Apple 网页账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Web Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 网页账号"
+          }
+        }
+      }
+    },
+    "已登录（与歌词共用）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed in (shared with lyrics)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已登录（与歌词共用）"
+          }
+        }
+      }
+    },
+    "未登录（本地与公共目录可用）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not signed in (local & public catalog ready)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未登录（本地与公共目录可用）"
+          }
+        }
+      }
+    },
+    "已连接 · 免会员模式": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected · Free Mode"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接 · 免会员模式"
+          }
+        }
+      }
+    },
+    "已连接 · 免会员（未登网页账号）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected · Free Mode (web sign-in optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已连接 · 免会员（未登网页账号）"
+          }
+        }
+      }
+    },
+    "Apple 网页账号（可选）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Web Account (Optional)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 网页账号（可选）"
+          }
+        }
+      }
+    },
+    "与“Apple Music 歌词”共用同一份 media-user-token，登录一次同时解锁云端资料库、推荐、收藏与逐字歌词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shares the same media-user-token with Apple Music lyrics. Sign in once to unlock cloud library, recommendations, favorites, and word-by-word lyrics."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "与“Apple Music 歌词”共用同一份 media-user-token，登录一次同时解锁云端资料库、推荐、收藏与逐字歌词。"
+          }
+        }
+      }
+    },
+    "网页登录 Apple Music": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In to Apple Music (Web)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页登录 Apple Music"
+          }
+        }
+      }
+    },
+    "重新网页登录 Apple Music": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Again on Web"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新网页登录 Apple Music"
+          }
+        }
+      }
+    },
+    "目录地区": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Catalog Region"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目录地区"
+          }
+        }
+      }
+    },
+    "自动": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
+    "自定义两位地区码（如 de）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom 2-letter region code (e.g. de)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义两位地区码（如 de）"
+          }
+        }
+      }
+    },
+    "应用": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apply"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "应用"
+          }
+        }
+      }
+    },
+    "手动粘贴令牌（备用）": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Paste Token Manually (Fallback)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "手动粘贴令牌（备用）"
+          }
+        }
+      }
+    },
+    "验证并保存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verify & Save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证并保存"
+          }
+        }
+      }
+    },
+    "退出网页账号": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out Web Account"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退出网页账号"
+          }
+        }
+      }
+    },
+    "已验证并保存，Apple Music 与逐字歌词已同步更新。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verified and saved. Apple Music and word-by-word lyrics are now synced."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已验证并保存，Apple Music 与逐字歌词已同步更新。"
+          }
+        }
+      }
+    },
+    "已退出网页账号。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Signed out of web account."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已退出网页账号。"
+          }
+        }
+      }
+    },
+    "请在下方登录你的 Apple Music 网页账号，完成后将自动保存并解锁云资料库与逐字歌词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in to Apple Music below. Your session will be saved automatically to unlock cloud library and word-by-word lyrics."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在下方登录你的 Apple Music 网页账号，完成后将自动保存并解锁云资料库与逐字歌词。"
+          }
+        }
+      }
+    },
+    "暂未检测到登录令牌，请先完成 Apple Music 登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sign-in token detected yet. Please finish signing in to Apple Music first."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂未检测到登录令牌，请先完成 Apple Music 登录。"
+          }
+        }
+      }
+    },
+    "刷新网页": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reload Page"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新网页"
+          }
+        }
+      }
+    },
+    "提取登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Capture Sign-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提取登录"
+          }
+        }
+      }
+    },
+    "检测到登录状态，正在验证 Apple Music 网页账号…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in detected. Verifying your Apple Music web account…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "检测到登录状态，正在验证 Apple Music 网页账号…"
+          }
+        }
+      }
+    },
+    "验证未通过，请确认已成功登录并订阅 Apple Music 后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Verification failed. Please make sure you are signed in to an active Apple Music account and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "验证未通过，请确认已成功登录并订阅 Apple Music 后重试。"
+          }
+        }
+      }
+    },
+    "登录 Apple 网页账号，解锁完整体验": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in on the web to unlock the full experience"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "登录 Apple 网页账号，解锁完整体验"
+          }
+        }
+      }
+    },
+    "一次登录即可同步云端资料库、推荐、收藏，并同时启用 Apple Music 逐字歌词。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign in once to sync your cloud library, recommendations, favorites, and Apple Music word-by-word lyrics."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一次登录即可同步云端资料库、推荐、收藏，并同时启用 Apple Music 逐字歌词。"
+          }
+        }
+      }
+    },
+    "网页登录": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web Sign-In"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网页登录"
+          }
+        }
+      }
+    },
+    "关闭提示": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dismiss"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关闭提示"
+          }
+        }
+      }
+    },
+    "Apple 网页登录令牌已失效，请重新网页登录。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your Apple Music web sign-in token expired. Please sign in again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 网页登录令牌已失效，请重新网页登录。"
+          }
+        }
+      }
+    },
+    "免会员模式暂不支持编辑已有歌单内的曲目顺序或删除条目，请切换至官方 MusicKit 模式或在系统“音乐”App 中编辑。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reordering or removing tracks in existing playlists is not supported in Free Mode. Switch to Official MusicKit or edit in the Music app."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "免会员模式暂不支持编辑已有歌单内的曲目顺序或删除条目，请切换至官方 MusicKit 模式或在系统“音乐”App 中编辑。"
+          }
+        }
+      }
+    },
+    "Apple 歌词服务未初始化，请重启应用后重试。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple lyrics service is not initialized. Please restart the app and try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 歌词服务未初始化，请重启应用后重试。"
+          }
+        }
+      }
+    },
+    "未知歌曲": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown Song"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知歌曲"
+          }
+        }
+      }
+    },
+    "未知专辑": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown Album"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知专辑"
+          }
+        }
+      }
+    },
+    "未知歌手": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unknown Artist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未知歌手"
+          }
+        }
+      }
+    },
+    "未命名歌单": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Untitled Playlist"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未命名歌单"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

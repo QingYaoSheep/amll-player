@@ -22,9 +22,6 @@ jobs:
       cancel-in-progress: ${{ matrix.variant == 'direct' }}
     strategy:
       fail-fast: false
-      # On a single available Mac, finish the direct package before tests
-      # can occupy the runner for the full simulator suite.
-      max-parallel: 1
       matrix:
         include:
           - name: iOS 27 / Direct IPA

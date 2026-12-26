@@ -3,6 +3,8 @@ name: Lyrics animation regression
 on:
   workflow_dispatch:
   push:
+    # Codex pushes already queue the direct IPA and the full test suite.
+    branches-ignore: ['codex/**']
     paths:
       - '.github/workflows/lyrics-animation.yml'
       - 'AMLLPlayer/Features/Lyrics/LockScreenLyrics*.swift'

@@ -2,6 +2,8 @@ name: Home and personal FM regression
 
 on:
   push:
+    # Codex pushes already queue the direct IPA and the full test suite.
+    branches-ignore: ['codex/**']
     paths:
       - '.github/workflows/home-regression.yml'
       - 'AMLLPlayer/Domain/MusicHome.swift'

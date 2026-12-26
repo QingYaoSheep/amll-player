@@ -34,7 +34,7 @@ struct AppleMusicMediaLibraryAccount: AppleMusicAccountChecking {
 /// offline browsing, local search, and `MPMediaItem` playback resolution.
 @MainActor
 final class AppleMusicLocalLibraryStore {
-    static let localIDPrefix = "mp."
+    nonisolated static let localIDPrefix = "mp."
     static let pageSize = 25
 
     nonisolated static func persistentID(from rawID: String) -> MPMediaEntityPersistentID? {

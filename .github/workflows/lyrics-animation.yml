@@ -4,10 +4,10 @@ on:
   workflow_dispatch:
     inputs:
       runner:
-        description: GitHub-hosted macOS runner label (default macos-26 avoids xcode-27 queue stalls)
+        description: GitHub-hosted macOS runner label (default macos-26-intel avoids macOS arm64 queue stalls)
         type: choice
-        options: [macos-26, xcode-27]
-        default: macos-26
+        options: [macos-26-intel, macos-15-intel, macos-26, xcode-27]
+        default: macos-26-intel
   push:
     paths:
       - '.github/workflows/lyrics-animation.yml'
@@ -113,14 +113,20 @@ jobs:
           xcrun --sdk iphoneos metal -c AppleBackground.metal -o "$RUNNER_TEMP/AppleBackground.air"
 
   regression:
-    runs-on: ${{ inputs.runner || 'macos-26' }}
+    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
     env:
+      CI_RUNNER: ${{ inputs.runner || 'macos-26-intel' }}
       CI_IOS_MAJOR: ${{ (inputs.runner == 'xcode-27' && '27') || '26' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Verify Xcode
-        run: xcodebuild -version | head -1 | grep -E "^Xcode ${CI_IOS_MAJOR}\."
+        run: |
+          if [[ "$CI_RUNNER" == "macos-15-intel" ]]; then
+            export DEVELOPER_DIR="/Applications/Xcode_26.3.app/Contents/Developer"
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          xcodebuild -version | head -1 | grep -E "^Xcode ${CI_IOS_MAJOR}\."
       - name: Prepare Metal compiler
         run: xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Generate project

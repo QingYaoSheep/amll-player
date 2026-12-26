@@ -1,0 +1,98 @@
+name: iOS 27 Direct IPA (Simple)
+
+on:
+  push:
+    paths:
+      - '.github/workflows/direct-ipa-simple.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-direct-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify Xcode 27 and SDK
+        run: |
+          if [[ -d /Applications/Xcode_27.3.app/Contents/Developer ]]; then
+            export DEVELOPER_DIR=/Applications/Xcode_27.3.app/Contents/Developer
+            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          fi
+          XCODE_VERSION="$(xcodebuild -version)"
+          echo "$XCODE_VERSION"
+          [[ "$XCODE_VERSION" == Xcode\ 27.* ]]
+          SDK_VERSION="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK: $SDK_VERSION"
+          [[ "$SDK_VERSION" == 27.* ]]
+
+      - name: Install Metal toolchain
+        run: |
+          if xcrun --sdk iphoneos metal --version; then exit 0; fi
+          for attempt in 1 2 3; do
+            if xcodebuild -downloadComponent MetalToolchain && xcrun --sdk iphoneos metal --version; then
+              exit 0
+            fi
+            if [[ "$attempt" != 3 ]]; then sleep 10; fi
+          done
+          exit 1
+
+      - name: Generate project
+        run: bash Scripts/generate-project.sh
+
+      - name: Resolve Swift packages
+        run: >-
+          xcodebuild -resolvePackageDependencies
+          -project AMLLPlayer.xcodeproj
+          -scheme AMLLPlayer
+
+      - name: Create unsigned device archive and IPA
+        run: |
+          mkdir -p build
+          set +e
+          xcodebuild archive \
+            -project AMLLPlayer.xcodeproj \
+            -scheme AMLLPlayer \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -archivePath build/AMLLPlayer-Xcode27.xcarchive \
+            AMLL_BUILD_COMMIT="$GITHUB_SHA" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO 2>&1 | tee build/archive.log
+          ARCHIVE_STATUS=${PIPESTATUS[0]}
+          set -e
+          if [[ "$ARCHIVE_STATUS" -ne 0 ]]; then
+            grep -E '(: error:|fatal error:|ARCHIVE FAILED|Command .* failed)' build/archive.log | head -n 25 | while IFS= read -r line; do
+              echo "::error::$line"
+            done
+            exit "$ARCHIVE_STATUS"
+          fi
+
+          PACKAGE_ROOT="$(mktemp -d "$RUNNER_TEMP/amll-unsigned-ipa.XXXXXX")"
+          trap 'rm -rf "$PACKAGE_ROOT"' EXIT
+          mkdir -p "$PACKAGE_ROOT/Payload"
+          cp -R \
+            build/AMLLPlayer-Xcode27.xcarchive/Products/Applications/AMLLPlayer.app \
+            "$PACKAGE_ROOT/Payload/"
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$PACKAGE_ROOT/Payload" \
+            build/AMLLPlayer-Xcode27-direct-unsigned.ipa
+
+      - name: Verify Xcode 27 application bundle
+        run: >-
+          bash Scripts/verify-ios-app-bundle.sh
+          build/AMLLPlayer-Xcode27.xcarchive/Products/Applications/AMLLPlayer.app
+
+      - name: Upload Xcode 27 IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: AMLLPlayer-Xcode27-simple-direct-unsigned-ipa
+          path: build/AMLLPlayer-Xcode27-direct-unsigned.ipa
+          if-no-files-found: error

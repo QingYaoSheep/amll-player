@@ -2,35 +2,22 @@ name: Signed development IPA
 
 on:
   workflow_dispatch:
-    inputs:
-      runner:
-        description: GitHub-hosted macOS runner label (default macos-26-intel avoids macOS arm64 queue stalls)
-        type: choice
-        options: [macos-26-intel, macos-15-intel, macos-26, xcode-27]
-        default: macos-26-intel
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    env:
-      CI_RUNNER: ${{ inputs.runner || 'macos-26-intel' }}
-      CI_IOS_MAJOR: ${{ (inputs.runner == 'xcode-27' && '27') || '26' }}
+    runs-on: xcode-27
     timeout-minutes: 45
 
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Xcode SDK
+      - name: Verify Xcode 27 SDK
         run: |
-          if [[ "$CI_RUNNER" == "macos-15-intel" ]]; then
-            export DEVELOPER_DIR="/Applications/Xcode_26.3.app/Contents/Developer"
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
           xcodebuild -version
-          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == "${CI_IOS_MAJOR}."* ]]
+          [[ "$(xcrun --sdk iphoneos --show-sdk-version)" == 27.* ]]
 
       - name: Validate required secrets
         env:

@@ -21,8 +21,3 @@ test('selects a runtime compatible with both fixed reference devices', () => {
   incompatible.supportedDeviceTypes = [{ identifier: 'com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro' }];
   assert.throws(() => selectRuntime([incompatible]), /No available iOS 27/, 'The iPad reference must also be supported');
 });
-test('selects newest available iOS 26 runtime when requested', () => {
-  assert.equal(selectRuntime([runtime('27.1'), runtime('26.2'), runtime('26.5'), runtime('26.6', false)], '26'),
-    runtime('26.5').identifier);
-  assert.throws(() => selectRuntime([runtime('27.1'), runtime('26.5', false)], '26'), /No available iOS 26/);
-});

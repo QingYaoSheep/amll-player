@@ -50,9 +50,7 @@ final class AMLLPlayerUITests: XCTestCase {
                 XCTAssertEqual(XCTWaiter.wait(for: [metalReady], timeout: 15), .completed)
                 if mesh {
                     let state = row.value as? String ?? ""
-                    if #available(iOS 27.0, *) {
-                        XCTAssertTrue(state.contains("surfaceOpaque:false/false"), "Ordinary Mesh must participate in foreground composition by default")
-                    }
+                    XCTAssertTrue(state.contains("surfaceOpaque:false/false"), "Ordinary Mesh must participate in foreground composition by default")
                     XCTAssertTrue(state.contains("surfaceAlpha:1.000"), "The background must retain its full opacity")
                     XCTAssertTrue(state.contains("framebufferOnly:true"), "Foreground blending must not enable the rejected sampling change")
                 }

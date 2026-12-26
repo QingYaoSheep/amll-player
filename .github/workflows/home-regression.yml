@@ -34,11 +34,6 @@ on:
         type: choice
         options: [all, fm, room]
         default: all
-      runner:
-        description: GitHub-hosted macOS runner label (default macos-26-intel avoids macOS arm64 queue stalls)
-        type: choice
-        options: [macos-26-intel, macos-15-intel, macos-26, xcode-27]
-        default: macos-26-intel
 
 permissions:
   contents: read
@@ -49,20 +44,12 @@ concurrency:
 
 jobs:
   regression:
-    runs-on: ${{ inputs.runner || 'macos-26-intel' }}
-    env:
-      CI_RUNNER: ${{ inputs.runner || 'macos-26-intel' }}
-      CI_IOS_MAJOR: ${{ (inputs.runner == 'xcode-27' && '27') || '26' }}
+    runs-on: xcode-27
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - name: Verify Xcode
-        run: |
-          if [[ "$CI_RUNNER" == "macos-15-intel" ]]; then
-            export DEVELOPER_DIR="/Applications/Xcode_26.3.app/Contents/Developer"
-            echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          fi
-          xcodebuild -version | head -1 | grep -E "^Xcode ${CI_IOS_MAJOR}\."
+      - name: Verify Xcode 27
+        run: xcodebuild -version | head -1 | grep -E '^Xcode 27\.'
       - name: Prepare Metal compiler
         run: xcrun --sdk iphoneos metal --version || xcodebuild -downloadComponent MetalToolchain
       - name: Generate project
@@ -71,7 +58,7 @@ jobs:
         run: xcodebuild -resolvePackageDependencies -project AMLLPlayer.xcodeproj -scheme AMLLPlayer
       - name: Prepare reference simulators
         run: |
-          if ! xcrun simctl list runtimes --json | node -e 'const fs = require("node:fs"); const { selectRuntime } = require("./Scripts/prepare-ci-simulators.cjs"); selectRuntime(JSON.parse(fs.readFileSync(0, "utf8")).runtimes, process.env.CI_IOS_MAJOR)'; then
+          if ! xcrun simctl list runtimes --json | node -e 'const fs = require("node:fs"); const { selectRuntime } = require("./Scripts/prepare-ci-simulators.cjs"); selectRuntime(JSON.parse(fs.readFileSync(0, "utf8")).runtimes)'; then
             xcodebuild -downloadPlatform iOS
           fi
           node Scripts/prepare-ci-simulators.cjs

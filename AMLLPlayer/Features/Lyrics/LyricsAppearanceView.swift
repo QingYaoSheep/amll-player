@@ -31,6 +31,21 @@ struct LyricsAppearanceView: View {
 
     var body: some View {
         SettingsPage {
+            SettingsSection("render.displayMode") {
+                SettingsGroup {
+                    Picker("render.displayMode", selection: Binding(
+                        get: { preferences.configuration.fullScreenLyrics == true },
+                        set: { preferences.configuration.fullScreenLyrics = $0 }
+                    ).hapticSelection()) {
+                        Text("render.displayMode.scrolling").tag(false)
+                        Text("render.displayMode.fullScreen").tag(true)
+                    }
+                    .pickerStyle(.menu)
+                    .accessibilityIdentifier("lyricsDisplayMode")
+                    .settingsPickerRow("render.displayMode", icon: "text.viewfinder", iconColor: MusicProductStyle.accent)
+                }
+            }
+
             SettingsSection("render.typography") {
                 SettingsGroup {
                     Toggle("render.bold", isOn: $preferences.configuration.bold.hapticSelection())

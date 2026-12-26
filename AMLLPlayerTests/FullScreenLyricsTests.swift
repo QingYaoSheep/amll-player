@@ -1,0 +1,341 @@
+@testable import AMLLPlayer
+import UIKit
+import XCTest
+
+final class FullScreenLyricsTests: XCTestCase {
+    func testEntryUsesRemainingWindowAndAbsoluteSeekTime() {
+        func visibility(_ time: Double, _ allowed: Double, _ i: Int = 0, _ count: Int = 1) -> Double {
+            FullScreenWord.reveal(time: time, allowed: allowed, start: 12, ordinal: i, count: count)
+        }
+        XCTAssertEqual(visibility(11.5, 0), 0)
+        XCTAssertEqual(visibility(11.8, 11.8), 0)
+        XCTAssertEqual(visibility(11.9, 11.8), 0.875, accuracy: 0.00001)
+        XCTAssertEqual(visibility(12, 12.1), 1)
+        XCTAssertEqual(visibility(12.4, 11.8), 1)
+        XCTAssertGreaterThan(visibility(11.72, 0, 0, 4), visibility(11.72, 0, 3, 4))
+        XCTAssertEqual(visibility(12, 11.95, 3, 4), 1)
+    }
+
+    func testLexicalGroupingPreservesSourceNodesAndUnicode() {
+        let words = [LyricWord(text: "星", start: 12, end: 12.3),
+                     LyricWord(text: "光", start: 12.3, end: 12.8),
+                     LyricWord(text: " ともに", start: 13, end: 14)]
+        let line = LyricLine(id: "a", text: "星光 ともに", start: 12, end: 14, words: words, precision: .word)
+        let token = RomanizationToken(sourceText: "星光", romanized: "xing guang", utf16Start: 0,
+                                     utf16End: 2, sourceNodeIndexes: [0, 1], language: "zh")
+        let units = FullScreenWord.segment(line, tokens: [token])
+        XCTAssertEqual(units.flatMap(\.nodes), [0, 1, 2])
+        XCTAssertEqual(units.first?.nodes, [0, 1])
+        XCTAssertEqual(units.first?.start, 12)
+        XCTAssertEqual(line.words, words)
+        let text = "夏の夜 🌗 cafe\u{301} مرحبا"
+        let plain = LyricLine(id: "b", text: text, start: 2, end: 4)
+        let groups = FullScreenWord.segment(plain)
+        XCTAssertEqual(groups.map { (text as NSString).substring(with: $0.range) }.joined(), text)
+        XCTAssertTrue(groups.allSatisfy { $0.nodes.isEmpty })
+    }
+
+    func testPackingIsStableBoundedAndNonOverlapping() {
+        let sizes: [CGSize] = (0..<16).map { index in
+            let width = CGFloat(38 + index * 14)
+            let height = CGFloat(55 + (index % 3) * 18)
+            return CGSize(width: width, height: height)
+        }
+        for area in [CGSize(width: 292, height: 160), CGSize(width: 640, height: 810)] {
+            for rtl in [true, false] {
+                let result = FullScreenPacking.best(sizes, in: area, trailing: rtl, rtl: rtl)
+                XCTAssertEqual(result.boxes.count, sizes.count)
+                XCTAssertEqual(result.boxes, FullScreenPacking.best(sizes, in: area, trailing: rtl, rtl: rtl).boxes)
+                for (i, box) in result.boxes.enumerated() {
+                    XCTAssertTrue(CGRect(origin: .zero, size: area).insetBy(dx: -0.01, dy: -0.01).contains(box))
+                    XCTAssertFalse(result.boxes.prefix(i).contains { $0.intersects(box) })
+                }
+            }
+        }
+    }
+
+    func testHandoffNeverShowsNeighborsOutsideTheWindow() {
+        let document = AMLLDisplayDocument(lines: [
+            .init(id: "one", text: "A", start: 1, end: 2),
+            .init(id: "two", text: "B", start: 2, end: 4),
+            .init(id: "three", text: "C", start: 3, end: 5, isDuet: true),
+            .init(id: "four", text: "D", start: 8, end: 9)
+        ])
+        let timeline = FullScreenVoices(document)
+        XCTAssertEqual(timeline.visible(at: 1.49) { $0 == 1 }, [0])
+        XCTAssertEqual(timeline.visible(at: 1.8) { $0 == 0 }, [0])
+        XCTAssertEqual(timeline.visible(at: 1.8) { $0 == 1 }, [1])
+        XCTAssertEqual(timeline.visible(at: 2.7) { $0 == 2 }, [1, 2])
+        XCTAssertEqual(timeline.visible(at: 3.5) { _ in false }, [1, 2])
+        XCTAssertEqual(timeline.visible(at: 4) { _ in false }, [2])
+        XCTAssertTrue(timeline.visible(at: 6) { _ in true }.isEmpty)
+        XCTAssertTrue(timeline.visible(at: 9) { _ in true }.isEmpty)
+    }
+
+    func testHarmoniesKeepParentAndSourceOrderInBothStyles() {
+        let lines: [LyricLine] = [
+            .init(id: "pre", text: "A", start: 1, end: 2, isBackground: true, ttmlParagraph: 8, ttmlVoice: 1),
+            .init(id: "lead", text: "B", start: 2, end: 4, ttmlParagraph: 8),
+            .init(id: "other", text: "C", start: 2.4, end: 3.4, ttmlParagraph: 9),
+            .init(id: "post2", text: "D", start: 2.6, end: 4.3, isBackground: true, ttmlParagraph: 8, ttmlVoice: 3),
+            .init(id: "post1", text: "E", start: 2.7, end: 4.1, isBackground: true, ttmlParagraph: 8, ttmlVoice: 2)
+        ]
+        for blossom in [true, false] {
+            let timeline = FullScreenVoices(AMLLDisplayDocument(lines: lines, blossom: blossom))
+            XCTAssertEqual(timeline.visible(at: 2.9) { _ in false }, [0, 1, 4, 3, 2])
+            XCTAssertEqual(timeline.visible(at: 4.2) { _ in false }, [0, 1, 4, 3])
+            XCTAssertTrue(timeline.visible(at: 4.4) { _ in false }.isEmpty)
+        }
+        let weights = FullScreenVoices.shares([(1, false), (100, false), (10, true)])
+        XCTAssertEqual(weights.reduce(0, +), 1, accuracy: 0.00001)
+        XCTAssertGreaterThan(weights[1], weights[0])
+        XCTAssertLessThan(weights[1] / weights[0], 1.7)
+        XCTAssertLessThan(weights[2], weights[0])
+    }
+
+    func testWhitespaceAndAnnotationsKeepTheirSourceRanges() {
+        let words: [LyricWord] = [
+            .init(text: "  ", start: 0, end: 0.1),
+            .init(text: "東京", start: 0.1, end: 1.1, ruby: "とうきょう"),
+            .init(text: "\t", start: 1.1, end: 1.1),
+            .init(text: "cafe\u{301} 🌗", start: 1.1, end: 2.1, romanWord: "cafe"),
+            .init(text: "  ", start: 2.1, end: 2.1)
+        ]
+        let text = words.map(\.text).joined()
+        let line = LyricLine(id: "ruby", text: text, start: 0, end: 2.1, words: words, precision: .word)
+        let pieces = FullScreenWord.segment(line)
+        XCTAssertEqual(pieces.flatMap(\.nodes), [1, 3])
+        XCTAssertEqual(pieces.map(\.start), [0.1, 1.1])
+        XCTAssertEqual(pieces.map { (text as NSString).substring(with: $0.range) }.joined(), text)
+    }
+
+    func testMissingSettingAndRoundTrip() throws {
+        var configuration = LyricsRenderConfiguration()
+        let data = try JSONEncoder().encode(configuration)
+        XCTAssertNil(try JSONDecoder().decode(LyricsRenderConfiguration.self, from: data).fullScreenLyrics)
+        configuration.fullScreenLyrics = true
+        configuration.selectAnimationStyle(.appleMusic164)
+        configuration.selectAnimationStyle(.amll)
+        let saved = try JSONEncoder().encode(configuration.validated())
+        XCTAssertEqual(try JSONDecoder().decode(LyricsRenderConfiguration.self, from: saved).fullScreenLyrics, true)
+    }
+
+    #if DEBUG
+    @MainActor
+    func testRealCanvasStacksPronunciationHarmonyAndTranslationWithoutRemeasuring() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "one", text: "夜", start: 1, end: 5, words: [
+                .init(text: "夜", start: 1, end: 5, romanWord: "ye", romanStart: 1.25, romanEnd: 4.8)
+            ], translation: "Night", precision: .word, ttmlParagraph: 1),
+            .init(id: "echo", text: "echo", start: 2, end: 4, isBackground: true, ttmlParagraph: 1)
+        ]
+        var settings = LyricsRenderConfiguration()
+        settings.translation = true
+        settings.romanization = true
+        let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 390, height: 580))
+        canvas.drivesFramesExternally = true
+        canvas.fullScreenLyrics = true
+        canvas.position = { 2.5 }
+        canvas.configure(document: document, configuration: settings,
+                         input: .init(position: 2.5, playing: false), active: false, reduceMotion: true)
+        canvas.advanceFrame(delta: 0)
+        let stage = try XCTUnwrap(canvas.subviews.compactMap { $0 as? FullScreenLyricsStage }.first)
+        let snap = stage.snapshot
+        let body = try XCTUnwrap(snap.first { $0.index == 0 && $0.kind == nil })
+        let roman = try XCTUnwrap(snap.first { $0.kind == .romanization })
+        let echo = try XCTUnwrap(snap.first { $0.index == 1 })
+        let translation = try XCTUnwrap(snap.first { $0.kind == .translation })
+        XCTAssertEqual(roman.words.first?.start, 1.25)
+        XCTAssertEqual(roman.words.first?.end, 4.8)
+        XCTAssertEqual(roman.frame.midX, body.frame.midX, accuracy: 0.1)
+        XCTAssertGreaterThanOrEqual(roman.frame.minY + 0.01, body.frame.maxY)
+        XCTAssertGreaterThanOrEqual(echo.frame.minY + 0.01, roman.frame.maxY)
+        XCTAssertGreaterThanOrEqual(translation.frame.minY + 0.01, echo.frame.maxY)
+        XCTAssertEqual(translation.frame.midX, canvas.bounds.midX, accuracy: 0.1)
+        XCTAssertEqual(translation.frame.maxY, canvas.bounds.maxY - 18, accuracy: 0.1)
+        let packs = stage.packingCount
+        let segments = stage.segmentationCount
+        for _ in 0..<30 { canvas.advanceFrame(delta: 1 / 120) }
+        XCTAssertEqual(stage.packingCount, packs)
+        XCTAssertEqual(stage.segmentationCount, segments)
+        XCTAssertEqual(stage.snapshot.map(\.frame), snap.map(\.frame))
+        canvas.bounds.size = CGSize(width: 285, height: 180)
+        canvas.setNeedsLayout()
+        canvas.advanceFrame(delta: 1 / 60)
+        XCTAssertEqual(stage.segmentationCount, segments)
+        XCTAssertGreaterThan(stage.packingCount, packs)
+        XCTAssertTrue(stage.snapshot.allSatisfy { canvas.bounds.contains($0.frame) })
+        canvas.stop()
+    }
+
+    @MainActor
+    func testScrubAndSeekConfirmationUseTheRequestedClock() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "a", text: "First", start: 1, end: 3),
+            .init(id: "b", text: "Next", start: 6, end: 9, romanization: "next", translation: "下一句")
+        ]
+        let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 350, height: 460))
+        canvas.drivesFramesExternally = true
+        canvas.fullScreenLyrics = true
+        var configuration = LyricsRenderConfiguration()
+        configuration.translation = true
+        configuration.romanization = true
+        func render(_ sample: AMLLPlayerInput) {
+            canvas.position = { sample.position }
+            canvas.configure(document: document, configuration: configuration, input: sample,
+                             active: false, reduceMotion: true)
+            canvas.advanceFrame(delta: 1 / 60)
+        }
+        var input = AMLLPlayerInput(position: 1.5, offset: 0.2, playing: false)
+        render(input)
+        let stage = try XCTUnwrap(canvas.subviews.compactMap { $0 as? FullScreenLyricsStage }.first)
+        XCTAssertEqual(stage.snapshot.map(\.index), [0])
+        input.progressDraft = 6.6
+        render(input)
+        XCTAssertEqual(stage.snapshot.map(\.text), ["Next", "next", "下一句"])
+        XCTAssertTrue(stage.snapshot.allSatisfy { $0.alpha == 1 })
+        input.progressDraft = 4
+        render(input)
+        XCTAssertTrue(stage.subviews.isEmpty)
+        input.progressDraft = nil
+        render(input)
+        XCTAssertEqual(stage.snapshot.map(\.index), [0])
+        canvas.handleInteraction(.beginBrowsing)
+        canvas.advanceFrame(delta: 1 / 60)
+        input.awaitingSeekConfirmation = true
+        render(input)
+        XCTAssertEqual(stage.alpha, 0)
+        input = AMLLPlayerInput(position: 7, offset: 0.2, playing: false, seekRevision: 1, seekPosition: 7)
+        input.lyricSeekLineID = "b"
+        render(input)
+        XCTAssertEqual(stage.alpha, 1)
+        XCTAssertEqual(stage.snapshot.map(\.index), [1, 1, 1])
+        canvas.stop()
+    }
+
+    @MainActor
+    func testSelectionAndClockParityAcrossPresetChanges() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "a", text: "Moonlight", start: 0.5, end: 2, words: [
+                .init(text: "Moon", start: 0.5, end: 1), .init(text: "light", start: 1, end: 2)
+            ], precision: .word),
+            .init(id: "b", text: "星光", start: 1.6, end: 3, words: [
+                .init(text: "星", start: 1.6, end: 2), .init(text: "光", start: 2, end: 3)
+            ], precision: .word),
+            .init(id: "bg", text: "oh", start: 1.8, end: 2.6, isBackground: true),
+            .init(id: "c", text: "夜の海", start: 3, end: 4)
+        ]
+        let rect = CGRect(x: 0, y: 0, width: 390, height: 560)
+        let window = UIWindow(frame: rect)
+        let rolling = AMLLNativeCanvas(frame: rect)
+        let full = AMLLNativeCanvas(frame: rect)
+        full.fullScreenLyrics = true
+        var time = 0.0
+        for canvas in [rolling, full] {
+            window.addSubview(canvas)
+            // Layout can synchronously draw a zero-delta frame when a row
+            // is added. Only the replay clock should sample this timestamp.
+            canvas.drivesFramesExternally = true
+            canvas.exportRasterScale = window.screen.scale
+            canvas.performanceRecordingEnabled = true
+            canvas.position = { time }
+        }
+        let presets: [LyricsBlossomAnimationOptions.Preset?] = [nil, .appleMusic164, .advance, .appleMusic264, .appleMusic27, .appleMusic273Native]
+        for (revision, preset) in presets.enumerated() {
+            var configuration = LyricsRenderConfiguration()
+            if let preset {
+                configuration.selectAnimationStyle(.appleMusic164)
+                var options = LyricsBlossomAnimationOptions()
+                options.apply(preset)
+                configuration.appleMusicAnimation = options
+            }
+            time = 0
+            for canvas in [rolling, full] {
+                let input = AMLLPlayerInput(position: 0, playing: true, seekRevision: revision, seekPosition: 0)
+                canvas.configure(document: document, configuration: configuration, input: input, active: false, reduceMotion: false)
+            }
+            var rollingFrames = 0
+            var fullFrames = 0
+            rolling.frameObserver = { _ in rollingFrames += 1 }
+            full.frameObserver = { _ in fullFrames += 1 }
+            var frame = 0
+            while time < 4.4 {
+                let dt = [1.0 / 120, 1.0 / 60, 0.011, 0.031][frame % 4]
+                time += dt
+                frame += 1
+                rolling.advanceFrame(delta: dt)
+                full.advanceFrame(delta: dt)
+                XCTAssertEqual(rollingFrames, frame)
+                XCTAssertEqual(fullFrames, frame)
+                let a = try XCTUnwrap(rolling.frameState)
+                let b = try XCTUnwrap(full.frameState)
+                XCTAssertEqual(a.focusGroup, b.focusGroup)
+                XCTAssertEqual(a.rows.map(\.visualFocus), b.rows.map(\.visualFocus))
+                XCTAssertEqual(a.rows.map(\.wordClock), b.rows.map(\.wordClock))
+                XCTAssertEqual(a.rows.map(\.retirement), b.rows.map(\.retirement))
+                // Dispatch is per line, but the number of armed runs depends on
+                // layout, since the stage can have several runs per source line.
+                let rollingSelection = a.blossomDiagnostics?.components(separatedBy: "; armed=").first
+                let fullSelection = b.blossomDiagnostics?.components(separatedBy: "; armed=").first
+                XCTAssertEqual(rollingSelection, fullSelection)
+            }
+        }
+        for canvas in [rolling, full] {
+            let stats = canvas.performanceSummary
+            XCTAssertGreaterThan(stats.frames, 0)
+            let stage = canvas.subviews.compactMap { $0 as? FullScreenLyricsStage }.first
+            print("Fullscreen=\(canvas.fullScreenLyrics) frames=\(stats.frames) CPU(ms) \(stats.cpu) GPU(ms) \(stats.gpu) " +
+                  "cache(bytes) \(stats.peakCacheBytes) packs=\(stage?.packingCount ?? 0) segments=\(stage?.segmentationCount ?? 0)")
+            canvas.stop()
+        }
+    }
+
+    @MainActor
+    func testProductionCanvasFollowsBothStylesAndReturnsFromBrowsing() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "one", text: "Morning light", start: 1, end: 4,
+                  words: [.init(text: "Morning ", start: 1, end: 2), .init(text: "light", start: 2, end: 4)],
+                  translation: "晨光", precision: .word),
+            .init(id: "two", text: "夜明け", start: 3, end: 6, isDuet: true)
+        ]
+        for style in LyricsAnimationStyle.allCases {
+            let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 390, height: 560))
+            let window = UIWindow(frame: canvas.bounds)
+            window.addSubview(canvas)
+            canvas.fullScreenLyrics = true
+            var settings = LyricsRenderConfiguration()
+            settings.selectAnimationStyle(style)
+            var position = 1.2
+            canvas.position = { position }
+            canvas.configure(document: document, configuration: settings,
+                             input: .init(position: position, playing: true), active: false, reduceMotion: false)
+            canvas.advanceFrame(delta: 1 / 60)
+            let stage = try XCTUnwrap(canvas.subviews.compactMap { $0 as? FullScreenLyricsStage }.first)
+            XCTAssertTrue(stage.hasLyrics)
+            let solo = stage.subviews.count
+            XCTAssertGreaterThan(solo, 0)
+            for i in 1...135 {
+                position = 1.2 + Double(i) / 60
+                canvas.advanceFrame(delta: 1 / 60)
+            }
+            XCTAssertGreaterThan(stage.subviews.count, solo)
+            canvas.handleInteraction(.beginBrowsing)
+            for _ in 0..<30 { canvas.advanceFrame(delta: 1 / 120) }
+            XCTAssertEqual(stage.alpha, 0)
+            canvas.handleInteraction(.resumeFollowing)
+            for _ in 0..<30 { canvas.advanceFrame(delta: 1 / 120) }
+            XCTAssertEqual(stage.alpha, 1)
+            XCTAssertTrue(stage.hasLyrics)
+            position = 7
+            for dt in [0.01, 0.02, 0.1, 0.16, 0.09] { canvas.advanceFrame(delta: dt) }
+            XCTAssertFalse(stage.hasLyrics)
+            XCTAssertTrue(stage.subviews.isEmpty)
+            canvas.stop()
+        }
+    }
+    #endif
+}

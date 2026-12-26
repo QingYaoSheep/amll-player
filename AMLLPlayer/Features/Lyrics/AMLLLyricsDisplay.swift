@@ -34,6 +34,7 @@ struct AMLLLyricsDisplay: View {
                 targetFPS: 120,
                 resumeToken: resumeToken,
                 fadeTop: fadeTop,
+                fullScreenLyrics: configuration.fullScreenLyrics == true,
                 browsing: browsing
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)

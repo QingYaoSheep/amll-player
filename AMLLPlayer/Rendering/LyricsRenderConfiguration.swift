@@ -117,6 +117,7 @@ struct LyricsRenderConfiguration: Codable, Equatable, Sendable {
     var showLyrics = true
     /// Independent of animated artwork; absent in installed preferences means off.
     var immersiveLyrics: Bool?
+    var fullScreenLyrics: Bool? // Absent in older lyrics.render.v2 profiles.
     var coverLayout: CoverLayout = .automatic
     var showTitle = true
     var showArtist = true

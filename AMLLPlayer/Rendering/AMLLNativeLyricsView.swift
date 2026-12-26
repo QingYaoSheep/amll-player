@@ -569,9 +569,12 @@ final class AMLLNativeCanvas: UIView {
     }
 
     private func installViewportGradient(_ gradient: CAGradientLayer, range: ClosedRange<Double>, entering: Bool) {
+        let safeHeight = max(1.0, Double(bounds.height))
+        let lower = min(safeHeight - 0.5, max(0.0, range.lowerBound))
+        let upper = min(safeHeight, max(lower + 0.5, range.upperBound))
         gradient.frame = bounds
-        gradient.startPoint = CGPoint(x: 0.5, y: range.lowerBound / bounds.height)
-        gradient.endPoint = CGPoint(x: 0.5, y: range.upperBound / bounds.height)
+        gradient.startPoint = CGPoint(x: 0.5, y: lower / safeHeight)
+        gradient.endPoint = CGPoint(x: 0.5, y: upper / safeHeight)
         gradient.locations = [0, 1]
         gradient.colors = entering ? [UIColor.clear.cgColor, UIColor.white.cgColor]
             : [UIColor.white.cgColor, UIColor.clear.cgColor]

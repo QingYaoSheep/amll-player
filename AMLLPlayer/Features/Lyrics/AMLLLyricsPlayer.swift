@@ -60,6 +60,7 @@ struct AMLLLyricsPlayer: View {
             let roomEdgeStartY = room != nil
                 ? roomSafeTop + NetEaseRoomCapsule.minimumHeight + NetEaseRoomCapsule.safeAreaSpacing * 2
                 : 0
+            let tabletArtworkSource = currentTabletArtworkSource
             let tabletLayout = usesTabletLyricsLayout ? TabletLyricsLayout(
                 size: geometry.size,
                 showsLyrics: configuration.showLyrics,
@@ -71,17 +72,29 @@ struct AMLLLyricsPlayer: View {
                 edgeStartY: roomEdgeStartY,
                 accessibilitySize: dynamicTypeSize.isAccessibilitySize,
                 metadataButtonCount: model.selectedMusicService == .spotify ? 1 : 2,
-                rtl: layoutDirection == .rightToLeft
+                rtl: layoutDirection == .rightToLeft,
+                immersive: configuration.immersiveLyrics == true,
+                artworkSource: tabletArtworkSource
             ) : nil
+            let tabletPortraitImmersiveLayout = tabletPortraitImmersive(
+                tabletLayout: tabletLayout,
+                size: geometry.size,
+                bottomInset: tabletSafeBottom,
+                artworkSource: tabletArtworkSource
+            )
             let drag = dismissalTransform(height: geometry.size.height)
             let lyricLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom)
             let canvasLayout = immersiveLyricsLayout(size: geometry.size, bottomInset: geometry.safeAreaInsets.bottom, retainingHidden: true)
-            let immersive = lyricLayout != nil || (model.playbackSnapshot?.item.map { mountsImmersiveArtwork($0, size: geometry.size) } ?? false)
+            let activeImmersiveLayout = lyricLayout ?? tabletPortraitImmersiveLayout
+            let immersive = activeImmersiveLayout != nil
+                || tabletLayout?.isDualImmersive == true
+                || (model.playbackSnapshot?.item.map { mountsImmersiveArtwork($0, size: geometry.size) } ?? false)
             ZStack {
                 ZStack {
                     Color(white: 0.08)
                     if let item = model.playbackSnapshot?.item {
-                        mediaBackdrop(item, layout: lyricLayout, immersive: immersive, size: geometry.size, metrics: metrics, tabletCover: tabletLayout?.cover)
+                        mediaBackdrop(item, layout: activeImmersiveLayout, immersive: immersive, size: geometry.size,
+                                      metrics: metrics, tabletLayout: tabletLayout)
                     }
                 }
                 // A stable sibling, not an overlay whose identity inherits
@@ -89,7 +102,8 @@ struct AMLLLyricsPlayer: View {
                 Group {
                     if let snapshot = model.playbackSnapshot, let item = snapshot.item {
                         player(snapshot: snapshot, item: item, metrics: metrics, size: geometry.size, lyricLayout: canvasLayout,
-                               tabletLayout: tabletLayout, tabletTopInset: roomSafeTop, bottomInset: tabletSafeBottom)
+                               tabletLayout: tabletLayout, tabletPortraitImmersiveLayout: tabletPortraitImmersiveLayout,
+                               tabletTopInset: roomSafeTop, bottomInset: tabletSafeBottom)
                     } else {
                         ContentUnavailableView("player.noPlayback", systemImage: "music.note",
                                                description: Text("player.noPlaybackSubtitle"))
@@ -103,8 +117,14 @@ struct AMLLLyricsPlayer: View {
             .onPreferenceChange(LyricsArtworkFrameKey.self) {
                 if AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: geometry.size), let frame = $0, frame.width > 0 { artworkFrame = frame }
             }
+            .onPreferenceChange(ImmersiveInformationHeightKey.self) { height in
+                if height > 0, abs(immersiveInformationHeight - height) > 0.5 { immersiveInformationHeight = height }
+            }
+            .onPreferenceChange(ImmersiveInformationTextBottomKey.self) { bottom in
+                if let bottom, abs((immersiveInformationTextBottom ?? -1) - bottom) > 0.5 { immersiveInformationTextBottom = bottom }
+            }
             .onChange(of: LyricsPagePresentationCoordinator.Mode(showsLyrics: configuration.showLyrics,
-                immersive: lyricLayout != nil), initial: true) { _, mode in
+                immersive: activeImmersiveLayout != nil || tabletLayout?.isDualImmersive == true), initial: true) { _, mode in
                 presentation.update(mode, reduceMotion: reduceMotion)
             }
             .onChange(of: geometry.size, initial: true) { _, size in
@@ -121,7 +141,7 @@ struct AMLLLyricsPlayer: View {
             .overlay(alignment: .top) {
                 if configuration.showLyrics {
                     AITranslationStatusPill(state: model.lyrics.aiTranslationState)
-                        .padding(.top, max(roomSafeTop, geometry.safeAreaInsets.top) + (room != nil ? 44 : 10))
+                        .padding(.top, max(roomSafeTop, geometry.safeAreaInsets.top) + (room != nil ? 44 : (tabletLayout != nil ? 28 : 10)))
                 }
             }
         }
@@ -149,7 +169,8 @@ struct AMLLLyricsPlayer: View {
 
     @ViewBuilder
     private func player(snapshot: PlaybackSnapshot, item: PlaybackItem, metrics: AppleMusicLyricsLayoutMetrics, size: CGSize,
-                        lyricLayout: ImmersiveLyricsLayout?, tabletLayout: TabletLyricsLayout?, tabletTopInset: CGFloat,
+                        lyricLayout: ImmersiveLyricsLayout?, tabletLayout: TabletLyricsLayout?,
+                        tabletPortraitImmersiveLayout: ImmersiveLyricsLayout?, tabletTopInset: CGFloat,
                         bottomInset: CGFloat) -> some View {
         if let tabletLayout {
             TabletLyricsPlayer(model: model, snapshot: snapshot, item: item, layout: tabletLayout,
@@ -157,10 +178,11 @@ struct AMLLLyricsPlayer: View {
                                configuration: configuration, showsLyrics: presentation.mode.showsLyrics,
                                quickSettings: quickSettings,
                                onDevices: { devices = true; Task { await model.loadDevices() } },
-                               onSearch: { search = true }) {
+                               onSearch: { search = true },
+                               immersivePortraitLayout: tabletPortraitImmersiveLayout) {
                 artwork(item, side: tabletLayout.cover.width, radius: 14, recordsFrame: false)
             } canvas: { renderConfiguration in
-                lyricCanvas(snapshot, renderConfiguration: renderConfiguration)
+                lyricCanvas(snapshot, renderConfiguration: renderConfiguration, showsBrowsingControls: false)
             }
         } else if AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size) {
             tabletPlayer(snapshot: snapshot, item: item, metrics: metrics, size: size)
@@ -511,43 +533,98 @@ struct AMLLLyricsPlayer: View {
         return metrics
     }
 
-    private func mediaBackdrop(_ item: PlaybackItem, layout: ImmersiveLyricsLayout?, immersive: Bool, size: CGSize,
-                               metrics: AppleMusicLyricsLayoutMetrics, tabletCover: CGRect?) -> some View {
-        let canKeepVideo = immersiveLyricsHasVideo
-        let inlineFrame: CGRect
-        if let tabletCover {
-            inlineFrame = tabletCover
-        } else if AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size) {
-            inlineFrame = artworkFrame ?? CGRect(x: 0, y: 0, width: 1, height: 1)
-        } else if configuration.showLyrics {
-            inlineFrame = CGRect(x: metrics.horizontalInset, y: metrics.compactArtworkTop,
-                width: metrics.compactArtworkSize, height: metrics.compactArtworkSize)
-        } else {
-            let side = min(size.width - metrics.expandedArtworkInset * 2, size.height * 0.405)
-            inlineFrame = CGRect(x: (size.width - side) / 2, y: metrics.expandedArtworkTop, width: side, height: side)
+    private var usesTabletImmersive: Bool {
+        usesTabletLyricsLayout && configuration.immersiveLyrics == true
+    }
+
+    private var currentTabletArtworkSource: CGSize {
+        if immersiveLyricsHasVideo, let actual = artworkLoader.videoSize,
+           actual.width.isFinite, actual.height.isFinite, actual.width > 0, actual.height > 0
+        {
+            return actual
         }
-        let showsInlineCover = tabletCover != nil || !configuration.showLyrics || (configuration.showMetadata ?? true)
-            || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
-        let cover = layout?.cover ?? AMLLImmersiveArtworkGeometry.frame(viewport: size, video: artworkLoader.videoSize ?? .zero)
-        let mediaLayout: ImmersiveArtworkMedia.Layout = immersive
-            ? .immersive(cover: cover, viewport: size, presentsFrame: canKeepVideo && artworkLoader.hasPresentedFrame,
-                reduceTransparency: reduceTransparency, excludesStatusBarBlur: layout != nil,
-                tuning: .calibratedDefault, backgroundDimming: configuration.backgroundDimming ?? 0.16)
-            : .inline(frame: inlineFrame,
-                visible: showsInlineCover && (currentStillFrame != nil || showsInlineVideo),
-                presentsFrame: showsInlineVideo && artworkLoader.hasPresentedFrame,
-                radius: configuration.artworkCornerRadius ?? (tabletCover != nil || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
-                    ? 14 : configuration.showLyrics ? 11 : 12), dimming: (configuration.backgroundMode?.isAppleBackdrop == true) ? 0 : (configuration.backgroundDimming ?? 0.16))
-        var video = canKeepVideo ? immersiveVideo(item) : nil
-        if !immersive && !showsInlineVideo { video?.active = false }
-        return ImmersiveArtworkMedia(video: video,
-            layout: mediaLayout,
-            background: artworkBackground(meshForegroundBlending: needsMeshForegroundBlending(immersive: immersive),
-                preferredFramesPerSecond: immersive ? 60 : nil),
-            still: currentStillFrame)
+        if let still = currentStillFrame?.size, still.width > 0, still.height > 0 {
+            return still
+        }
+        return CGSize(width: 1, height: 1)
+    }
+
+    private func tabletPortraitImmersive(tabletLayout: TabletLyricsLayout?, size: CGSize,
+                                         bottomInset: CGFloat, artworkSource: CGSize) -> ImmersiveLyricsLayout? {
+        guard let tabletLayout, tabletLayout.isPortraitImmersive, configuration.showLyrics else { return nil }
+        return .resolve(
+            viewport: size,
+            artwork: artworkSource,
+            informationHeight: immersiveInformationHeight,
+            bottomInset: max(bottomInset, 58),
+            isVideo: immersiveLyricsHasVideo && artworkLoader.videoSize != nil,
+            informationTextBottom: immersiveInformationTextBottom,
+            artworkAdjustment: ImmersiveArtworkComposition.calibratedDefault[.video]
+        )
+    }
+
+    @ViewBuilder
+    private func mediaBackdrop(_ item: PlaybackItem, layout: ImmersiveLyricsLayout?, immersive: Bool, size: CGSize,
+                               metrics: AppleMusicLyricsLayoutMetrics, tabletLayout: TabletLyricsLayout?) -> some View {
+        let canKeepVideo = immersiveLyricsHasVideo
+        if let tabletLayout, tabletLayout.isDualImmersive {
+            TabletImmersiveArtworkView(
+                video: canKeepVideo ? immersiveVideo(item) : nil,
+                visibleCover: tabletLayout.immersiveVisibleCover,
+                viewport: size,
+                showsLyrics: configuration.showLyrics,
+                rtl: layoutDirection == .rightToLeft,
+                presentsFrame: canKeepVideo && artworkLoader.hasPresentedFrame,
+                reduceTransparency: reduceTransparency,
+                backgroundDimming: configuration.backgroundDimming ?? 0.16,
+                background: artworkBackground(meshForegroundBlending: false, preferredFramesPerSecond: 60),
+                still: currentStillFrame
+            )
             .frame(width: size.width, height: size.height)
-            .animation(reduceMotion ? nil : LyricsPageMotion.geometry, value: mediaLayout.video)
-            .allowsHitTesting(false).accessibilityHidden(true)
+            .animation(reduceMotion ? nil : LyricsPageMotion.geometry, value: tabletLayout.immersiveVisibleCover)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        } else {
+            let tabletCover = tabletLayout?.cover
+            let inlineFrame: CGRect = {
+                if let tabletCover {
+                    return tabletCover
+                } else if AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size) {
+                    return artworkFrame ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                } else if configuration.showLyrics {
+                    return CGRect(x: metrics.horizontalInset, y: metrics.compactArtworkTop,
+                                  width: metrics.compactArtworkSize, height: metrics.compactArtworkSize)
+                } else {
+                    let side = min(size.width - metrics.expandedArtworkInset * 2, size.height * 0.405)
+                    return CGRect(x: (size.width - side) / 2, y: metrics.expandedArtworkTop, width: side, height: side)
+                }
+            }()
+            let showsInlineCover = tabletCover != nil || !configuration.showLyrics || (configuration.showMetadata ?? true)
+                || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
+            let cover = layout?.cover ?? AMLLImmersiveArtworkGeometry.frame(viewport: size, video: artworkLoader.videoSize ?? .zero)
+            let mediaLayout: ImmersiveArtworkMedia.Layout = immersive
+                ? .immersive(cover: cover, viewport: size, presentsFrame: canKeepVideo && artworkLoader.hasPresentedFrame,
+                    reduceTransparency: reduceTransparency, excludesStatusBarBlur: layout != nil,
+                    tuning: .calibratedDefault, backgroundDimming: configuration.backgroundDimming ?? 0.16)
+                : .inline(frame: inlineFrame,
+                    visible: showsInlineCover && (currentStillFrame != nil || showsInlineVideo),
+                    presentsFrame: showsInlineVideo && artworkLoader.hasPresentedFrame,
+                    radius: configuration.artworkCornerRadius ?? (tabletCover != nil || AppleMusicLyricsLayoutMetrics.usesTabletColumns(in: size)
+                        ? 14 : configuration.showLyrics ? 11 : 12), dimming: (configuration.backgroundMode?.isAppleBackdrop == true) ? 0 : (configuration.backgroundDimming ?? 0.16))
+            let video: AnimatedArtwork? = canKeepVideo ? {
+                var value = immersiveVideo(item)
+                if !immersive && !showsInlineVideo { value.active = false }
+                return value
+            }() : nil
+            ImmersiveArtworkMedia(video: video,
+                layout: mediaLayout,
+                background: artworkBackground(meshForegroundBlending: needsMeshForegroundBlending(immersive: immersive),
+                    preferredFramesPerSecond: immersive ? 60 : nil),
+                still: currentStillFrame)
+                .frame(width: size.width, height: size.height)
+                .animation(reduceMotion ? nil : LyricsPageMotion.geometry, value: mediaLayout.video)
+                .allowsHitTesting(false).accessibilityHidden(true)
+        }
     }
 
     private func immersiveVideo(_ item: PlaybackItem) -> AnimatedArtwork {
@@ -590,6 +667,7 @@ struct AMLLLyricsPlayer: View {
         return [model.playbackSnapshot?.item?.uri ?? "", String(settings.enabled), String(settings.allowCellular),
                 (settings.presentation ?? .square).rawValue, String(artworkPortraitViewport), String(reduceMotion),
                 String(usesImmersiveLyrics),
+                String(usesTabletImmersive),
                 String(artworkNetwork.permits(allowCellular: settings.allowCellular)),
                 model.lyrics.settings.storefront, model.lyrics.settings.language,
                 model.lyrics.selection.candidate?.id ?? ""].joined(separator: "|")
@@ -601,7 +679,8 @@ struct AMLLLyricsPlayer: View {
               artworkNetwork.permits(allowCellular: settings.allowCellular),
               let item = model.playbackSnapshot?.item else { artworkLoader.reset(); return }
         await artworkLoader.loadForLyrics(item: item, coordinator: model.lyrics, settings: settings,
-            prefersPortrait: (settings.presentation == .immersive || usesImmersiveLyrics) && artworkPortraitViewport)
+            prefersPortrait: ((settings.presentation == .immersive || usesImmersiveLyrics) && artworkPortraitViewport)
+                || usesTabletImmersive)
     }
 
     private func transport(_ snapshot: PlaybackSnapshot) -> some View {

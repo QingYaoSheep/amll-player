@@ -15,13 +15,29 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
     let quickSettings: LyricsQuickSettingsPresentation
     let onDevices: () -> Void
     let onSearch: () -> Void
+    var immersivePortraitLayout: ImmersiveLyricsLayout? = nil
     @ViewBuilder var cover: () -> Cover
     @ViewBuilder var canvas: (LyricsRenderConfiguration) -> Canvas
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var typeSize
 
+    private var showsPortraitImmersiveContent: Bool {
+        layout.isPortraitImmersive && showsLyrics && immersivePortraitLayout != nil
+    }
+
+    private var dualImmersiveAppearance: ImmersiveLyricsHeaderAppearance {
+        ImmersiveLyricsHeaderAppearance.resolve(
+            overlaysArtwork: layout.isDualImmersive,
+            hdrEnabled: configuration.hdr?.enabled == true,
+            reduceTransparency: reduceTransparency
+        )
+    }
+
     private var controlsVisible: Bool {
-        configuration.showControls && (layout.mode != .mini || !configuration.showLyrics)
+        configuration.showControls
+            && (layout.mode != .mini || !configuration.showLyrics)
+            && !showsPortraitImmersiveContent
     }
 
     private var usesNativePadMetrics: Bool {
@@ -34,23 +50,57 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
     }
 
     var body: some View {
+        let activeLyricsRect = showsPortraitImmersiveContent ? immersivePortraitLayout!.lyrics : layout.lyrics
+        let activeRenderConfiguration: LyricsRenderConfiguration = {
+            if showsPortraitImmersiveContent, let portraitLayout = immersivePortraitLayout {
+                return portraitLayout.lyricConfiguration(configuration, page: size)
+            }
+            return layout.typography.configuration(configuration, in: layout.lyrics.size)
+        }()
+        let floatingTop = showsPortraitImmersiveContent
+            ? max(topInset + 12, layout.grabber.maxY + 12)
+            : layout.floatingActionsTop
+
         ZStack(alignment: .topLeading) {
-            LyricsPageViewport(rect: layout.lyrics, reduceMotion: reduceMotion) {
-                canvas(layout.typography.configuration(configuration, in: layout.lyrics.size))
+            LyricsPageViewport(rect: activeLyricsRect, reduceMotion: reduceMotion) {
+                canvas(activeRenderConfiguration)
             }
             .opacity(showsLyrics ? 1 : 0)
             .allowsHitTesting(configuration.showLyrics)
             .accessibilityHidden(!configuration.showLyrics)
 
-            place(layout.cover, alignment: .center, content: cover)
-                .accessibilityHidden(true)
+            if !layout.isDualImmersive && !showsPortraitImmersiveContent {
+                place(layout.cover, alignment: .center, content: cover)
+                    .accessibilityHidden(true)
+            }
+
+            if showsPortraitImmersiveContent, let portraitLayout = immersivePortraitLayout {
+                ImmersiveLyricsHeader(
+                    model: model,
+                    snapshot: snapshot,
+                    item: item,
+                    presentation: quickSettings,
+                    additive: portraitLayout.overlaysArtwork
+                )
+                .environment(\.lyricsPageControlsEnabled, configuration.showLyrics)
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.preference(key: ImmersiveInformationHeightKey.self, value: proxy.size.height)
+                    }
+                }
+                .frame(width: portraitLayout.information.width, height: portraitLayout.information.height, alignment: .topLeading)
+                .offset(x: portraitLayout.information.minX, y: portraitLayout.information.minY)
+                .animation(reduceMotion ? nil : LyricsPageMotion.geometry, value: portraitLayout.information)
+            }
 
             Group {
-                place(layout.metadata, alignment: .leading) { metadata }
-                    .opacity(layout.mode != .mini || !showsLyrics ? 1 : 0)
-                    .environment(\.lyricsPageControlsEnabled, layout.mode != .mini || !configuration.showLyrics)
-                    .allowsHitTesting(layout.mode != .mini || !configuration.showLyrics)
-                    .accessibilityHidden(layout.mode == .mini && configuration.showLyrics)
+                if !showsPortraitImmersiveContent {
+                    place(layout.metadata, alignment: .leading) { metadata }
+                        .opacity(layout.mode != .mini || !showsLyrics ? 1 : 0)
+                        .environment(\.lyricsPageControlsEnabled, layout.mode != .mini || !configuration.showLyrics)
+                        .allowsHitTesting(layout.mode != .mini || !configuration.showLyrics)
+                        .accessibilityHidden(layout.mode == .mini && configuration.showLyrics)
+                }
 
                 place(layout.progress, alignment: .top) {
                     LyricsProgressControl(model: model, snapshot: snapshot, tabletTrackThickness: layout.progressTrackThickness)
@@ -71,7 +121,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
             .animation(reduceMotion ? nil : LyricsPageMotion.content, value: controlsVisible)
 
             if showsFloatingLyricActions {
-                floatingLyricActions
+                floatingLyricActions(top: floatingTop)
             }
 
             bottomBar
@@ -81,24 +131,41 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         .animation(reduceMotion ? nil : LyricsPageMotion.content, value: showsLyrics)
     }
 
+    private func foregroundInk(opacity: Double) -> Color {
+        let appearance = dualImmersiveAppearance
+        if #available(iOS 26.0, *), appearance.usesHDR {
+            let brightness = appearance.hdrBrightness
+            return Color(.sRGBLinear, red: brightness, green: brightness, blue: brightness, opacity: opacity)
+                .headroom(brightness)
+        }
+        return Color.white.opacity(opacity)
+    }
+
     private var metadata: some View {
-        HStack(alignment: .center, spacing: 4) {
+        let appearance = dualImmersiveAppearance
+        let primaryColor = foregroundInk(opacity: 1)
+        let secondaryColor = foregroundInk(opacity: 0.72)
+        let tertiaryColor = foregroundInk(opacity: 0.62)
+        let actionColor = foregroundInk(opacity: 0.92)
+        return HStack(alignment: .center, spacing: 4) {
             LyricsTrackTransition(item: item) { displayed in
                 VStack(alignment: .leading, spacing: 2) {
                     if configuration.showTitle, typeSize.isAccessibilitySize {
                         Text(displayed.title).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+                            .foregroundStyle(primaryColor)
                     } else if configuration.showTitle {
                         AMLLMetadataText(text: displayed.title, size: max(15, 22 * layout.scale), bold: true, enabled: configuration.marquee)
+                            .foregroundStyle(primaryColor)
                     }
                     if configuration.showArtist, typeSize.isAccessibilitySize {
                         Text(displayed.artistLine).font(.subheadline).lineLimit(1).minimumScaleFactor(0.6)
-                            .foregroundStyle(.white.opacity(0.72))
+                            .foregroundStyle(secondaryColor)
                     } else if configuration.showArtist {
                         AMLLMetadataText(text: displayed.artistLine, size: max(13, 19 * layout.scale), enabled: configuration.marquee)
-                            .foregroundStyle(.white.opacity(0.72))
+                            .foregroundStyle(secondaryColor)
                     }
                     if configuration.showAlbum, let album = displayed.albumTitle, !typeSize.isAccessibilitySize {
-                        Text(album).font(.caption).foregroundStyle(.white.opacity(0.62)).lineLimit(1)
+                        Text(album).font(.caption).foregroundStyle(tertiaryColor).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -109,16 +176,16 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
                 HStack(spacing: 4) {
                     if model.selectedMusicService == .appleMusic {
                         AppleMusicCurrentFavorite(model: model)
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(actionColor)
                             .frame(minWidth: 44, minHeight: 44)
                     } else if model.selectedMusicService == .netease {
                         NetEaseCurrentFavorite(model: model)
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(actionColor)
                             .frame(minWidth: 44, minHeight: 44)
                     }
                     LyricsQuickSettingsButton(presentation: quickSettings, systemImage: "ellipsis")
-                        .foregroundStyle(.white.opacity(0.92))
+                        .foregroundStyle(actionColor)
                         .frame(minWidth: 44, minHeight: 44)
                         .accessibilityIdentifier("tabletLyricsSettings")
                 }
@@ -127,6 +194,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
             }
         }
         .padding(.leading, layout.pageKind == .regular && showsLyrics ? 14 : 0)
+        .blendMode(appearance.usesPlusLighter ? .plusLighter : .normal)
     }
 
     @ViewBuilder private var transport: some View {
@@ -340,7 +408,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         .accessibilityIdentifier("tabletLyricsToggle")
     }
 
-    private var floatingLyricActions: some View {
+    private func floatingLyricActions(top: CGFloat) -> some View {
         let auxActive = configuration.translation || configuration.romanization
         return VStack(spacing: 8) {
             Button(action: onSearch) {
@@ -410,7 +478,7 @@ struct TabletLyricsPlayer<Cover: View, Canvas: View>: View {
         .opacity(showsLyrics ? 1 : 0)
         .allowsHitTesting(configuration.showLyrics)
         .accessibilityHidden(!configuration.showLyrics)
-        .offset(x: max(0, size.width - layout.floatingActionsTrailing - 44), y: layout.floatingActionsTop)
+        .offset(x: max(0, size.width - layout.floatingActionsTrailing - 44), y: top)
         .zIndex(1)
     }
 

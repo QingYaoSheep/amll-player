@@ -103,6 +103,14 @@ final class TabletLyricsLayoutTests: XCTestCase {
         XCTAssertEqual(layout.grabber.height, 4, accuracy: 0.001)
         XCTAssertEqual(layout.cover.minX, 52, accuracy: 0.001)
         XCTAssertEqual(layout.lyricsGuide.maxX, size.width - 52, accuracy: 0.001)
+        XCTAssertEqual(layout.lyrics.minY, layout.cover.minY, accuracy: 0.001)
+        XCTAssertEqual(layout.lyrics.maxY, layout.lyricsButton.maxY, accuracy: 0.001)
+        let ordinaryFeather = layout.typography.blossomFeather(height: Double(layout.lyrics.height), alternate: false)
+        XCTAssertEqual(ordinaryFeather.top.lowerBound, 0, accuracy: 0.001)
+        XCTAssertEqual(ordinaryFeather.bottom.upperBound, Double(layout.lyrics.height), accuracy: 0.001)
+        let ordinaryAltFeather = layout.typography.blossomFeather(height: Double(layout.lyrics.height), alternate: true)
+        XCTAssertLessThan(ordinaryAltFeather.bottom.lowerBound, ordinaryFeather.bottom.lowerBound)
+        XCTAssertEqual(ordinaryAltFeather.bottom.upperBound, Double(layout.lyrics.height), accuracy: 0.001)
         XCTAssertNotNil(layout.volume)
         XCTAssertNotNil(layout.shuffle)
         XCTAssertNotNil(layout.repeatButton)
@@ -117,6 +125,8 @@ final class TabletLyricsLayoutTests: XCTestCase {
         let compact11 = TabletLyricsLayout(size: CGSize(width: 1210, height: 834), showsLyrics: true, topInset: 24, bottomInset: 20)
         XCTAssertEqual(compact11.pageKind, .regularExtended)
         XCTAssertEqual(compact11.cover.minX, 52, accuracy: 0.001)
+        XCTAssertEqual(compact11.lyrics.minY, compact11.cover.minY, accuracy: 0.001)
+        XCTAssertEqual(compact11.lyrics.maxY, compact11.lyricsButton.maxY, accuracy: 0.001)
         XCTAssertNotNil(compact11.typography.localArtworkMidY)
         XCTAssertLessThanOrEqual(try XCTUnwrap(compact11.volume).maxY, 834 - 48)
     }
@@ -220,6 +230,125 @@ final class TabletLyricsLayoutTests: XCTestCase {
         // Immersive layout remains untouched.
         XCTAssertEqual(ImmersiveLyricsLayout.focusAnchor, 0.15)
         XCTAssertEqual(ImmersiveLyricsLayout.portraitVideoFocusAnchor, 0.20)
+    }
+
+    func testTabletDualImmersiveLayoutPortraitAndSquareCoversAndFixedFocusAnchor() throws {
+        let size = CGSize(width: 1376, height: 1030)
+        let portrait = TabletLyricsLayout(
+            size: size, showsLyrics: true, topInset: 24, bottomInset: 20,
+            immersive: true, artworkSource: CGSize(width: 3, height: 4)
+        )
+        let square = TabletLyricsLayout(
+            size: size, showsLyrics: true, topInset: 24, bottomInset: 20,
+            immersive: true, artworkSource: CGSize(width: 1, height: 1)
+        )
+
+        XCTAssertTrue(portrait.isDualImmersive)
+        XCTAssertFalse(portrait.isPortraitImmersive)
+        XCTAssertEqual(portrait.immersiveStageFrame.minX, 0, accuracy: 0.001)
+        XCTAssertEqual(portrait.immersiveStageFrame.minY, 0, accuracy: 0.001)
+        XCTAssertEqual(portrait.lyrics.minY, 0, accuracy: 0.001)
+        XCTAssertEqual(portrait.lyrics.maxY, portrait.lyricsButton.maxY, accuracy: 0.001)
+        XCTAssertEqual(portrait.immersiveVisibleCover.width / portrait.immersiveVisibleCover.height, 0.75, accuracy: 0.01)
+        XCTAssertEqual(square.immersiveVisibleCover.width / square.immersiveVisibleCover.height, 1.0, accuracy: 0.01)
+
+        // Focus stays locked at 38% of window height regardless of artwork aspect ratio.
+        let expectedMidY = Double(size.height * TabletLyricsLayout.immersiveFocusFraction)
+        XCTAssertEqual(try XCTUnwrap(portrait.typography.localArtworkMidY), expectedMidY, accuracy: 0.001)
+        XCTAssertEqual(try XCTUnwrap(square.typography.localArtworkMidY), expectedMidY, accuracy: 0.001)
+
+        // Fade starts at status-bar inset and finishes at the bottom lyrics button edge.
+        let feather = portrait.typography.blossomFeather(height: Double(portrait.lyrics.height), alternate: false)
+        XCTAssertEqual(feather.top.lowerBound, 24, accuracy: 0.001)
+        XCTAssertEqual(feather.bottom.upperBound, Double(portrait.lyrics.height), accuracy: 0.001)
+        XCTAssertLessThanOrEqual(portrait.metadata.maxY, portrait.progress.minY)
+    }
+
+    func testTabletDualImmersiveHiddenLyricsCentersCoverAndKeepsLyricsStable() {
+        let size = CGSize(width: 1376, height: 1030)
+        let shown = TabletLyricsLayout(
+            size: size, showsLyrics: true, topInset: 24, bottomInset: 20,
+            immersive: true, artworkSource: CGSize(width: 3, height: 4)
+        )
+        let hidden = TabletLyricsLayout(
+            size: size, showsLyrics: false, topInset: 24, bottomInset: 20,
+            immersive: true, artworkSource: CGSize(width: 3, height: 4)
+        )
+        XCTAssertTrue(hidden.isDualImmersive)
+        XCTAssertEqual(hidden.immersiveStageFrame.midX, size.width / 2, accuracy: 0.001)
+        XCTAssertEqual(hidden.immersiveVisibleCover.midX, size.width / 2, accuracy: 0.001)
+        XCTAssertEqual(hidden.lyrics, shown.lyrics)
+    }
+
+    func testTabletImmersiveEdgeProfileCoversAllFourSidesAndRampsBlurMonotonically() {
+        let viewport = CGSize(width: 1376, height: 1030)
+        let cover = CGRect(x: 40, y: 60, width: 540, height: 640)
+        let profile = TabletImmersiveEdgeProfile.resolve(visibleCover: cover, viewport: viewport, showsLyrics: true)
+
+        XCTAssertEqual(profile.blurStrength(at: CGPoint(x: profile.coreRect.midX, y: profile.coreRect.midY)), 0, accuracy: 0.001)
+        XCTAssertGreaterThan(profile.blurStrength(at: CGPoint(x: profile.coreRect.midX, y: 0)), 0.7)
+        XCTAssertGreaterThan(profile.blurStrength(at: CGPoint(x: profile.coreRect.midX, y: viewport.height)), 0.9)
+        XCTAssertGreaterThan(profile.blurStrength(at: CGPoint(x: 0, y: profile.coreRect.midY)), 0.7)
+        XCTAssertGreaterThan(profile.blurStrength(at: CGPoint(x: viewport.width, y: profile.coreRect.midY)), 0.99)
+
+        let top = profile.reflectionFrame(for: .top)
+        let bottom = profile.reflectionFrame(for: .bottom)
+        let left = profile.reflectionFrame(for: .left)
+        let right = profile.reflectionFrame(for: .right)
+        XCTAssertEqual(top.minY, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(top.maxY, cover.minY)
+        XCTAssertLessThan(bottom.minY, cover.maxY)
+        XCTAssertEqual(bottom.maxY, viewport.height, accuracy: 0.001)
+        XCTAssertEqual(left.minX, 0, accuracy: 0.001)
+        XCTAssertGreaterThan(left.maxX, cover.minX)
+        XCTAssertLessThan(right.minX, cover.maxX)
+        XCTAssertGreaterThan(right.maxX, cover.maxX + 100)
+    }
+
+    func testTabletImmersiveVariableBlurMaskGeneratesValid2DAlphaImage() throws {
+        let viewport = CGSize(width: 1376, height: 1030)
+        let cover = CGRect(x: 40, y: 60, width: 540, height: 640)
+        let profile = TabletImmersiveEdgeProfile.resolve(visibleCover: cover, viewport: viewport, showsLyrics: true)
+        let mask = try XCTUnwrap(TabletImmersiveVariableBlurMask.make(profile: profile, resolution: 64))
+        XCTAssertEqual(mask.width, 64)
+        XCTAssertEqual(mask.height, 64)
+
+        let bytes = try XCTUnwrap(mask.dataProvider?.data as Data?)
+        let sampleAlpha: (Int, Int) -> UInt8 = { col, row in bytes[(row * 64 + col) * 4 + 3] }
+        let coreCol = min(63, max(0, Int((profile.coreRect.midX / viewport.width) * 64)))
+        let coreRow = min(63, max(0, Int((profile.coreRect.midY / viewport.height) * 64)))
+        XCTAssertEqual(sampleAlpha(coreCol, coreRow), 0)
+        XCTAssertGreaterThan(sampleAlpha(0, coreRow), 180)
+        XCTAssertGreaterThan(sampleAlpha(63, coreRow), 240)
+        XCTAssertGreaterThan(sampleAlpha(coreCol, 0), 180)
+        XCTAssertGreaterThan(sampleAlpha(coreCol, 63), 240)
+
+        let feather = try XCTUnwrap(
+            TabletImmersiveVariableBlurMask.makeCoverEdgeFeather(size: cover.size, insetX: 20, insetY: 20, resolution: 64)
+        )
+        let fBytes = try XCTUnwrap(feather.dataProvider?.data as Data?)
+        XCTAssertEqual(fBytes[(32 * 64 + 32) * 4 + 3], 255)
+        XCTAssertLessThan(fBytes[3], 64)
+    }
+
+    func testTabletPortraitImmersiveLayoutAndFeatherBounds() {
+        let size = CGSize(width: 834, height: 1194)
+        let portrait = TabletLyricsLayout(
+            size: size, showsLyrics: true, topInset: 24, bottomInset: 20,
+            immersive: true, artworkSource: CGSize(width: 3, height: 4)
+        )
+        XCTAssertEqual(portrait.pageKind, .regular)
+        XCTAssertFalse(portrait.isDualImmersive)
+        XCTAssertTrue(portrait.isPortraitImmersive)
+
+        let ordinaryFeather = portrait.typography.blossomFeather(height: Double(portrait.lyrics.height), alternate: false)
+        XCTAssertEqual(ordinaryFeather.top.lowerBound, 0, accuracy: 0.001)
+        XCTAssertEqual(ordinaryFeather.bottom.upperBound, Double(portrait.lyrics.height), accuracy: 0.001)
+
+        // Confirm `ImmersiveLyricsLayout.isEnabled` stays false for iPad as existing tests require.
+        var config = LyricsRenderConfiguration.amllDefault
+        config.immersiveLyrics = true
+        XCTAssertFalse(ImmersiveLyricsLayout.isEnabled(config, isPhone: false, viewport: size))
     }
 
     private func assertRect(_ rect: CGRect, _ x: CGFloat, _ y: CGFloat, _ width: CGFloat, _ height: CGFloat,

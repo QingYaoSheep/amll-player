@@ -364,7 +364,7 @@ final class ImmersiveBackdropBlurView: UIVisualEffectView {
         }
     }
 
-    private func findBackdropLayer(in root: CALayer) -> CALayer? {
+    func findBackdropLayer(in root: CALayer) -> CALayer? {
         if String(describing: type(of: root)).contains("BackdropLayer") {
             return root
         }
@@ -376,13 +376,13 @@ final class ImmersiveBackdropBlurView: UIVisualEffectView {
         return nil
     }
 
-    private func hasVisibleSystemOverlay(keeping backdropLayer: CALayer) -> Bool {
+    func hasVisibleSystemOverlay(keeping backdropLayer: CALayer) -> Bool {
         subviews.contains { subview in
             !Self.layerTree(subview.layer, contains: backdropLayer) && (!subview.isHidden || subview.alpha > 0)
         }
     }
 
-    private func neutralizeSystemOverlays(keeping backdropLayer: CALayer) {
+    func neutralizeSystemOverlays(keeping backdropLayer: CALayer) {
         for subview in subviews {
             let hostsBackdrop = Self.layerTree(subview.layer, contains: backdropLayer)
             subview.alpha = hostsBackdrop ? 1 : 0
@@ -391,12 +391,12 @@ final class ImmersiveBackdropBlurView: UIVisualEffectView {
         }
     }
 
-    private static func layerTree(_ root: CALayer, contains target: CALayer) -> Bool {
+    static func layerTree(_ root: CALayer, contains target: CALayer) -> Bool {
         if root === target { return true }
         return root.sublayers?.contains(where: { layerTree($0, contains: target) }) ?? false
     }
 
-    private static func makeCAFilter(type: String) -> NSObject? {
+    static func makeCAFilter(type: String) -> NSObject? {
         guard AMLLBuildCapabilities.supportsPrivateVariableBlur,
               let filterClass: AnyClass = NSClassFromString("CAFilter") else { return nil }
         let selector = NSSelectorFromString("filterWithType:")

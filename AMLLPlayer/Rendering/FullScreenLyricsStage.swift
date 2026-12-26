@@ -10,6 +10,11 @@ final class FullScreenLyricsStage: UIView {
         var height: CGFloat = 0
         var inkArea: CGFloat = 0
         var fittedSize: CGSize?
+        var fittedVoices = 0
+        var breaks: [Int] = []
+        let typography: FullScreenTypography
+        let anticipatesOverlap: Bool
+        var footerHeight: CGFloat = 0
         var localBoxes: [CGRect] = []
         var localHeight: CGFloat = 0
         var exit: Double?
@@ -18,7 +23,10 @@ final class FullScreenLyricsStage: UIView {
         let timed: Bool
         let background: Bool
 
-        init(start: Double, end: Double, timed: Bool, background: Bool) {
+        init(start: Double, end: Double, timed: Bool, background: Bool,
+             typography: FullScreenTypography, anticipatesOverlap: Bool) {
+            self.typography = typography
+            self.anticipatesOverlap = anticipatesOverlap
             self.start = start
             self.end = end
             self.timed = timed
@@ -34,6 +42,10 @@ final class FullScreenLyricsStage: UIView {
         let ordinal: Int
         let line: LyricLine
         let size: CGSize
+        let baseline: CGFloat
+        let inkWidth: CGFloat
+        var changesRow = false
+        var retirementTarget: CGRect?
         var arrival: Double = 0
         var revealDuration: Double = 0
         var origin: CGRect?
@@ -46,9 +58,13 @@ final class FullScreenLyricsStage: UIView {
             self.line = line
             self.ordinal = ordinal
             self.kind = kind
-            let measured = (line.text as NSString).size(withAttributes: [.font: font]).width
-            let width = min(limit, ceil(measured + font.pointSize * 0.35))
+            func measuredWidth(_ face: UIFont) -> CGFloat {
+                let attributes: [NSAttributedString.Key: Any] = [.font: face, .kern: configuration.tracking]
+                return ceil((line.text as NSString).size(withAttributes: attributes).width + face.pointSize * 0.14)
+            }
+            let natural = measuredWidth(font)
             if kind == .translation || (kind == .romanization && line.precision == .line) {
+                let width = min(limit, natural)
                 let label = UILabel()
                 label.text = line.text
                 label.textColor = .white
@@ -58,16 +74,32 @@ final class FullScreenLyricsStage: UIView {
                 let target = label.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude))
                 size = CGSize(width: width, height: ceil(target.height))
                 label.bounds.size = size
+                baseline = font.ascender
+                inkWidth = width
                 surface = label
                 native = nil
             } else {
-                let layout = AMLLCoreTextLayout(line: line, width: width, font: font, configuration: configuration,
-                                                preservesWordTiming: true, centered: true)
+                // Fit an intact long word locally. Only exceptionally wide
+                // runs need the native layout's internal line breaks.
+                let maximum = limit * 1.65
+                let floorSize: CGFloat = kind == nil ? 24 : 16
+                let points = min(font.pointSize, max(floorSize, font.pointSize * maximum / max(1, natural) * 0.96))
+                let face = natural > maximum ? font.withSize(points) : font
+                let required = natural > maximum ? measuredWidth(face) : natural
+                let width = min(required, maximum)
+                let layout = AMLLCoreTextLayout(line: line, width: width, font: face, configuration: configuration,
+                                                preservesWordTiming: true, centered: true,
+                                                wrapOversizedWords: required > width)
                 let view = AMLLNativeRow(line: line, layout: layout, scale: scale, isRomanization: kind == .romanization)
-                size = layout.size
+                baseline = layout.mainOrigin.y
+                let ink = layout.horizontalInkBounds
+                inkWidth = ink.isNull ? layout.size.width : max(1, ink.width)
+                let extra = ink.isNull ? 0 : max(0, -ink.minX, ink.maxX - layout.size.width)
+                size = CGSize(width: layout.size.width + 2 * extra, height: layout.size.height)
                 // NativeRow updates its own alpha during SDR/HDR compositing.
                 // Keep word arrival and whole-stanza departure on a parent layer.
-                let container = UIView(frame: CGRect(origin: .zero, size: layout.size))
+                let container = UIView(frame: CGRect(origin: .zero, size: size))
+                view.frame.origin.x = extra
                 container.addSubview(view)
                 surface = container
                 native = view
@@ -84,6 +116,8 @@ final class FullScreenLyricsStage: UIView {
     private var lastFrame: Double?
     private var reflow = FullScreenReflow()
     private var wordCache: [Int: [FullScreenWord]] = [:]
+    private var repeated = Set<Int>()
+    private var typographyCache: [Int: FullScreenTypography] = [:]
     private var content: LyricsRenderConfiguration = .amllDefault
     private var document: AMLLDisplayDocument?
     private var voices: FullScreenVoices?
@@ -144,6 +178,7 @@ final class FullScreenLyricsStage: UIView {
             preparedIndex = nil
         }
         wordCache = wordCache.filter { stanzas[$0.key] != nil }
+        typographyCache = typographyCache.filter { stanzas[$0.key] != nil }
         skipPrewarm = true
     }
 
@@ -175,11 +210,17 @@ final class FullScreenLyricsStage: UIView {
         clear(engine)
         if newDocument || voices == nil {
             wordCache.removeAll()
+            typographyCache.removeAll()
             voices = FullScreenVoices(document)
+            repeated = FullScreenTypography.repeated(in: document.source)
             rowOffsets.removeAll(keepingCapacity: true)
             skipPrewarm = false
         }
         self.document = document
+        if self.cues.mapValues(\.tokens) != cues.mapValues(\.tokens) {
+            wordCache.removeAll()
+            typographyCache.removeAll()
+        }
         self.cues = cues
         content = configuration
         content.translation = false
@@ -237,12 +278,16 @@ final class FullScreenLyricsStage: UIView {
         line.isBackground = document.sourceBackgroundFlags[index]
         let units = words(index, line: line)
         let timed = line.precision == .word && !line.words.isEmpty
+        let typography = typographyCache[index] ?? FullScreenTypography(units, line: line, repeated: repeated.contains(index))
+        typographyCache[index] = typography
         let stanza = Stanza(start: document.actualLineStarts[index],
-                            end: document.actualLineEnds[index], timed: timed, background: line.isBackground)
+                            end: document.actualLineEnds[index], timed: timed, background: line.isBackground,
+                            typography: typography, anticipatesOverlap: voices?.overlapping.contains(index) == true)
         let cue = cues[index]
         let mapped = settings.romanization ? pronunciations(units, line: line, cue: cue) : nil
         let base = pointSize * (line.isBackground ? 0.58 : 1)
-        let auxiliary = max(12, base * CGFloat(settings.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale))
+        let auxiliary = max(12, base * 0.50)
+        let translationSize = max(12, base * 0.618)
         let limit = max(1, viewport.width * 0.91)
         let weight: UIFont.Weight = settings.bold ? .bold : .regular
         func add(_ fragment: LyricLine, _ position: Int, _ kind: LyricsAuxiliaryKind?, _ size: CGFloat) {
@@ -254,7 +299,6 @@ final class FullScreenLyricsStage: UIView {
             stanza.pieces.append(piece)
             stanza.inkArea += piece.size.width * piece.size.height
         }
-        let emphasis = units.indices.max { units[$0].duration < units[$1].duration }
         bodyCount[index] = units.count
         for (ordinal, unit) in units.enumerated() {
             var fragment = line
@@ -270,11 +314,8 @@ final class FullScreenLyricsStage: UIView {
             fragment.romanization = ""
             fragment.generatedRomanization = nil
             if !timed { fragment.precision = .line }
-            let accent = (ordinal == emphasis && timed && unit.duration >= 0.5) || ordinal == units.count - 1
-            let density = CGFloat(units.count) * base * base / max(1, viewport.width * viewport.height)
-            let contrast = min(1, max(0.18, 1.35 - density))
-            let delta: CGFloat = accent ? 0.19 : (ordinal.isMultiple(of: 2) ? 0 : -0.09)
-            add(fragment, ordinal, nil, base * (1 + delta * contrast))
+            let ratio = typography.focus == ordinal ? typography.preferredRatio : (typography.secondary == ordinal ? 1.08 : 1)
+            add(fragment, ordinal, nil, base * ratio)
             let arrival = timed ? unit.start : stanza.start
             let duration = timed ? unit.duration : stanza.end - stanza.start
             stanza.pieces.last?.arrival = arrival
@@ -295,65 +336,124 @@ final class FullScreenLyricsStage: UIView {
             if !roman.text.isEmpty { add(roman, -1, .romanization, auxiliary) }
         }
         if settings.translation && !line.translation.isEmpty {
-            add(LyricLine(id: line.id, text: line.translation, start: line.start, end: line.end), -1, .translation, auxiliary)
+            add(LyricLine(id: line.id, text: line.translation, start: line.start, end: line.end), -1, .translation, translationSize)
         }
         return stanza
     }
 
 
-    private func arrange(_ stanza: Stanza, line: LyricLine, height: CGFloat) {
+    private func arrange(_ stanza: Stanza, line: LyricLine, height: CGFloat, foreground: Int) {
         let requested = CGSize(width: viewport.width, height: height)
-        if stanza.fittedSize == requested {
+        if stanza.fittedSize == requested && stanza.fittedVoices == foreground {
             stanza.boxes = stanza.localBoxes
             stanza.height = stanza.localHeight
             return
         }
-        // Reserve the maximum 1.14× ink envelope and lift above the baseline.
-        // Pronunciation stays on its own baseline below the envelope.
-        let accent: CGFloat = stanza.timed && content.emphasizeWords ? 1.14 : 1
-        let lift: CGFloat = stanza.timed && content.emphasizeWords ? pointSize * 0.12 : 0
-        var sizes: [CGSize] = []
+        let style = stanza.typography
+        let compact = foreground > 1 || style.fast
+        let emphasis = stanza.timed && content.emphasizeWords
+        let accent: CGFloat = emphasis ? 1.14 : 1
+        let lift: CGFloat = emphasis ? pointSize * 0.12 : 0
+        let glow: CGFloat = emphasis ? 4 : 0
+        let gap: CGFloat = compact ? 4 : 7
+        let w = max(1, viewport.width)
+        let base = pointSize * (stanza.background ? 0.58 : 1)
         var reserve: CGFloat = 0
+        var cap = min(3.2, max(1.25, w * 0.56 / base))
+        var visible = 0
         for piece in stanza.pieces {
             if piece.ordinal < 0 {
-                reserve += piece.size.height + 5
+                reserve += piece.size.height + gap
+                cap = min(cap, w / max(1, piece.size.width))
             } else if piece.kind == nil {
-                sizes.append(CGSize(width: piece.size.width * accent, height: piece.size.height * accent + lift))
-            } else {
-                let i = piece.ordinal
-                sizes[i].width = max(sizes[i].width, piece.size.width)
-                sizes[i].height += piece.size.height
+                if piece.surface.alpha > 0 { visible = piece.ordinal + 1 }
             }
+        }
+        // Keep native glyphs and masks together. Only the body of a featured
+        // word changes rank. Its pronunciation uses the ordinary text scale.
+        func fit(_ ratio: CGFloat) -> (FullScreenPacking, [CGFloat]) {
+            var sizes: [CGSize] = []
+            var baselines: [CGFloat] = []
+            var factors: [CGFloat] = []
+            var ink: CGFloat = 0
+            for piece in stanza.pieces {
+                let i = piece.ordinal
+                guard i >= 0 else { continue }
+                let prominence = i == style.focus ? ratio / style.preferredRatio : 1
+                let intended: CGFloat = piece.kind == nil ? prominence : 1
+                let local = min(intended, w / max(1, piece.size.width * accent + 2 * glow))
+                factors.append(local)
+                let width = (piece.size.width * accent + 2 * glow) * local
+                let h = piece.size.height * local
+                if piece.kind == nil {
+                    ink += piece.inkWidth * local
+                    let top = lift * (i == style.focus ? ratio : 1) * local + glow * local
+                    sizes.append(CGSize(width: width, height: h * accent + top + glow * local))
+                    baselines.append(top + h * (accent - 1) / 2 + piece.baseline * local)
+                } else {
+                    sizes[i].width = max(sizes[i].width, width)
+                    sizes[i].height += h * accent + 2 * glow * local
+                }
+            }
+            let fittingCap = style.targetWidth.map { min(cap, w * $0 / max(1, ink)) } ?? cap
+            let packing = FullScreenPacking.best(sizes, in: requested, duet: line.isDuet, rtl: line.isRTL,
+                baselines: baselines, costs: style.breakCosts, focus: style.focus, maxScale: fittingCap,
+                reserve: reserve, overlap: foreground == 1 && stanza.anticipatesOverlap,
+                preferred: stanza.breaks, visible: visible, compact: compact)
+            return (packing, factors)
         }
         #if DEBUG
         packingCount += 1
         #endif
-        let layout = FullScreenPacking.best(sizes, in: CGSize(width: viewport.width, height: max(32, height - reserve)),
-                                            duet: line.isDuet, rtl: line.isRTL)
-        stanza.height = layout.height
-        stanza.boxes = []
-        for piece in stanza.pieces {
-            if piece.ordinal < 0 {
-                let y = stanza.height + 5
-                stanza.boxes.append(CGRect(x: (viewport.width - piece.size.width) / 2, y: y,
-                                            width: piece.size.width, height: piece.size.height))
-                stanza.height = y + piece.size.height
-            } else {
-                let slot = layout.boxes[piece.ordinal]
-                let scale = slot.width / max(1, sizes[piece.ordinal].width)
-                let width = piece.size.width * scale
-                let h = piece.size.height * scale
-                let y = piece.kind == nil ? slot.minY + lift * scale + h * (accent - 1) / 2 : slot.maxY - h
-                stanza.boxes.append(CGRect(x: slot.midX - width / 2, y: y, width: width, height: h))
+        var ratio = style.ratio(voices: foreground)
+        var (layout, factors) = fit(ratio)
+        if ratio > 1.35 && layout.scale < 0.85 {
+            let alternative = fit(1.35)
+            if alternative.0.scale > layout.scale * 1.08 {
+                ratio = 1.35
+                (layout, factors) = alternative
             }
         }
+        let scale = layout.scale
+        stanza.height = layout.height
+        stanza.boxes = []
+        stanza.footerHeight = 0
+        for (n, piece) in stanza.pieces.enumerated() {
+            let i = piece.ordinal
+            if i < 0 {
+                let h = piece.size.height * scale
+                let width = piece.size.width * scale
+                let y = stanza.height + gap * scale
+                stanza.boxes.append(CGRect(x: (w - width) / 2, y: y, width: width, height: h))
+                stanza.height = y + h
+                if piece.kind == .translation { stanza.footerHeight = h + gap * scale }
+            } else {
+                let slot = layout.boxes[i]
+                let factor = factors[n] * scale
+                let width = piece.size.width * factor
+                let h = piece.size.height * factor
+                let inset = glow * factor + h * (accent - 1) / 2
+                let offset = lift * (i == style.focus ? ratio : 1) * factor
+                let y = piece.kind == nil ? slot.minY + offset + inset : slot.maxY - h - inset
+                stanza.boxes.append(CGRect(x: slot.midX - width / 2, y: y, width: width, height: h))
+                let oldRow = stanza.breaks.firstIndex(where: { $0 > i })
+                piece.changesRow = oldRow != nil && oldRow != layout.ends.firstIndex(where: { $0 > i })
+            }
+        }
+        stanza.breaks = layout.ends
         stanza.fittedSize = requested
+        stanza.fittedVoices = foreground
         stanza.localBoxes = stanza.boxes
         stanza.localHeight = stanza.height
     }
 
     private func updateTargets(_ next: [Int], area: CGRect, document: AMLLDisplayDocument) {
         guard next != order || viewport != area else { return }
+        // Previously distinct voices share one interpolation rate. Shrink
+        // retiring voices into the remaining margin while the survivor expands.
+        let outgoing = order.filter { !next.contains($0) }
+        let retained = order.filter { next.contains($0) }
+        let previousOrder = order
         order = next
         viewport = area
         let lines = next.compactMap { stanzas[$0] }
@@ -367,7 +467,8 @@ final class FullScreenLyricsStage: UIView {
         for (index, share) in zip(next.filter({ stanzas[$0] != nil }), shares) {
             guard let stanza = stanzas[index] else { continue }
             let available = space * share
-            arrange(stanza, line: document.lines[index], height: available)
+            for piece in stanza.pieces { piece.changesRow = false }
+            arrange(stanza, line: document.lines[index], height: available, foreground: foreground)
             if stanza.background {
                 let factor = min(0.66, available / max(1, stanza.height))
                 for i in stanza.boxes.indices {
@@ -377,9 +478,8 @@ final class FullScreenLyricsStage: UIView {
                                              width: rect.width * factor, height: rect.height * factor)
                 }
                 stanza.height *= factor
-            } else if foreground == 1, stanza.pieces.last?.kind == .translation,
-                      let translation = stanza.boxes.last {
-                footer = translation.height + 5
+            } else if foreground == 1, stanza.pieces.last?.kind == .translation {
+                footer = stanza.footerHeight
                 stanza.height -= footer
             }
             total += stanza.height + 10
@@ -400,6 +500,7 @@ final class FullScreenLyricsStage: UIView {
                 let top = bottomTranslation ? footerBottom - rect.height * scale : y + rect.minY * scale
                 let piece = stanza.pieces[i]
                 piece.origin = piece.current
+                piece.retirementTarget = nil
                 if let current = piece.current {
                     travel = max(travel, abs(current.midY - top - rect.height * scale / 2))
                 }
@@ -420,6 +521,20 @@ final class FullScreenLyricsStage: UIView {
                     piece.origin = CGRect(x: area.midX + (target.minX - area.midX) * factor,
                                           y: area.maxY - (area.maxY - target.minY) * factor,
                                           width: target.width * factor, height: target.height * factor)
+                }
+            }
+        }
+        if !retained.isEmpty && !outgoing.isEmpty {
+            for index in outgoing {
+                guard let stanza = stanzas[index], let oldIndex = previousOrder.firstIndex(of: index) else { continue }
+                let before = previousOrder[..<oldIndex].last { retained.contains($0) }
+                let after = previousOrder.dropFirst(oldIndex + 1).first { retained.contains($0) }
+                let upper = before.flatMap { stanzas[$0]?.boxes.map(\.maxY).max() } ?? area.minY
+                let lower = after.flatMap { stanzas[$0]?.boxes.map(\.minY).min() } ?? area.maxY
+                let y = (upper + lower) / 2
+                for piece in stanza.pieces {
+                    piece.origin = piece.current
+                    piece.retirementTarget = CGRect(x: area.midX, y: y, width: 0, height: 0)
                 }
             }
         }
@@ -476,7 +591,7 @@ final class FullScreenLyricsStage: UIView {
                                                  settings: auxiliary.layoutConfiguration(configuration))
                 }
                 stanzas[index]?.pieces.forEach { addSubview($0.surface) }
-                order.removeAll()
+                if order == next { order.removeAll() }
             }
             stanzas[index]?.exit = nil
         }
@@ -485,7 +600,7 @@ final class FullScreenLyricsStage: UIView {
             preparedIndex = candidate
             let prepared = makeStanza(index: candidate, document: document,
                                       settings: auxiliary.layoutConfiguration(configuration))
-            arrange(prepared, line: document.lines[candidate], height: area.height)
+            arrange(prepared, line: document.lines[candidate], height: area.height, foreground: 1)
             stanzas[candidate] = prepared
         }
         updateTargets(next, area: area, document: document)
@@ -526,15 +641,23 @@ final class FullScreenLyricsStage: UIView {
             let firstWord = stanza.pieces.first
             var previous: Piece?
             for (n, piece) in stanza.pieces.enumerated() {
-                let destination = stanza.boxes[n]
+                let destination = piece.retirementTarget ?? stanza.boxes[n]
                 var rect = destination
-                if departure != nil {
+                var rowFade: CGFloat = 1
+                if departure != nil && piece.retirementTarget == nil {
                     rect = piece.current ?? destination
                 } else if let origin = piece.origin, origin != destination, rate < 1 {
-                    rect = CGRect(x: origin.minX + (destination.minX - origin.minX) * rate,
-                                  y: origin.minY + (destination.minY - origin.minY) * rate,
-                                  width: origin.width + (destination.width - origin.width) * rate,
-                                  height: origin.height + (destination.height - origin.height) * rate)
+                    if piece.changesRow && departure == nil {
+                        // Fade through the midpoint instead of flying a word
+                        // diagonally through the adjacent row.
+                        rect = rate < 0.5 ? origin : destination
+                        rowFade = min(1, abs(rate - 0.5) * 3)
+                    } else {
+                        rect = CGRect(x: origin.minX + (destination.minX - origin.minX) * rate,
+                                      y: origin.minY + (destination.minY - origin.minY) * rate,
+                                      width: origin.width + (destination.width - origin.width) * rate,
+                                      height: origin.height + (destination.height - origin.height) * rate)
+                    }
                     needsRefresh = true
                 }
                 piece.current = rect
@@ -547,7 +670,7 @@ final class FullScreenLyricsStage: UIView {
                 if let departure {
                     opacity = piece.departureAlpha * departure
                 } else {
-                    opacity = CGFloat(reveal * alpha) * (stanza.background ? 0.81 : 1)
+                    opacity = rowFade * CGFloat(reveal * alpha) * (stanza.background ? 0.81 : 1)
                     piece.departureAlpha = opacity
                 }
                 if piece.surface.alpha != opacity { piece.surface.alpha = opacity }

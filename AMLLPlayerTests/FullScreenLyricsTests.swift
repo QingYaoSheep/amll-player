@@ -149,6 +149,88 @@ final class FullScreenLyricsTests: XCTestCase {
         XCTAssertEqual(pieces.map { (text as NSString).substring(with: $0.range) }.joined(), text)
     }
 
+    func testEnglishLexicalUnitsKeepSyllableClocksAndContractions() {
+        let parts = ["I", "’ll ", "meet ", "you ", "after ", "mid", "night"]
+        let starts = [0, 0.15, 0.35, 0.8, 1.2, 1.65, 1.95, 2.8]
+        let words = parts.indices.map { LyricWord(text: parts[$0], start: starts[$0], end: starts[$0 + 1]) }
+        let line = LyricLine(id: "en", text: parts.joined(), start: 0, end: 2.8, words: words, precision: .word)
+        let units = FullScreenWord.segment(line)
+        XCTAssertEqual(units.map(\.text), ["I’ll", "meet", "you", "after", "midnight"])
+        XCTAssertEqual(units.last?.nodes, [5, 6])
+        XCTAssertEqual(units.last?.start, 1.65)
+        XCTAssertEqual(units.flatMap(\.nodes).map { words[$0] }, words)
+        let style = FullScreenTypography(units, line: line, repeated: true)
+        XCTAssertGreaterThan(style.breakCosts[3], 0)
+        let text = "Don't lose U.S.A. late-night radio"
+        let plain = LyricLine(id: "plain", text: text, start: 0, end: 3)
+        XCTAssertEqual(FullScreenWord.segment(plain).map(\.text), ["Don't", "lose", "U.S.A.", "late-night", "radio"])
+    }
+
+    func testRepeatedPairsExcludeHarmoniesCreditsAndFillers() {
+        let lines = ["Moonlight", "echo", "Silver sky", "Oh", "moonlight!", "silver sky", "Moonlight", "Silver sky"]
+        let source = lines.enumerated().map { i, text in
+            LyricLine(id: "\(i)", text: text, start: Double(i), end: Double(i + 1),
+                      isBackground: i == 1, isCredits: i == 6)
+        }
+        XCTAssertEqual(FullScreenTypography.repeated(in: source), Set([0, 2, 4, 5]))
+        XCTAssertTrue(FullScreenTypography.repeated(in: Array(source.prefix(4))).isEmpty)
+    }
+
+    func testSemanticFocusDoesNotFollowElongatedFiller() {
+        let parts: [LyricWord] = [
+            .init(text: "Oh ", start: 0, end: 2),
+            .init(text: "the ", start: 2, end: 2.2),
+            .init(text: "moonlight", start: 2.2, end: 2.6)
+        ]
+        let line = LyricLine(id: "lead", text: "Oh the moonlight", start: 0, end: 2.6, words: parts, precision: .word)
+        let units = FullScreenWord.segment(line)
+        let style = FullScreenTypography(units, line: line, repeated: true)
+        XCTAssertEqual(style.focus ?? style.secondary, 2)
+        XCTAssertEqual(units.first?.duration, 2)
+        let plain = LyricLine(id: "plain", text: "the moonlight", start: 0, end: 2.6)
+        let poster = FullScreenTypography(FullScreenWord.segment(plain), line: plain, repeated: true)
+        XCTAssertEqual(poster.focus, 1)
+        XCTAssertEqual(poster.targetWidth, 0.76)
+        XCTAssertLessThanOrEqual(poster.ratio(voices: 2), 1.618)
+        XCTAssertLessThan(poster.ratio(voices: 3), poster.ratio(voices: 2))
+        for (text, width) in [("oh", 0.46), ("I", 0.618)] {
+            let short = LyricLine(id: text, text: text, start: 0, end: 1)
+            let hints = FullScreenTypography(FullScreenWord.segment(short), line: short, repeated: false)
+            XCTAssertEqual(hints.targetWidth, CGFloat(width))
+            XCTAssertEqual(hints.preferredRatio, 1)
+        }
+    }
+
+    func testCommonBaselineAndReusableBreaksAcrossOverlaps() {
+        let sizes = [CGSize(width: 80, height: 70), CGSize(width: 115, height: 101)]
+        let ascents: [CGFloat] = [42, 77]
+        let solo = FullScreenPacking.best(sizes, in: CGSize(width: 340, height: 190), duet: false, rtl: false,
+                                          baselines: ascents, reserve: 34, overlap: true)
+        XCTAssertEqual(solo.ends, [2])
+        XCTAssertEqual(solo.boxes[0].minY + 42 * solo.scale, solo.boxes[1].minY + 77 * solo.scale, accuracy: 0.001)
+        let shared = FullScreenPacking.best(sizes, in: CGSize(width: 340, height: 95), duet: false, rtl: false,
+                                            baselines: ascents, reserve: 34, preferred: solo.ends, visible: 2)
+        XCTAssertEqual(shared.ends, solo.ends)
+        XCTAssertLessThanOrEqual(shared.height + 34 * shared.scale, 95.001)
+        XCTAssertLessThan(shared.scale, solo.scale)
+    }
+
+    @MainActor
+    func testLongWordBreaksOnlyBetweenClustersWithOriginalTiming() {
+        let text = String(repeating: "cafe\u{301}", count: 14)
+        let word = LyricWord(text: text, start: 1, end: 6)
+        let line = LyricLine(id: "long", text: text, start: 1, end: 6, words: [word], precision: .word)
+        let layout = AMLLCoreTextLayout(line: line, width: 142, font: .systemFont(ofSize: 42),
+                                        configuration: .amllDefault, preservesWordTiming: true,
+                                        centered: true, wrapOversizedWords: true)
+        XCTAssertFalse(layout.breakOffsets.isEmpty)
+        for offset in layout.breakOffsets {
+            XCTAssertEqual((text as NSString).rangeOfComposedCharacterSequence(at: offset).location, offset)
+        }
+        XCTAssertTrue(layout.fragments.allSatisfy { $0.word.start == 1 && $0.word.end == 6 })
+        XCTAssertGreaterThan(layout.fragments.count, 1)
+    }
+
     func testMissingSettingAndRoundTrip() throws {
         var configuration = LyricsRenderConfiguration()
         let data = try JSONEncoder().encode(configuration)
@@ -161,6 +243,63 @@ final class FullScreenLyricsTests: XCTestCase {
     }
 
     #if DEBUG
+    @MainActor
+    func testSyllableVisibilityAndOverlapThroughProductionStage() throws {
+        var document = LyricsRenderFixture.document
+        document.lines = [
+            .init(id: "main", text: "after midnight", start: 1.2, end: 4.0, words: [
+                .init(text: "after ", start: 1.2, end: 1.65),
+                .init(text: "mid", start: 1.65, end: 1.95),
+                .init(text: "night", start: 1.95, end: 4.0)
+            ], translation: "午夜之后", precision: .word),
+            .init(id: "second", text: "星光", start: 2.6, end: 4.7, translation: "Starlight"),
+            .init(id: "third", text: "Echo", start: 3.3, end: 4.9, isDuet: true)
+        ]
+        let bounds = CGRect(x: 0, y: 0, width: 390, height: 640)
+        let canvas = AMLLNativeCanvas(frame: bounds)
+        let window = UIWindow(frame: bounds)
+        window.addSubview(canvas)
+        defer { canvas.stop() }
+        canvas.drivesFramesExternally = true
+        canvas.fullScreenLyrics = true
+        var time = 1.4
+        canvas.position = { time }
+        var configuration = LyricsRenderConfiguration()
+        configuration.translation = true
+        canvas.configure(document: document, configuration: configuration,
+                         input: .init(position: time, playing: true), active: false, reduceMotion: false)
+        canvas.advanceFrame(delta: 0)
+        let stage = try XCTUnwrap(canvas.subviews.compactMap { $0 as? FullScreenLyricsStage }.first)
+        let word = try XCTUnwrap(stage.snapshot.first { $0.text == "midnight" })
+        XCTAssertEqual(word.words.map(\.start), [1.65, 1.95])
+        XCTAssertEqual(word.alpha, 0)
+        var frame = 0
+        while time < 4.55 {
+            let dt = [1.0 / 60, 1.0 / 120, 0.017, 0.011][frame % 4]
+            frame += 1
+            time += dt
+            canvas.advanceFrame(delta: dt)
+            let snap = stage.snapshot
+            if time > 1.82 && time < 2.0 {
+                XCTAssertGreaterThan(try XCTUnwrap(snap.first { $0.text == "midnight" }).alpha, 0)
+            }
+            for item in snap where item.alpha > 0.05 {
+                XCTAssertTrue(bounds.insetBy(dx: -0.1, dy: -0.1).contains(item.frame))
+                if item.index == 1 { XCTAssertGreaterThanOrEqual(time, 2.6) }
+                if item.index == 2 { XCTAssertGreaterThanOrEqual(time, 3.3) }
+            }
+            if time > 3.65 && time < 3.95 {
+                XCTAssertEqual(Set(snap.filter { $0.alpha > 0 }.map(\.index)), Set([0, 1, 2]))
+                for index in 0...1 {
+                    let items = snap.filter { $0.index == index }
+                    let body = items.filter { $0.kind == nil }.reduce(CGRect.null) { $0.union($1.frame) }
+                    let translation = try XCTUnwrap(items.first { $0.kind == .translation })
+                    XCTAssertLessThanOrEqual(body.maxY, translation.frame.minY + 0.01)
+                }
+            }
+        }
+    }
+
     @MainActor
     func testRealCanvasStacksPronunciationHarmonyAndTranslationWithoutRemeasuring() throws {
         var document = LyricsRenderFixture.document

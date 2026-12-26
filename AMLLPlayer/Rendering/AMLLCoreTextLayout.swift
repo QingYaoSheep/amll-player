@@ -385,7 +385,8 @@ final class AMLLCoreTextLayout {
     }
 
     init(line: LyricLine, width: CGFloat, font: UIFont, configuration: LyricsRenderConfiguration,
-         romanizationReserve: CGFloat = 0, preservesWordTiming: Bool = false, centered: Bool = false) {
+         romanizationReserve: CGFloat = 0, preservesWordTiming: Bool = false, centered: Bool = false,
+         wrapOversizedWords: Bool = false) {
         self.font = font
         auxiliaryPointSize = max(10, font.pointSize * (configuration.auxiliaryScale ?? LyricsRenderConfiguration.fixedAuxiliaryScale))
         let availableWidth = max(1, width)
@@ -578,9 +579,26 @@ final class AMLLCoreTextLayout {
         for text in texts {
             offsets.append(offsets[offsets.count - 1] + text.utf16.count)
         }
-        breakOffsets = breaks.map { offsets[$0] }
-        let visualLines = Self.visualLines(in: text, breaks: breakOffsets)
         let typesetter = CTTypesetterCreateWithAttributedString(attributed)
+        var cuts = breaks.map { offsets[$0] }
+        if wrapOversizedWords && !usesAnnotationContainers {
+            // Only the full-screen stage opts in after local fitting. Keep
+            // the same source ranges and clock across the resulting rows.
+            let ns = text as NSString
+            for i in children.indices where children[i].width > availableWidth {
+                var cursor = offsets[i]
+                while cursor < offsets[i + 1] {
+                    let length = CTTypesetterSuggestClusterBreak(typesetter, cursor, Double(availableWidth))
+                    let proposed = cursor + max(1, length)
+                    guard proposed < offsets[i + 1] else { break }
+                    cursor = NSMaxRange(ns.rangeOfComposedCharacterSequence(at: proposed - 1))
+                    if cursor < offsets[i + 1] { cuts.append(cursor) }
+                }
+            }
+            cuts.sort()
+        }
+        breakOffsets = cuts
+        let visualLines = Self.visualLines(in: text, breaks: breakOffsets)
         var rows: [Row] = []
         var fragments: [WordFragment] = []
         var characterFragments: [CharacterFragment] = []

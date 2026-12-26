@@ -77,14 +77,36 @@ struct FullScreenWord {
         return result
     }
 
-    static func reveal(time: Double, allowed: Double, start: Double, ordinal: Int, count: Int) -> Double {
-        let first = max(allowed, start - 0.5)
-        let delay = count > 1 ? 0.64 * Double(ordinal) / Double(count - 1) : 0
-        let begin = first + max(0, start - first) * delay
-        if time >= start { return 1 }
-        guard time > begin else { return 0 }
-        let t = (time - begin) / (start - begin)
+    /// Start on the source clock. Line-only lyrics stagger within the line,
+    /// leaving enough time for even the last group to finish its entrance.
+    static func reveal(time: Double, start: Double, duration: Double, ordinal: Int, count: Int) -> Double {
+        guard time >= start else { return 0 }
+        guard duration > 0 else { return 1 }
+        let spread = min(0.32, duration * 0.38)
+        let delay = count > 1 ? spread * Double(ordinal) / Double(count - 1) : 0
+        let fade = min(0.18, duration * 0.55)
+        let t = min(1, max(0, time - start - delay) / fade)
         return 1 - pow(1 - t, 3)
+    }
+}
+
+/// One curve for the stage, so text, pronunciation and translations stay
+/// together. A dropped frame cannot consume the entire handoff.
+struct FullScreenReflow {
+    private var elapsed: Double = 0
+    private var duration: Double = 0
+
+    mutating func begin(travel: CGFloat, height: CGFloat) {
+        elapsed = 0
+        duration = 0.44 + 0.22 * min(1, Double(travel / max(1, height)) * 2)
+    }
+
+    mutating func advance(delta: Double, immediate: Bool) -> CGFloat {
+        if immediate { duration = 0 }
+        guard duration > 0 else { return 1 }
+        elapsed += min(1.0 / 30, max(0, delta))
+        let t = min(1, elapsed / duration)
+        return CGFloat(t * t * (3 - 2 * t))
     }
 }
 
@@ -138,30 +160,25 @@ struct FullScreenVoices {
     }
 
     func upcoming(at time: Double) -> Int? {
-        let index = firstAfter(time + 0.5)
+        let index = firstAfter(time)
         guard groups.indices.contains(index), groups[index].first < time + 2 else { return nil }
         return groups[index].main
     }
 
-    /// A selection can precede the vocal. Retain both leads only when
-    /// their actual intervals overlap. A late selection cannot hide a syllable
-    /// that has already begun, including after seeking into a duet.
-    func visible(at time: Double, selected: (Int) -> Bool) -> [Int] {
-        var active: [Group] = []
-        var preview: Group?
-        let upper = firstAfter(time + 0.5)
+    /// Reserve space only for actual overlaps. Early selection may give an
+    /// existing lead slightly longer to move, but never retires a singing line
+    /// or makes a future word visible.
+    func layout(at time: Double, selected: (Int) -> Bool) -> [Int] {
+        let upper = firstAfter(time + 0.42)
         var lower = upper
         while lower > 0, latestEnd[lower - 1] > time { lower -= 1 }
-        for group in groups[lower..<upper] where time < group.last {
-            if time >= group.first {
-                active.append(group)
-            } else if selected(group.main), group.first < (preview?.first ?? .infinity) {
-                preview = group
-            }
+        let activeEnd = groups[lower..<upper].reduce(time) { end, group in
+            group.first <= time ? max(end, group.last) : end
         }
-        if let preview {
-            active.removeAll { $0.last <= preview.first }
-            active.append(preview)
+        let active = groups[lower..<upper].filter { group in
+            guard group.last > time else { return false }
+            if group.first <= time { return true }
+            return group.first < activeEnd && (group.first <= time + 0.34 || selected(group.main))
         }
         var result: [Int] = []
         for group in active {
@@ -193,7 +210,7 @@ struct FullScreenPacking {
     let height: CGFloat
     let score: CGFloat
 
-    static func best(_ sizes: [CGSize], in area: CGSize, trailing: Bool, rtl: Bool) -> Self {
+    static func best(_ sizes: [CGSize], in area: CGSize, duet: Bool, rtl: Bool) -> Self {
         let width = max(1, area.width)
         let height = max(1, area.height)
         let largest = max(1, sizes.map(\.width).max() ?? 1)
@@ -220,11 +237,12 @@ struct FullScreenPacking {
                     h = max(h, next.height)
                     last += 1
                 }
-                let offsets: [CGFloat] = [0.08, 0.78, 0.32, 0.94]
-                let shift = 0.5 + (offsets[lineCount % offsets.count] - 0.5) * compact
                 widthSum += w
                 lineCount += 1
-                let edge = (limit - w) * (trailing ? 1 - shift : shift)
+                // Center each visual line, including short final lines. Keep
+                // the answering voice biased toward its trailing margin.
+                let alignment: CGFloat = duet ? (rtl ? 0.14 : 0.86) : 0.5
+                let edge = (limit - w) * alignment
                 var x: CGFloat = 0
                 for i in first..<last {
                     let size = sizes[i]

@@ -13,14 +13,12 @@ final class FullScreenLyricsStage: UIView {
         var localBoxes: [CGRect] = []
         var localHeight: CGFloat = 0
         var exit: Double?
-        var allowed: Double
         let start: Double
         let end: Double
         let timed: Bool
         let background: Bool
 
-        init(allowed: Double, start: Double, end: Double, timed: Bool, background: Bool) {
-            self.allowed = allowed
+        init(start: Double, end: Double, timed: Bool, background: Bool) {
             self.start = start
             self.end = end
             self.timed = timed
@@ -37,6 +35,8 @@ final class FullScreenLyricsStage: UIView {
         let line: LyricLine
         let size: CGSize
         var arrival: Double = 0
+        var revealDuration: Double = 0
+        var origin: CGRect?
         var current: CGRect?
         var departureAlpha: CGFloat = 0
 
@@ -82,6 +82,7 @@ final class FullScreenLyricsStage: UIView {
     private var order: [Int] = []
     private var viewport = CGRect.zero
     private var lastFrame: Double?
+    private var reflow = FullScreenReflow()
     private var wordCache: [Int: [FullScreenWord]] = [:]
     private var content: LyricsRenderConfiguration = .amllDefault
     private var document: AMLLDisplayDocument?
@@ -230,13 +231,13 @@ final class FullScreenLyricsStage: UIView {
         return result.contains { !$0.isEmpty } ? result : nil
     }
 
-    private func makeStanza(index: Int, allowed: Double, document: AMLLDisplayDocument,
+    private func makeStanza(index: Int, document: AMLLDisplayDocument,
                             settings: LyricsRenderConfiguration) -> Stanza {
         var line = document.lines[index]
         line.isBackground = document.sourceBackgroundFlags[index]
         let units = words(index, line: line)
         let timed = line.precision == .word && !line.words.isEmpty
-        let stanza = Stanza(allowed: allowed, start: document.actualLineStarts[index],
+        let stanza = Stanza(start: document.actualLineStarts[index],
                             end: document.actualLineEnds[index], timed: timed, background: line.isBackground)
         let cue = cues[index]
         let mapped = settings.romanization ? pronunciations(units, line: line, cue: cue) : nil
@@ -246,7 +247,8 @@ final class FullScreenLyricsStage: UIView {
         let weight: UIFont.Weight = settings.bold ? .bold : .regular
         func add(_ fragment: LyricLine, _ position: Int, _ kind: LyricsAuxiliaryKind?, _ size: CGFloat) {
             let key = "full:\(index):\(stanza.pieces.count)"
-            let font = AMLLLyricsFont.make(pointSize: size, weight: kind == nil ? weight : .medium)
+            let fontWeight: UIFont.Weight = kind == nil ? weight : (kind == .translation ? .bold : .medium)
+            let font = AMLLLyricsFont.make(pointSize: size, weight: fontWeight)
             let piece = Piece(line: fragment, key: key, ordinal: position, kind: kind, font: font,
                               configuration: content, scale: rasterScale, limit: limit)
             stanza.pieces.append(piece)
@@ -273,7 +275,10 @@ final class FullScreenLyricsStage: UIView {
             let contrast = min(1, max(0.18, 1.35 - density))
             let delta: CGFloat = accent ? 0.19 : (ordinal.isMultiple(of: 2) ? 0 : -0.09)
             add(fragment, ordinal, nil, base * (1 + delta * contrast))
-            stanza.pieces.last?.arrival = timed ? unit.start : stanza.start
+            let arrival = timed ? unit.start : stanza.start
+            let duration = timed ? unit.duration : stanza.end - stanza.start
+            stanza.pieces.last?.arrival = arrival
+            stanza.pieces.last?.revealDuration = duration
             if let parts = mapped?[ordinal], let first = parts.first, let last = parts.last {
                 let text = parts.map(\.text).joined(separator: " ")
                 var syllables = parts
@@ -281,7 +286,8 @@ final class FullScreenLyricsStage: UIView {
                 let roman = LyricLine(id: line.id, text: text, start: first.start, end: last.end,
                                       words: syllables, precision: .word)
                 add(roman, ordinal, .romanization, auxiliary)
-                stanza.pieces.last?.arrival = unit.start
+                stanza.pieces.last?.arrival = arrival
+                stanza.pieces.last?.revealDuration = duration
             }
         }
         if settings.romanization, mapped == nil {
@@ -323,7 +329,7 @@ final class FullScreenLyricsStage: UIView {
         packingCount += 1
         #endif
         let layout = FullScreenPacking.best(sizes, in: CGSize(width: viewport.width, height: max(32, height - reserve)),
-                                            trailing: line.isDuet || line.isRTL, rtl: line.isRTL)
+                                            duet: line.isDuet, rtl: line.isRTL)
         stanza.height = layout.height
         stanza.boxes = []
         for piece in stanza.pieces {
@@ -353,7 +359,9 @@ final class FullScreenLyricsStage: UIView {
         let lines = next.compactMap { stanzas[$0] }
         let foreground = max(1, lines.filter { !$0.background }.count)
         let shares = FullScreenVoices.shares(lines.map { (area: $0.inkArea, background: $0.background) })
-        let space = max(1, area.height - CGFloat(max(0, lines.count - 1)) * 10)
+        let soloTranslation = foreground == 1 && lines.contains { !$0.background && $0.pieces.last?.kind == .translation }
+        let inset = soloTranslation ? min(40, area.height * 0.065) : 0
+        let space = max(1, area.height - inset - CGFloat(max(0, lines.count - 1)) * 10)
         var total: CGFloat = 0
         var footer: CGFloat = 0
         for (index, share) in zip(next.filter({ stanzas[$0] != nil }), shares) {
@@ -377,18 +385,45 @@ final class FullScreenLyricsStage: UIView {
             total += stanza.height + 10
         }
         total = max(1, total - 10)
-        let scale = min(1, area.height / (total + footer))
+        // Keep a solo translation below any attached harmonies, close to
+        // the text even when the entire stanza occupies only a few lines.
+        if footer > 0 { footer += min(14, area.height * 0.02) }
+        let scale = min(1, (area.height - inset) / (total + footer))
         var y = area.midY - (total + footer) * scale / 2
+        let footerBottom = y + (total + footer) * scale
+        var travel: CGFloat = 0
         for stanza in lines {
             for i in stanza.boxes.indices {
                 let rect = stanza.boxes[i]
                 let x = area.midX + (rect.minX - area.width / 2) * scale
                 let bottomTranslation = footer > 0 && !stanza.background && stanza.pieces[i].kind == .translation
-                let top = bottomTranslation ? area.maxY - rect.height * scale : y + rect.minY * scale
+                let top = bottomTranslation ? footerBottom - rect.height * scale : y + rect.minY * scale
+                let piece = stanza.pieces[i]
+                piece.origin = piece.current
+                if let current = piece.current {
+                    travel = max(travel, abs(current.midY - top - rect.height * scale / 2))
+                }
                 stanza.boxes[i] = CGRect(x: x, y: top, width: rect.width * scale, height: rect.height * scale)
             }
             y += (stanza.height + 10) * scale
         }
+        // Start the incoming voices in the space already free below the
+        // previous layout. Expand with the same curve as the outgoing text.
+        if let firstNew = lines.first(where: { $0.pieces.first?.current == nil }),
+           let incomingTop = firstNew.boxes.map(\.minY).min(),
+           let occupied = lines.flatMap(\.pieces).compactMap({ $0.current?.maxY }).max(),
+           occupied + 10 > incomingTop {
+            let available = max(0, area.maxY - occupied - 10)
+            let factor = min(1, available / max(1, area.maxY - incomingTop))
+            for stanza in lines where stanza.pieces.first?.current == nil {
+                for (piece, target) in zip(stanza.pieces, stanza.boxes) {
+                    piece.origin = CGRect(x: area.midX + (target.minX - area.midX) * factor,
+                                          y: area.maxY - (area.maxY - target.minY) * factor,
+                                          width: target.width * factor, height: target.height * factor)
+                }
+            }
+        }
+        reflow.begin(travel: travel, height: area.height)
     }
 
     func render(state: AMLLFrameState, engine: AMLLFrameEngine, area: CGRect,
@@ -415,7 +450,7 @@ final class FullScreenLyricsStage: UIView {
                state.rows[offset].lineIndex == index { return state.rows[offset] }
             return state.rows.first { $0.lineIndex == index }
         }
-        let next = voices?.visible(at: time) { index in
+        let next = voices?.layout(at: time) { index in
             guard let row = frameRow(index) else { return false }
             return engine.retainsFocus(row.groupIndex)
         } ?? []
@@ -434,14 +469,11 @@ final class FullScreenLyricsStage: UIView {
         for index in next {
             guard frameRow(index) != nil else { continue }
             if stanzas[index] == nil || preparedIndex == index {
-                let start = document.actualLineStarts[index]
-                let entry = first || scrubbing || time >= start ? start - 0.5 : time
                 if preparedIndex == index {
-                    stanzas[index]?.allowed = entry
                     preparedIndex = nil
                 } else {
-                    stanzas[index] = makeStanza(index: index, allowed: entry,
-                                                 document: document, settings: auxiliary.layoutConfiguration(configuration))
+                    stanzas[index] = makeStanza(index: index, document: document,
+                                                 settings: auxiliary.layoutConfiguration(configuration))
                 }
                 stanzas[index]?.pieces.forEach { addSubview($0.surface) }
                 order.removeAll()
@@ -451,14 +483,14 @@ final class FullScreenLyricsStage: UIView {
         if let candidate, !skipPrewarm, preparedIndex == nil, stanzas[candidate] == nil,
            !first, !scrubbing, !state.browsing, next == order, resourceBytes < 24 * 1024 * 1024 {
             preparedIndex = candidate
-            let prepared = makeStanza(index: candidate, allowed: time, document: document,
+            let prepared = makeStanza(index: candidate, document: document,
                                       settings: auxiliary.layoutConfiguration(configuration))
             arrange(prepared, line: document.lines[candidate], height: area.height)
             stanzas[candidate] = prepared
         }
         updateTargets(next, area: area, document: document)
         hasLyrics = !next.isEmpty
-        let rate: CGFloat = reduceMotion || first || scrubbing ? 1 : CGFloat(1 - exp(-max(0, elapsed) * 21))
+        let rate = reflow.advance(delta: elapsed, immediate: reduceMotion || first || scrubbing)
         for index in Array(stanzas.keys) where index != preparedIndex {
             guard let stanza = stanzas[index] else { continue }
             var departure: CGFloat?
@@ -491,25 +523,26 @@ final class FullScreenLyricsStage: UIView {
                 row.blossomInk = nil
             }
             let count = stanza.timed ? 1 : (bodyCount[index] ?? 1)
-            let firstWord = stanza.pieces.first?.arrival ?? stanza.start
+            let firstWord = stanza.pieces.first
             var previous: Piece?
             for (n, piece) in stanza.pieces.enumerated() {
                 let destination = stanza.boxes[n]
-                let current = piece.current ?? destination
-                let difference = max(abs(current.midX - destination.midX), abs(current.midY - destination.midY),
-                                     abs(current.width - destination.width), abs(current.height - destination.height))
                 var rect = destination
-                if difference > 0.1 && rate < 1 {
-                    rect = CGRect(x: current.minX + (destination.minX - current.minX) * rate,
-                                  y: current.minY + (destination.minY - current.minY) * rate,
-                                  width: current.width + (destination.width - current.width) * rate,
-                                  height: current.height + (destination.height - current.height) * rate)
+                if departure != nil {
+                    rect = piece.current ?? destination
+                } else if let origin = piece.origin, origin != destination, rate < 1 {
+                    rect = CGRect(x: origin.minX + (destination.minX - origin.minX) * rate,
+                                  y: origin.minY + (destination.minY - origin.minY) * rate,
+                                  width: origin.width + (destination.width - origin.width) * rate,
+                                  height: origin.height + (destination.height - origin.height) * rate)
                     needsRefresh = true
                 }
                 piece.current = rect
-                let reveal = FullScreenWord.reveal(time: time, allowed: stanza.allowed,
-                    start: piece.ordinal < 0 ? firstWord : piece.arrival, ordinal: max(0, piece.ordinal), count: count)
-                let alpha = piece.kind.map { auxiliary.value($0) } ?? 1
+                let entry = piece.ordinal < 0 ? (firstWord ?? piece) : piece
+                let reveal = FullScreenWord.reveal(time: time, start: entry.arrival,
+                    duration: entry.revealDuration, ordinal: max(0, piece.ordinal), count: count)
+                let auxiliaryAlpha = piece.kind.map { auxiliary.value($0) } ?? 1
+                let alpha = piece.kind == .translation ? auxiliaryAlpha * 0.68 : auxiliaryAlpha
                 let opacity: CGFloat
                 if let departure {
                     opacity = piece.departureAlpha * departure

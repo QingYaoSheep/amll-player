@@ -357,7 +357,7 @@ final class FullScreenLyricsTests: XCTestCase {
         var document = LyricsRenderFixture.document
         document.lines = [
             .init(id: "a", text: "First", start: 1, end: 3),
-            .init(id: "b", text: "Next", start: 6, end: 9, romanization: "next", translation: "下一句")
+            .init(id: "b", text: "Next", start: 6, end: 9, translation: "下一句", romanization: "next")
         ]
         let canvas = AMLLNativeCanvas(frame: CGRect(x: 0, y: 0, width: 350, height: 460))
         canvas.drivesFramesExternally = true
